@@ -1834,6 +1834,19 @@ export default function BabysitterHomeScreen() {
                                 </Text>
                               ) : null}
 
+                              {/* MAPA ESTÁTICO EXACTO CON PIN AL ACEPTAR (#28) */}
+                              {hasValidCoords(parentInfo) && (
+                                <ApproxLocationMap
+                                  mode="exact"
+                                  lat={Number(parentInfo.lat)}
+                                  lng={Number(parentInfo.lng)}
+                                  commune={approximateZone}
+                                  addressLabel={
+                                    parentInfo.address || approximateZone
+                                  }
+                                />
+                              )}
+
                               {/* BARRA DE TRASLADO RÁPIDO EN 1 TOQUE (#28 FASE 1) */}
                               {hasAddressOrCoords && (
                                 <View style={styles.navActionsRow}>

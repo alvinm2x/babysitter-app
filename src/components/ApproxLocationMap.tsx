@@ -10,34 +10,58 @@ import {
 } from "react-native";
 
 interface ApproxLocationMapProps {
-  approxLat: number;
-  approxLng: number;
+  mode?: "approx" | "exact";
+  approxLat?: number;
+  approxLng?: number;
+  lat?: number;
+  lng?: number;
   commune?: string;
+  addressLabel?: string;
   radiusMeters?: number;
 }
 
 const staticMapCache: { [key: string]: string } = {};
 
 export default function ApproxLocationMap({
+  mode = "approx",
   approxLat,
   approxLng,
+  lat,
+  lng,
   commune,
+  addressLabel,
   radiusMeters = 600,
 }: ApproxLocationMapProps) {
-  const safeLat = Number(approxLat);
-  const safeLng = Number(approxLng);
+  const isExact = mode === "exact";
+  const safeLat = Number(isExact ? lat : approxLat);
+  const safeLng = Number(isExact ? lng : approxLng);
   const safeRadius = Number(radiusMeters) || 600;
-  const cacheKey = `${safeLat.toFixed(5)}_${safeLng.toFixed(5)}_${safeRadius}`;
+  const hasValidCoords =
+    Number.isFinite(safeLat) &&
+    Number.isFinite(safeLng) &&
+    safeLat !== 0 &&
+    safeLng !== 0;
+
+  const cacheKey = hasValidCoords
+    ? isExact
+      ? `exact_${safeLat.toFixed(6)}_${safeLng.toFixed(6)}`
+      : `approx_${safeLat.toFixed(5)}_${safeLng.toFixed(5)}_${safeRadius}`
+    : "";
 
   const [imageUri, setImageUri] = useState<string | null>(
-    staticMapCache[cacheKey] || null,
+    cacheKey ? staticMapCache[cacheKey] || null : null,
   );
-  const [loading, setLoading] = useState<boolean>(!staticMapCache[cacheKey]);
+  const [loading, setLoading] = useState<boolean>(
+    Boolean(cacheKey && !staticMapCache[cacheKey]),
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState<number>(0);
 
   useEffect(() => {
-    if (isNaN(safeLat) || isNaN(safeLng)) return;
+    if (!hasValidCoords || !cacheKey) {
+      setLoading(false);
+      return;
+    }
 
     if (staticMapCache[cacheKey]) {
       setImageUri(staticMapCache[cacheKey]);
@@ -52,21 +76,30 @@ export default function ApproxLocationMap({
       setLoading(true);
       setErrorMsg(null);
       try {
-        const { data, error } = await supabase.functions.invoke(
-          "google-places-proxy",
-          {
-            body: {
+        const body = isExact
+          ? {
               action: "static_map",
+              mode: "exact",
+              lat: safeLat,
+              lng: safeLng,
+            }
+          : {
+              action: "static_map",
+              mode: "approx",
               approxLat: safeLat,
               approxLng: safeLng,
               radiusMeters: safeRadius,
-            },
-          },
+            };
+
+        const { data, error } = await supabase.functions.invoke(
+          "google-places-proxy",
+          { body },
         );
 
         if (cancelled) return;
 
-        if (error || !data?.imageDataUrl) {
+        const resolvedDataUrl = data?.imageDataUrl || data?.imageDataUri;
+        if (error || !resolvedDataUrl) {
           setErrorMsg(
             data?.error ||
               "No pudimos cargar el mapa de referencia en este momento.",
@@ -74,11 +107,11 @@ export default function ApproxLocationMap({
           return;
         }
 
-        staticMapCache[cacheKey] = data.imageDataUrl;
-        setImageUri(data.imageDataUrl);
+        staticMapCache[cacheKey] = resolvedDataUrl;
+        setImageUri(resolvedDataUrl);
       } catch {
         if (!cancelled) {
-          setErrorMsg("Error de conexión al cargar el mapa aproximado.");
+          setErrorMsg("Error de conexión al cargar el mapa.");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -90,18 +123,31 @@ export default function ApproxLocationMap({
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, safeLat, safeLng, safeRadius, retryTick]);
+  }, [
+    cacheKey,
+    hasValidCoords,
+    isExact,
+    safeLat,
+    safeLng,
+    safeRadius,
+    retryTick,
+  ]);
 
-  if (isNaN(safeLat) || isNaN(safeLng)) return null;
+  if (!hasValidCoords) return null;
 
   return (
-    <View style={styles.container}>
-      <View style={styles.mapFrame}>
+    <View style={[styles.container, isExact && styles.containerExact]}>
+      <View style={[styles.mapFrame, isExact && styles.mapFrameExact]}>
         {loading ? (
           <View style={styles.stateBox}>
-            <ActivityIndicator size="small" color="#3182ce" />
-            <Text style={styles.stateText}>
-              Cargando sector en Google Maps...
+            <ActivityIndicator
+              size="small"
+              color={isExact ? "#2f855a" : "#3182ce"}
+            />
+            <Text style={[styles.stateText, isExact && styles.stateTextExact]}>
+              {isExact
+                ? "Cargando ubicación exacta en Google Maps..."
+                : "Cargando sector en Google Maps..."}
             </Text>
           </View>
         ) : errorMsg || !imageUri ? (
@@ -125,10 +171,19 @@ export default function ApproxLocationMap({
         )}
       </View>
 
-      <View style={styles.captionBar}>
-        <Text style={styles.captionText}>
-          🔵 Zona aproximada (~{safeRadius} m)
-          {commune ? ` • ${commune}` : ""} • Dirección exacta protegida
+      <View style={[styles.captionBar, isExact && styles.captionBarExact]}>
+        <Text style={[styles.captionText, isExact && styles.captionTextExact]}>
+          {isExact
+            ? `📍 Ubicación exacta confirmada${
+                addressLabel
+                  ? ` • ${addressLabel}`
+                  : commune
+                    ? ` • ${commune}`
+                    : ""
+              }`
+            : `🔵 Zona aproximada (~${safeRadius} m)${
+                commune ? ` • ${commune}` : ""
+              } • Dirección exacta protegida`}
         </Text>
       </View>
     </View>
@@ -146,12 +201,19 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 4,
   },
+  containerExact: {
+    borderColor: "#9ae6b4",
+    backgroundColor: "#f0fff4",
+  },
   mapFrame: {
     width: "100%",
     height: 195,
     backgroundColor: "#ebf8ff",
     justifyContent: "center",
     alignItems: "center",
+  },
+  mapFrameExact: {
+    backgroundColor: "#f0fff4",
   },
   mapImage: {
     width: "100%",
@@ -167,6 +229,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#2b6cb0",
     fontWeight: "600",
+  },
+  stateTextExact: {
+    color: "#2f855a",
   },
   errorText: {
     fontSize: 12,
@@ -191,10 +256,16 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: "#bee3f8",
   },
+  captionBarExact: {
+    borderTopColor: "#c6f6d5",
+  },
   captionText: {
     fontSize: 11,
     color: "#2c5282",
     fontWeight: "600",
     textAlign: "center",
+  },
+  captionTextExact: {
+    color: "#22543d",
   },
 });
