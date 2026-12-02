@@ -259,6 +259,64 @@ Deno.serve(async (req) => {
     }
 
     if (action === "static_map") {
+      const mode = String(payload?.mode || "approx");
+
+      if (mode === "exact") {
+        const lat = Number(payload?.lat);
+        const lng = Number(payload?.lng);
+
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lng) ||
+          lat === 0 ||
+          lng === 0
+        ) {
+          return jsonResponse(
+            { error: "Coordenadas exactas inválidas." },
+            400,
+          );
+        }
+
+        const coordStr = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+        const params = new URLSearchParams({
+          center: coordStr,
+          zoom: "16",
+          size: "600x260",
+          scale: "2",
+          maptype: "roadmap",
+          language: "es",
+          region: "CL",
+          markers: `color:red|${coordStr}`,
+          key: apiKey,
+        });
+
+        const staticUrl = `https://maps.googleapis.com/maps/api/staticmap?${params.toString()}`;
+        const mapRes = await fetch(staticUrl);
+        const contentType = mapRes.headers.get("content-type") || "";
+
+        if (!mapRes.ok || !contentType.startsWith("image/")) {
+          const errText = await mapRes.text().catch(() => "");
+          console.error(
+            "Maps Static API exact error:",
+            mapRes.status,
+            errText,
+          );
+          return jsonResponse(
+            { error: "No se pudo generar el mapa exacto desde Google Maps." },
+            502,
+          );
+        }
+
+        const buffer = await mapRes.arrayBuffer();
+        const base64 = arrayBufferToBase64(buffer);
+        const dataUrl = `data:${contentType};base64,${base64}`;
+
+        return jsonResponse({
+          imageDataUrl: dataUrl,
+          imageDataUri: dataUrl,
+        });
+      }
+
       const approxLat = Number(payload?.approxLat);
       const approxLng = Number(payload?.approxLng);
       const rawRadius = Number(payload?.radiusMeters) || 600;
@@ -293,8 +351,9 @@ Deno.serve(async (req) => {
 
       const staticUrl = `https://maps.googleapis.com/maps/api/staticmap?${params.toString()}`;
       const mapRes = await fetch(staticUrl);
+      const contentType = mapRes.headers.get("content-type") || "";
 
-      if (!mapRes.ok) {
+      if (!mapRes.ok || !contentType.startsWith("image/")) {
         const errText = await mapRes.text().catch(() => "");
         console.error("Maps Static API error:", mapRes.status, errText);
         return jsonResponse(
@@ -303,12 +362,13 @@ Deno.serve(async (req) => {
         );
       }
 
-      const contentType = mapRes.headers.get("content-type") || "image/png";
       const buffer = await mapRes.arrayBuffer();
       const base64 = arrayBufferToBase64(buffer);
+      const dataUrl = `data:${contentType};base64,${base64}`;
 
       return jsonResponse({
-        imageDataUrl: `data:${contentType};base64,${base64}`,
+        imageDataUrl: dataUrl,
+        imageDataUri: dataUrl,
       });
     }
 
