@@ -5,7 +5,6 @@ const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-// Correo de respaldo solo si Auth no logra resolver el email del usuario
 const FALLBACK_EMAIL = 'alvin_m2x@hotmail.com';
 
 const buildEmailTemplate = (
@@ -59,7 +58,7 @@ serve(async (req) => {
     }
 
     const payload = await req.json();
-    const { record, old_record } = payload;
+    const { type, record, old_record } = payload;
 
     if (!record) {
       return new Response(
@@ -105,6 +104,16 @@ serve(async (req) => {
       return FALLBACK_EMAIL;
     };
 
+    const status = String(record.status ?? '').trim().toLowerCase();
+    const oldStatus = String(old_record?.status ?? '').trim().toLowerCase();
+    const paymentStatus = String(record.payment_status ?? '').trim().toLowerCase();
+    const oldPaymentStatus = String(old_record?.payment_status ?? '').trim().toLowerCase();
+
+    const isInsert =
+      String(type ?? '').toUpperCase() === 'INSERT' ||
+      !old_record ||
+      (typeof old_record === 'object' && Object.keys(old_record).length === 0);
+
     const fecha = record.job_date || 'Por confirmar';
     const horario = record.job_time || 'Ver en la aplicación';
     const montoTotal = record.total_amount
@@ -120,13 +129,12 @@ serve(async (req) => {
     let emailData: { to: string | string[]; subject: string; html: string } | null = null;
 
     // =========================================================================
-    // Caso 1: Nueva Solicitud (Padre -> Niñera)
+    // Caso 1: Nueva Solicitud (INSERT o reactivación desde dismissed/otro estado -> pending)
     // =========================================================================
-    if (record.status === 'pending' && !old_record) {
+    if (status === 'pending' && (isInsert || oldStatus !== 'pending')) {
       matchedCase = 'case_1_new_request';
       const nannyEmail = await getUserEmail(record.babysitter_id);
 
-      // Privacidad: antes del pago solo mostramos la comuna aproximada
       let sector = 'Ver sector aproximado en la aplicación';
       if (supabase && record.parent_id) {
         try {
@@ -170,9 +178,10 @@ serve(async (req) => {
     // Caso 2: Solicitud Aceptada pendiente de pago (Niñera -> Padre)
     // =========================================================================
     else if (
-      record.status === 'accepted' &&
-      old_record?.status === 'pending' &&
-      record.payment_status !== 'held'
+      !isInsert &&
+      status === 'accepted' &&
+      oldStatus === 'pending' &&
+      paymentStatus !== 'held'
     ) {
       matchedCase = 'case_2_accepted_unpaid';
       const parentEmail = await getUserEmail(record.parent_id);
@@ -201,12 +210,9 @@ serve(async (req) => {
     }
 
     // =========================================================================
-    // Caso 3: Servicio Pagado / Custodia Activa (cubre transición desde unpaid o null)
+    // Caso 3: Servicio Pagado / Custodia Activa
     // =========================================================================
-    else if (
-      record.payment_status === 'held' &&
-      old_record?.payment_status !== 'held'
-    ) {
+    else if (paymentStatus === 'held' && oldPaymentStatus !== 'held') {
       matchedCase = 'case_3_payment_held';
       const parentEmail = await getUserEmail(record.parent_id);
       const nannyEmail = await getUserEmail(record.babysitter_id);
@@ -234,35 +240,50 @@ serve(async (req) => {
     }
 
     // =========================================================================
-    // Caso 4: Solicitud Rechazada o Reembolsada
+    // Caso 4: Solicitud Cancelada, Rechazada o Reembolsada
     // =========================================================================
     else if (
-      (record.status === 'rejected' && old_record?.status !== 'rejected') ||
-      (record.payment_status === 'refunded' && old_record?.payment_status !== 'refunded')
+      (status === 'rejected' && oldStatus !== 'rejected') ||
+      (status === 'dismissed' && (oldStatus === 'pending' || oldStatus === 'accepted')) ||
+      (paymentStatus === 'refunded' && oldPaymentStatus !== 'refunded')
     ) {
-      matchedCase = 'case_4_rejected_or_refunded';
+      matchedCase = 'case_4_cancelled_or_rejected';
       const parentEmail = await getUserEmail(record.parent_id);
       const nannyEmail = await getUserEmail(record.babysitter_id);
-      const recipients = Array.from(new Set([parentEmail, nannyEmail]));
-      const ctaUrl = `https://www.mibabysitter.cl`;
+
+      const isParentCancelPending = status === 'dismissed' && oldStatus === 'pending';
+      const recipients = isParentCancelPending
+        ? [nannyEmail]
+        : Array.from(new Set([parentEmail, nannyEmail]));
+
+      const ctaUrl = isParentCancelPending
+        ? `https://www.mibabysitter.cl/babysitter`
+        : `https://www.mibabysitter.cl`;
+
+      const statusLabel =
+        paymentStatus === 'refunded'
+          ? 'Cancelado / Reembolsado'
+          : isParentCancelPending
+            ? 'Cancelada por la familia'
+            : 'No confirmado';
 
       const detailsHtml = `
         <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha del turno:</strong> ${fecha}</p>
         <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${horario}</p>
-        <p style="margin: 0; color: #2D3748; font-size: 14px;"><strong>📌 Estado actual:</strong> ${
-          record.payment_status === 'refunded'
-            ? 'Cancelado / Reembolsado'
-            : 'No confirmado'
-        }</p>
+        <p style="margin: 0; color: #2D3748; font-size: 14px;"><strong>📌 Estado actual:</strong> ${statusLabel}</p>
       `;
 
       emailData = {
         to: recipients,
-        subject: 'ℹ️ Actualización de tu solicitud de turno',
+        subject: isParentCancelPending
+          ? 'ℹ️ Una familia canceló su solicitud'
+          : 'ℹ️ Actualización de tu solicitud de turno',
         html: buildEmailTemplate(
           'Actualización de Turno',
-          'Tu solicitud fue cancelada o rechazada',
-          'El estado de esta solicitud ha cambiado en la plataforma. Puedes revisar el detalle o coordinar otro horario desde tu panel:',
+          isParentCancelPending
+            ? 'La solicitud pendiente fue cancelada'
+            : 'Tu solicitud fue cancelada o rechazada',
+          'El estado de esta solicitud ha cambiado en la plataforma. Puedes revisar tus turnos disponibles desde tu panel:',
           detailsHtml,
           'Ir a MiBabysitter.cl',
           ctaUrl,
@@ -276,10 +297,12 @@ serve(async (req) => {
           ok: true,
           message: 'No action required',
           debug: {
-            status: record.status,
-            old_status: old_record?.status ?? null,
-            payment_status: record.payment_status,
-            old_payment_status: old_record?.payment_status ?? null,
+            type: type ?? null,
+            isInsert,
+            status,
+            oldStatus,
+            paymentStatus,
+            oldPaymentStatus,
           },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
