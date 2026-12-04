@@ -5,17 +5,16 @@ const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-// Correo de respaldo seguro en caso de que no se encuentre el email en Auth
+// Correo de respaldo solo si Auth no logra resolver el email del usuario
 const FALLBACK_EMAIL = 'alvin_m2x@hotmail.com';
 
-// Helper para envolver los 3 casos con el diseño oficial de MiBabysitter.cl
 const buildEmailTemplate = (
   badgeText: string,
   title: string,
   intro: string,
   detailsHtml: string,
   ctaText: string,
-  ctaUrl: string
+  ctaUrl: string,
 ) => `
   <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background-color: #F7FAF6; border: 1px solid #E2E8F0; border-radius: 16px; overflow: hidden;">
     <div style="background-color: #3182CE; padding: 22px 24px; text-align: center;">
@@ -52,33 +51,60 @@ serve(async (req) => {
   }
 
   try {
+    if (!RESEND_API_KEY) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Missing RESEND_API_KEY secret' }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
     const payload = await req.json();
     const { record, old_record } = payload;
 
     if (!record) {
-      return new Response(JSON.stringify({ message: 'No record found' }), { status: 200 });
+      return new Response(
+        JSON.stringify({ ok: true, message: 'No record found' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
     }
 
-    // Inicializamos cliente Supabase con Service Role (inyectado automáticamente por Supabase)
-    const supabase = (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY)
-      ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-      : null;
+    const supabase =
+      SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+        ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+        : null;
 
-    // Función segura para obtener el email real de cualquier usuario (Padre o Niñera)
+    const lookupErrors: string[] = [];
+    let usedFallback = false;
+
     const getUserEmail = async (userId: string | undefined): Promise<string> => {
-      if (!supabase || !userId) return FALLBACK_EMAIL;
+      if (!supabase) {
+        usedFallback = true;
+        lookupErrors.push('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
+        return FALLBACK_EMAIL;
+      }
+      if (!userId) {
+        usedFallback = true;
+        lookupErrors.push('Missing userId in job_requests record');
+        return FALLBACK_EMAIL;
+      }
+
       try {
         const { data, error } = await supabase.auth.admin.getUserById(userId);
         if (!error && data?.user?.email) {
-          return data.user.email;
+          return data.user.email.trim().toLowerCase();
         }
-      } catch (_) {
-        // Si falla la lectura, cae silenciosamente al correo de respaldo
+        usedFallback = true;
+        lookupErrors.push(
+          error?.message || `No email found in auth.users for ${userId}`,
+        );
+      } catch (e) {
+        usedFallback = true;
+        lookupErrors.push((e as Error)?.message || 'Unknown auth lookup error');
       }
+
       return FALLBACK_EMAIL;
     };
 
-    // Formateo seguro de los datos de job_requests
     const fecha = record.job_date || 'Por confirmar';
     const horario = record.job_time || 'Ver en la aplicación';
     const montoTotal = record.total_amount
@@ -86,26 +112,32 @@ serve(async (req) => {
       : 'Ver en la app';
     const gananciaNanny = record.babysitter_payout
       ? `$${Number(record.babysitter_payout).toLocaleString('es-CL')}`
-      : (record.total_amount ? `$${Math.round(Number(record.total_amount) * 0.7).toLocaleString('es-CL')}` : 'Ver en la app');
+      : record.total_amount
+        ? `$${Math.round(Number(record.total_amount) * 0.7).toLocaleString('es-CL')}`
+        : 'Ver en la app';
 
-    let emailData = null;
+    let matchedCase: string | null = null;
+    let emailData: { to: string | string[]; subject: string; html: string } | null = null;
 
     // =========================================================================
     // Caso 1: Nueva Solicitud (Padre -> Niñera)
     // =========================================================================
     if (record.status === 'pending' && !old_record) {
+      matchedCase = 'case_1_new_request';
       const nannyEmail = await getUserEmail(record.babysitter_id);
 
-      // Buscamos la dirección/comuna del padre de forma segura
-      let sector = 'Ver detalle en la aplicación';
+      // Privacidad: antes del pago solo mostramos la comuna aproximada
+      let sector = 'Ver sector aproximado en la aplicación';
       if (supabase && record.parent_id) {
         try {
           const { data: parentData } = await supabase
             .from('parent_profiles')
-            .select('address')
+            .select('commune')
             .eq('id', record.parent_id)
             .maybeSingle();
-          if (parentData?.address) sector = parentData.address;
+          if (parentData?.commune) {
+            sector = `${parentData.commune} (dirección exacta protegida hasta confirmar pago)`;
+          }
         } catch (_) {}
       }
 
@@ -114,7 +146,7 @@ serve(async (req) => {
       const detailsHtml = `
         <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha:</strong> ${fecha}</p>
         <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${horario}</p>
-        <p style="margin: 0 0 12px 0; color: #2D3748; font-size: 14px;"><strong>📍 Sector / Dirección:</strong> ${sector}</p>
+        <p style="margin: 0 0 12px 0; color: #2D3748; font-size: 14px;"><strong>📍 Comuna / Sector:</strong> ${sector}</p>
         <p style="margin: 0; color: #1A202C; font-size: 16px; border-top: 1px solid #EDF2F7; padding-top: 10px;">
           <strong>💰 Tu ganancia líquida:</strong> <span style="color: #3182CE; font-weight: bold;">${gananciaNanny}</span>
         </p>
@@ -129,15 +161,20 @@ serve(async (req) => {
           'Una familia ha solicitado tus servicios de cuidado. Revisa los detalles a continuación para confirmar tu disponibilidad:',
           detailsHtml,
           'Ver y Aceptar Solicitud',
-          ctaUrl
+          ctaUrl,
         ),
       };
     }
 
     // =========================================================================
-    // Caso 2: Solicitud Aceptada (Niñera -> Padre)
+    // Caso 2: Solicitud Aceptada pendiente de pago (Niñera -> Padre)
     // =========================================================================
-    else if (record.status === 'accepted' && old_record?.status === 'pending' && record.payment_status === 'unpaid') {
+    else if (
+      record.status === 'accepted' &&
+      old_record?.status === 'pending' &&
+      record.payment_status !== 'held'
+    ) {
+      matchedCase = 'case_2_accepted_unpaid';
       const parentEmail = await getUserEmail(record.parent_id);
       const ctaUrl = `https://www.mibabysitter.cl/parent?requestId=${record.id}`;
 
@@ -158,18 +195,21 @@ serve(async (req) => {
           'La niñera ha confirmado su disponibilidad para tu turno. Entra a la aplicación y realiza el pago en custodia para asegurar la reserva y desbloquear los datos de contacto:',
           detailsHtml,
           'Ir a Pagar y Confirmar Reserva',
-          ctaUrl
+          ctaUrl,
         ),
       };
     }
 
     // =========================================================================
-    // Caso 3: Servicio Pagado (Confirmación Final)
+    // Caso 3: Servicio Pagado / Custodia Activa (cubre transición desde unpaid o null)
     // =========================================================================
-    else if (record.payment_status === 'held' && old_record?.payment_status === 'unpaid') {
+    else if (
+      record.payment_status === 'held' &&
+      old_record?.payment_status !== 'held'
+    ) {
+      matchedCase = 'case_3_payment_held';
       const parentEmail = await getUserEmail(record.parent_id);
       const nannyEmail = await getUserEmail(record.babysitter_id);
-      // Enviamos copia a ambos (o sin duplicar si están usando la misma cuenta de prueba)
       const recipients = Array.from(new Set([parentEmail, nannyEmail]));
       const ctaUrl = `https://www.mibabysitter.cl`;
 
@@ -185,16 +225,65 @@ serve(async (req) => {
         html: buildEmailTemplate(
           'Reserva Confirmada',
           '¡Todo listo para el turno!',
-          'El pago se ha procesado con éxito. Los datos de contacto y WhatsApp directo ya están desbloqueados en la plataforma.',
+          'El pago se ha procesado con éxito. Los datos de contacto, dirección exacta y WhatsApp directo ya están desbloqueados en la plataforma.',
           detailsHtml,
           'Ver Detalles del Turno',
-          ctaUrl
+          ctaUrl,
+        ),
+      };
+    }
+
+    // =========================================================================
+    // Caso 4: Solicitud Rechazada o Reembolsada
+    // =========================================================================
+    else if (
+      (record.status === 'rejected' && old_record?.status !== 'rejected') ||
+      (record.payment_status === 'refunded' && old_record?.payment_status !== 'refunded')
+    ) {
+      matchedCase = 'case_4_rejected_or_refunded';
+      const parentEmail = await getUserEmail(record.parent_id);
+      const nannyEmail = await getUserEmail(record.babysitter_id);
+      const recipients = Array.from(new Set([parentEmail, nannyEmail]));
+      const ctaUrl = `https://www.mibabysitter.cl`;
+
+      const detailsHtml = `
+        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha del turno:</strong> ${fecha}</p>
+        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${horario}</p>
+        <p style="margin: 0; color: #2D3748; font-size: 14px;"><strong>📌 Estado actual:</strong> ${
+          record.payment_status === 'refunded'
+            ? 'Cancelado / Reembolsado'
+            : 'No confirmado'
+        }</p>
+      `;
+
+      emailData = {
+        to: recipients,
+        subject: 'ℹ️ Actualización de tu solicitud de turno',
+        html: buildEmailTemplate(
+          'Actualización de Turno',
+          'Tu solicitud fue cancelada o rechazada',
+          'El estado de esta solicitud ha cambiado en la plataforma. Puedes revisar el detalle o coordinar otro horario desde tu panel:',
+          detailsHtml,
+          'Ir a MiBabysitter.cl',
+          ctaUrl,
         ),
       };
     }
 
     if (!emailData) {
-      return new Response(JSON.stringify({ message: 'No action required' }), { status: 200 });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          message: 'No action required',
+          debug: {
+            status: record.status,
+            old_status: old_record?.status ?? null,
+            payment_status: record.payment_status,
+            old_payment_status: old_record?.payment_status ?? null,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
     }
 
     const res = await fetch('https://api.resend.com/emails', {
@@ -212,9 +301,25 @@ serve(async (req) => {
     });
 
     const data = await res.json();
-    return new Response(JSON.stringify(data), { status: 200 });
+    return new Response(
+      JSON.stringify({
+        ok: res.ok,
+        matchedCase,
+        to: emailData.to,
+        usedFallback,
+        lookupErrors,
+        resend: data,
+      }),
+      {
+        status: res.ok ? 200 : res.status,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
   } catch (error) {
     const err = error as Error;
-    return new Response(JSON.stringify({ error: err.message }), { status: 400 });
+    return new Response(
+      JSON.stringify({ ok: false, error: err.message }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    );
   }
 });
