@@ -2,6 +2,11 @@ import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import AddressAutocompleteInput, {
   ResolvedPlaceData,
 } from "@/components/AddressAutocompleteInput";
+import DateCalendarPicker, {
+  buildDateInfo,
+  SelectedDateInfo,
+} from "@/components/DateCalendarPicker";
+import TimeRangePicker from "@/components/TimeRangePicker";
 import { supabase } from "@/utils/supabase";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -102,15 +107,7 @@ const AVAILABLE_TIMES = [
   "22:00",
 ];
 
-const JS_DAYS_MAP = [
-  "Domingo",
-  "Lunes",
-  "Martes",
-  "Miércoles",
-  "Jueves",
-  "Viernes",
-  "Sábado",
-];
+const MAX_BOOKING_DAYS_AHEAD = 30;
 const PLATFORM_COMMISSION_RATE = 0.3;
 
 const showAlert = (title: string, message: string) => {
@@ -158,30 +155,6 @@ const getHoursFromTimeRange = (jobTime?: string) => {
   if (parts.length !== 2) return 2;
   const diffMins = timeToMinutes(parts[1]) - timeToMinutes(parts[0]);
   return diffMins > 0 ? diffMins / 60 : 2;
-};
-
-const getGlobalUpcoming14Days = () => {
-  const result: { label: string; value: string; dayName: string }[] = [];
-  const today = new Date();
-
-  for (let i = 0; i < 14; i++) {
-    const d = new Date(today);
-    d.setDate(today.getDate() + i);
-    const dayName = JS_DAYS_MAP[d.getDay()];
-
-    const dd = String(d.getDate()).padStart(2, "0");
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const yyyy = d.getFullYear();
-
-    const shortDay = dayName.slice(0, 3);
-    result.push({
-      label:
-        i === 0 ? "Hoy" : i === 1 ? "Mañana" : shortDay + " " + dd + "/" + mm,
-      value: dayName + " " + dd + "/" + mm + "/" + yyyy,
-      dayName: dayName,
-    });
-  }
-  return result;
 };
 
 const buildGoogleCalendarDates = (jobDate?: string, jobTime?: string) => {
@@ -245,13 +218,12 @@ export default function ParentHomeScreen() {
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
 
-  const [globalDates] = useState(() => getGlobalUpcoming14Days());
+  const [defaultTodayDate] = useState<SelectedDateInfo>(() =>
+    buildDateInfo(new Date()),
+  );
   const [selectedZone, setSelectedZone] = useState<string>("Todas");
-  const [selectedGlobalDate, setSelectedGlobalDate] = useState<{
-    label: string;
-    value: string;
-    dayName: string;
-  }>(globalDates[0]);
+  const [selectedGlobalDate, setSelectedGlobalDate] =
+    useState<SelectedDateInfo>(defaultTodayDate);
   const [selectedGlobalStartTime, setSelectedGlobalStartTime] =
     useState<string>("09:00");
   const [selectedGlobalEndTime, setSelectedGlobalEndTime] =
@@ -348,7 +320,7 @@ export default function ParentHomeScreen() {
 
   const hasCustomFilters =
     selectedZone !== "Todas" ||
-    selectedGlobalDate.value !== globalDates[0].value ||
+    selectedGlobalDate.value !== defaultTodayDate.value ||
     selectedGlobalStartTime !== "09:00" ||
     selectedGlobalEndTime !== "11:00";
 
@@ -361,7 +333,7 @@ export default function ParentHomeScreen() {
 
   const handleResetFilters = () => {
     setSelectedZone("Todas");
-    setSelectedGlobalDate(globalDates[0]);
+    setSelectedGlobalDate(defaultTodayDate);
     setSelectedGlobalStartTime("09:00");
     setSelectedGlobalEndTime("11:00");
   };
@@ -1783,73 +1755,32 @@ export default function ParentHomeScreen() {
 
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>
-                  1. ¿Para cuándo necesitas la niñera?
+                  1. ¿Qué día necesitas la niñera?
                 </Text>
-                <AdaptiveChipGrid
-                  options={globalDates.map((dateObj) => ({
-                    label: `📅 ${dateObj.label}`,
-                    value: dateObj.value,
-                  }))}
-                  mode="single"
-                  selected={selectedGlobalDate.value}
-                  onSelect={(val) => {
-                    const found = globalDates.find((d) => d.value === val);
-                    if (found) setSelectedGlobalDate(found);
-                  }}
-                  shape="rounded"
-                  compact
-                  equalWidth
-                  minItemWidth={96}
-                  maxVisible={7}
-                  expandLabel="Próxima semana"
-                  collapseLabel="Ver menos"
-                />
-              </View>
-
-              <View style={styles.filterSection}>
-                <Text style={styles.filterLabel}>2. ¿A qué hora comienza?</Text>
-                <AdaptiveChipGrid
-                  options={AVAILABLE_START_TIMES.map((time) => ({
-                    label: `⏰ ${time}`,
-                    value: time,
-                  }))}
-                  mode="single"
-                  selected={selectedGlobalStartTime}
-                  onSelect={handleGlobalStartTimeChange}
-                  shape="rounded"
-                  compact
-                  equalWidth
-                  minItemWidth={84}
-                  maxVisible={8}
-                  expandLabel="Más horarios"
-                  collapseLabel="Ver menos"
+                <DateCalendarPicker
+                  selectedDate={selectedGlobalDate}
+                  onSelectDate={setSelectedGlobalDate}
+                  maxDaysAhead={MAX_BOOKING_DAYS_AHEAD}
                 />
               </View>
 
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>
-                  3. ¿A qué hora termina? (Mínimo 2 hrs)
+                  2. Horario (Mínimo 2 hrs)
                 </Text>
-                <AdaptiveChipGrid
-                  options={globalAvailableEndTimes.map((time) => ({
-                    label: `🏁 ${time}`,
-                    value: time,
-                  }))}
-                  mode="single"
-                  selected={selectedGlobalEndTime}
-                  onSelect={setSelectedGlobalEndTime}
-                  shape="rounded"
-                  compact
-                  equalWidth
-                  minItemWidth={84}
-                  maxVisible={8}
-                  expandLabel="Más horarios"
-                  collapseLabel="Ver menos"
+                <TimeRangePicker
+                  startTime={selectedGlobalStartTime}
+                  endTime={selectedGlobalEndTime}
+                  startOptions={AVAILABLE_START_TIMES}
+                  endOptions={globalAvailableEndTimes}
+                  onChangeStart={handleGlobalStartTimeChange}
+                  onChangeEnd={setSelectedGlobalEndTime}
+                  minDurationHours={2}
                 />
               </View>
 
               <View style={[styles.filterSection, { marginBottom: 0 }]}>
-                <Text style={styles.filterLabel}>4. ¿En qué comuna?</Text>
+                <Text style={styles.filterLabel}>3. ¿En qué comuna?</Text>
                 <AdaptiveChipGrid
                   options={FILTER_ZONES.map((zone) => ({
                     label: zone === "Todas" ? "🌎 Todas" : `📍 ${zone}`,
