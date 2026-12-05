@@ -1,3 +1,4 @@
+import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import AddressAutocompleteInput, {
   ResolvedPlaceData,
 } from "@/components/AddressAutocompleteInput";
@@ -20,10 +21,14 @@ import {
 
 const FILTER_ZONES = [
   "Todas",
-  "Santiago Centro",
   "Las Condes",
   "Providencia",
   "Vitacura",
+  "Santiago Centro",
+  "Lo Barnechea",
+  "Ñuñoa",
+  "La Reina",
+  "Peñalolén",
 ];
 
 const PARENT_COMMUNES = [
@@ -143,6 +148,10 @@ const timeToMinutes = (timeStr: string) => {
   return hours * 60 + minutes;
 };
 
+const AVAILABLE_START_TIMES = AVAILABLE_TIMES.filter(
+  (t) => timeToMinutes(t) <= timeToMinutes("20:00"),
+);
+
 const getHoursFromTimeRange = (jobTime?: string) => {
   if (!jobTime) return 2;
   const parts = jobTime.split("-").map((s) => s.trim());
@@ -236,7 +245,7 @@ export default function ParentHomeScreen() {
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
 
-  const globalDates = getGlobalUpcoming14Days();
+  const [globalDates] = useState(() => getGlobalUpcoming14Days());
   const [selectedZone, setSelectedZone] = useState<string>("Todas");
   const [selectedGlobalDate, setSelectedGlobalDate] = useState<{
     label: string;
@@ -336,6 +345,26 @@ export default function ParentHomeScreen() {
     detectCommuneFromAddress(parentProfile.address)
   ).trim();
   const shouldShowManualCommuneChips = !isAddressVerified || !effectiveCommune;
+
+  const hasCustomFilters =
+    selectedZone !== "Todas" ||
+    selectedGlobalDate.value !== globalDates[0].value ||
+    selectedGlobalStartTime !== "09:00" ||
+    selectedGlobalEndTime !== "11:00";
+
+  const selectedDurationHours = Math.max(
+    2,
+    (timeToMinutes(selectedGlobalEndTime) -
+      timeToMinutes(selectedGlobalStartTime)) /
+      60,
+  );
+
+  const handleResetFilters = () => {
+    setSelectedZone("Todas");
+    setSelectedGlobalDate(globalDates[0]);
+    setSelectedGlobalStartTime("09:00");
+    setSelectedGlobalEndTime("11:00");
+  };
 
   const handleAddressTextChange = (text: string) => {
     setParentProfile((prev) => ({
@@ -1611,12 +1640,7 @@ export default function ParentHomeScreen() {
     (n) => !n.is_read,
   ).length;
 
-  const modalDurationHours = Math.max(
-    2,
-    (timeToMinutes(selectedGlobalEndTime) -
-      timeToMinutes(selectedGlobalStartTime)) /
-      60,
-  );
+  const modalDurationHours = selectedDurationHours;
   const modalHourlyRate = Number(selectedSitter?.hourly_rate) || 10000;
   const modalTotalAmount = Math.round(modalDurationHours * modalHourlyRate);
   const modalPlatformFee = Math.round(
@@ -1736,127 +1760,109 @@ export default function ParentHomeScreen() {
         {activeTab === "nannies" && (
           <View style={styles.contentArea}>
             <View style={styles.filtersContainer}>
+              <View style={styles.filtersHeaderRow}>
+                <Text style={styles.filtersHeaderTitle}>
+                  🔍 Filtros de búsqueda
+                </Text>
+                <View style={styles.filtersHeaderActions}>
+                  <View style={styles.activeFilterBadge}>
+                    <Text style={styles.activeFilterBadgeText}>
+                      ⏱️ {selectedDurationHours} hrs
+                    </Text>
+                  </View>
+                  {hasCustomFilters && (
+                    <TouchableOpacity
+                      style={styles.clearFiltersBtn}
+                      onPress={handleResetFilters}
+                    >
+                      <Text style={styles.clearFiltersBtnText}>Limpiar</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>
                   1. ¿Para cuándo necesitas la niñera?
                 </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterScroll}
-                >
-                  {globalDates.map((dateObj) => (
-                    <TouchableOpacity
-                      key={dateObj.value}
-                      style={[
-                        styles.filterChip,
-                        selectedGlobalDate.value === dateObj.value &&
-                          styles.filterChipSelected,
-                      ]}
-                      onPress={() => setSelectedGlobalDate(dateObj)}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          selectedGlobalDate.value === dateObj.value &&
-                            styles.filterChipTextSelected,
-                        ]}
-                      >
-                        📅 {dateObj.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <AdaptiveChipGrid
+                  options={globalDates.map((dateObj) => ({
+                    label: `📅 ${dateObj.label}`,
+                    value: dateObj.value,
+                  }))}
+                  mode="single"
+                  selected={selectedGlobalDate.value}
+                  onSelect={(val) => {
+                    const found = globalDates.find((d) => d.value === val);
+                    if (found) setSelectedGlobalDate(found);
+                  }}
+                  shape="rounded"
+                  compact
+                  equalWidth
+                  minItemWidth={96}
+                  maxVisible={7}
+                  expandLabel="Próxima semana"
+                  collapseLabel="Ver menos"
+                />
               </View>
 
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>2. ¿A qué hora comienza?</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterScroll}
-                >
-                  {AVAILABLE_TIMES.map((time) => (
-                    <TouchableOpacity
-                      key={time}
-                      style={[
-                        styles.filterChip,
-                        selectedGlobalStartTime === time &&
-                          styles.filterChipSelected,
-                      ]}
-                      onPress={() => handleGlobalStartTimeChange(time)}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          selectedGlobalStartTime === time &&
-                            styles.filterChipTextSelected,
-                        ]}
-                      >
-                        ⏰ {time}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <AdaptiveChipGrid
+                  options={AVAILABLE_START_TIMES.map((time) => ({
+                    label: `⏰ ${time}`,
+                    value: time,
+                  }))}
+                  mode="single"
+                  selected={selectedGlobalStartTime}
+                  onSelect={handleGlobalStartTimeChange}
+                  shape="rounded"
+                  compact
+                  equalWidth
+                  minItemWidth={84}
+                  maxVisible={8}
+                  expandLabel="Más horarios"
+                  collapseLabel="Ver menos"
+                />
               </View>
 
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>
                   3. ¿A qué hora termina? (Mínimo 2 hrs)
                 </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterScroll}
-                >
-                  {globalAvailableEndTimes.map((time) => (
-                    <TouchableOpacity
-                      key={time}
-                      style={[
-                        styles.filterChip,
-                        selectedGlobalEndTime === time &&
-                          styles.filterChipSelected,
-                      ]}
-                      onPress={() => setSelectedGlobalEndTime(time)}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          selectedGlobalEndTime === time &&
-                            styles.filterChipTextSelected,
-                        ]}
-                      >
-                        🏁 {time}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <AdaptiveChipGrid
+                  options={globalAvailableEndTimes.map((time) => ({
+                    label: `🏁 ${time}`,
+                    value: time,
+                  }))}
+                  mode="single"
+                  selected={selectedGlobalEndTime}
+                  onSelect={setSelectedGlobalEndTime}
+                  shape="rounded"
+                  compact
+                  equalWidth
+                  minItemWidth={84}
+                  maxVisible={8}
+                  expandLabel="Más horarios"
+                  collapseLabel="Ver menos"
+                />
               </View>
 
-              <View style={styles.filterSection}>
+              <View style={[styles.filterSection, { marginBottom: 0 }]}>
                 <Text style={styles.filterLabel}>4. ¿En qué comuna?</Text>
-                <View style={styles.wrapContainer}>
-                  {FILTER_ZONES.map((zone) => (
-                    <TouchableOpacity
-                      key={zone}
-                      style={[
-                        styles.filterChip,
-                        selectedZone === zone && styles.filterChipSelected,
-                      ]}
-                      onPress={() => setSelectedZone(zone)}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          selectedZone === zone &&
-                            styles.filterChipTextSelected,
-                        ]}
-                      >
-                        {zone === "Todas" ? "🌎 Todas" : "📍 " + zone}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                <AdaptiveChipGrid
+                  options={FILTER_ZONES.map((zone) => ({
+                    label: zone === "Todas" ? "🌎 Todas" : `📍 ${zone}`,
+                    value: zone,
+                  }))}
+                  mode="single"
+                  selected={selectedZone}
+                  onSelect={setSelectedZone}
+                  shape="pill"
+                  maxVisible={5}
+                  expandLabel="Otras comunas"
+                  collapseLabel="Ver menos"
+                />
               </View>
             </View>
 
@@ -1869,11 +1875,34 @@ export default function ParentHomeScreen() {
             ) : babysitters.length === 0 ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyText}>
-                  No hay niñeras disponibles para esta fecha/hora/comuna.
+                  Aún no tenemos niñeras disponibles para esta combinación.
                 </Text>
                 <Text style={styles.emptySubText}>
-                  Intenta modificar tu búsqueda en los filtros superiores.
+                  Prueba ampliando la comuna o ajustando el horario de tu
+                  búsqueda.
                 </Text>
+                <View style={styles.emptyActionsRow}>
+                  {selectedZone !== "Todas" && (
+                    <TouchableOpacity
+                      style={styles.emptyPrimaryBtn}
+                      onPress={() => setSelectedZone("Todas")}
+                    >
+                      <Text style={styles.emptyPrimaryBtnText}>
+                        🌎 Ver todas las comunas
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                  {hasCustomFilters && (
+                    <TouchableOpacity
+                      style={styles.emptySecondaryBtn}
+                      onPress={handleResetFilters}
+                    >
+                      <Text style={styles.emptySecondaryBtnText}>
+                        🔄 Restablecer filtros
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
             ) : (
               <View style={styles.listContainer}>
@@ -1881,6 +1910,7 @@ export default function ParentHomeScreen() {
                   ✨ Mostrando niñeras disponibles para el{" "}
                   {selectedGlobalDate.label} de {selectedGlobalStartTime} a{" "}
                   {selectedGlobalEndTime}
+                  {selectedZone !== "Todas" ? ` en ${selectedZone}` : ""}
                 </Text>
                 {babysitters.map((sitter) => {
                   const reqData = myRequests[sitter.id];
@@ -2536,35 +2566,22 @@ export default function ParentHomeScreen() {
               />
 
               {shouldShowManualCommuneChips && (
-                <>
+                <View style={{ marginBottom: 16 }}>
                   <Text style={styles.inputLabel}>
                     Comuna (visible al solicitar — respaldo manual)
                   </Text>
-                  <View style={styles.communeChipsContainer}>
-                    {PARENT_COMMUNES.map((commune) => {
-                      const isSelected = selectedParentCommune === commune;
-                      return (
-                        <TouchableOpacity
-                          key={commune}
-                          style={[
-                            styles.communeChip,
-                            isSelected && styles.communeChipSelected,
-                          ]}
-                          onPress={() => setSelectedParentCommune(commune)}
-                        >
-                          <Text
-                            style={[
-                              styles.communeChipText,
-                              isSelected && styles.communeChipTextSelected,
-                            ]}
-                          >
-                            {commune}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </>
+                  <AdaptiveChipGrid
+                    options={PARENT_COMMUNES}
+                    mode="single"
+                    selected={selectedParentCommune}
+                    onSelect={setSelectedParentCommune}
+                    shape="pill"
+                    compact
+                    maxVisible={6}
+                    expandLabel="Más comunas"
+                    collapseLabel="Ver menos"
+                  />
+                </View>
               )}
 
               <Text style={styles.inputLabel}>
@@ -2900,35 +2917,22 @@ export default function ParentHomeScreen() {
                 />
 
                 {shouldShowManualCommuneChips && (
-                  <>
+                  <View style={{ marginBottom: 16 }}>
                     <Text style={styles.inputLabel}>
                       Comuna (si escribiste manualmente) *
                     </Text>
-                    <View style={styles.communeChipsContainer}>
-                      {PARENT_COMMUNES.map((commune) => {
-                        const isSelected = selectedParentCommune === commune;
-                        return (
-                          <TouchableOpacity
-                            key={commune}
-                            style={[
-                              styles.communeChip,
-                              isSelected && styles.communeChipSelected,
-                            ]}
-                            onPress={() => setSelectedParentCommune(commune)}
-                          >
-                            <Text
-                              style={[
-                                styles.communeChipText,
-                                isSelected && styles.communeChipTextSelected,
-                              ]}
-                            >
-                              {commune}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </>
+                    <AdaptiveChipGrid
+                      options={PARENT_COMMUNES}
+                      mode="single"
+                      selected={selectedParentCommune}
+                      onSelect={setSelectedParentCommune}
+                      shape="pill"
+                      compact
+                      maxVisible={6}
+                      expandLabel="Más comunas"
+                      collapseLabel="Ver menos"
+                    />
+                  </View>
                 )}
 
                 <Text style={styles.inputLabel}>
@@ -3390,9 +3394,55 @@ const styles = StyleSheet.create({
     backgroundColor: "#ffffff",
     padding: 16,
     borderRadius: 12,
-    marginBottom: 12,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: "#e2e8f0",
+  },
+  filtersHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 14,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#edf2f7",
+    gap: 8,
+  },
+  filtersHeaderTitle: {
+    fontSize: 15,
+    fontWeight: "bold",
+    color: "#1a202c",
+  },
+  filtersHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  activeFilterBadge: {
+    backgroundColor: "#fefcbf",
+    borderWidth: 1,
+    borderColor: "#d69e2e",
+    borderRadius: 999,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+  },
+  activeFilterBadgeText: {
+    fontSize: 12,
+    fontWeight: "bold",
+    color: "#975a16",
+  },
+  clearFiltersBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: "#edf2f7",
+    borderWidth: 1,
+    borderColor: "#cbd5e0",
+  },
+  clearFiltersBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#2b6cb0",
   },
   filterSection: { marginBottom: 16 },
   filterLabel: {
@@ -3400,49 +3450,7 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
     color: "#4a5568",
     marginBottom: 10,
-    paddingHorizontal: 4,
-  },
-  filterScroll: { gap: 8, paddingBottom: 4 },
-
-  wrapContainer: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-
-  filterChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    backgroundColor: "#edf2f7",
-    borderWidth: 1,
-    borderColor: "#cbd5e0",
-  },
-  filterChipSelected: { backgroundColor: "#ebf8ff", borderColor: "#3182ce" },
-  filterChipText: { fontSize: 14, fontWeight: "600", color: "#4a5568" },
-  filterChipTextSelected: { color: "#2b6cb0" },
-
-  communeChipsContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 16,
-  },
-  communeChip: {
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 18,
-    backgroundColor: "#edf2f7",
-    borderWidth: 1,
-    borderColor: "#cbd5e0",
-  },
-  communeChipSelected: {
-    backgroundColor: "#ebf8ff",
-    borderColor: "#3182ce",
-  },
-  communeChipText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#4a5568",
-  },
-  communeChipTextSelected: {
-    color: "#2b6cb0",
+    paddingHorizontal: 2,
   },
 
   privacyInfoBox: {
@@ -3864,15 +3872,59 @@ const styles = StyleSheet.create({
   jobDetailsText: { fontSize: 14, color: "#2b6cb0", fontWeight: "600" },
   dateText: { fontSize: 13, color: "#718096", marginBottom: 12, marginTop: 4 },
 
-  emptyState: { alignItems: "center", marginTop: 20, padding: 20 },
+  emptyState: {
+    width: "100%",
+    alignItems: "center",
+    marginTop: 12,
+    padding: 20,
+    backgroundColor: "#ffffff",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+  },
   emptyText: {
     fontSize: 16,
-    color: "#4a5568",
+    color: "#2d3748",
     fontWeight: "bold",
     textAlign: "center",
-    marginBottom: 8,
+    marginBottom: 6,
   },
-  emptySubText: { fontSize: 14, color: "#a0aec0", textAlign: "center" },
+  emptySubText: {
+    fontSize: 14,
+    color: "#718096",
+    textAlign: "center",
+    marginBottom: 14,
+  },
+  emptyActionsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+  },
+  emptyPrimaryBtn: {
+    backgroundColor: "#3182ce",
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+  },
+  emptyPrimaryBtnText: {
+    color: "#ffffff",
+    fontSize: 13,
+    fontWeight: "bold",
+  },
+  emptySecondaryBtn: {
+    backgroundColor: "#edf2f7",
+    borderWidth: 1,
+    borderColor: "#cbd5e0",
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+  },
+  emptySecondaryBtnText: {
+    color: "#2d3748",
+    fontSize: 13,
+    fontWeight: "bold",
+  },
 
   profileCard: {
     width: "100%",

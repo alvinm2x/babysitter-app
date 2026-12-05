@@ -1,3 +1,4 @@
+import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
 import { supabase } from "@/utils/supabase";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -17,10 +18,14 @@ import {
 } from "react-native";
 
 const AVAILABLE_ZONES = [
-  "Santiago Centro",
   "Las Condes",
   "Providencia",
   "Vitacura",
+  "Santiago Centro",
+  "Lo Barnechea",
+  "Ñuñoa",
+  "La Reina",
+  "Peñalolén",
 ];
 const DAYS = [
   "Lunes",
@@ -32,6 +37,11 @@ const DAYS = [
   "Domingo",
 ];
 const SHIFTS = ["Mañana", "Tarde", "Noche"];
+const SHIFT_OPTIONS = [
+  { label: "🌅 Mañana", value: "Mañana" },
+  { label: "☀️ Tarde", value: "Tarde" },
+  { label: "🌙 Noche", value: "Noche" },
+];
 const PLATFORM_COMMISSION_RATE = 0.3;
 
 const SANTIAGO_COMMUNES: { label: string; aliases: string[] }[] = [
@@ -1234,8 +1244,11 @@ export default function BabysitterHomeScreen() {
       );
       if (data.location_zone) {
         const zones = Array.isArray(data.location_zone)
-          ? data.location_zone
-          : data.location_zone.split(",").map((z: string) => z.trim());
+          ? data.location_zone.map((z: string) => z.trim()).filter(Boolean)
+          : data.location_zone
+              .split(",")
+              .map((z: string) => z.trim())
+              .filter(Boolean);
         setSelectedZones(zones);
       }
       if (data.available_days) setAvailableDays(data.available_days);
@@ -1369,6 +1382,21 @@ export default function BabysitterHomeScreen() {
     );
   };
 
+  const handleToggleAllZones = () => {
+    const allSelected = AVAILABLE_ZONES.every((z) => selectedZones.includes(z));
+    setSelectedZones(allSelected ? [] : [...AVAILABLE_ZONES]);
+  };
+
+  const handleToggleAllDays = () => {
+    const allSelected = DAYS.every((d) => availableDays.includes(d));
+    setAvailableDays(allSelected ? [] : [...DAYS]);
+  };
+
+  const handleToggleAllShifts = () => {
+    const allSelected = SHIFTS.every((s) => availableShifts.includes(s));
+    setAvailableShifts(allSelected ? [] : [...SHIFTS]);
+  };
+
   const handleSignOut = async () => {
     setLoadingAuth(true);
     const { error } = await supabase.auth.signOut();
@@ -1392,6 +1420,12 @@ export default function BabysitterHomeScreen() {
     (n) => !n.is_read,
   ).length;
   const hasValidPhone = (phone || "").replace(/\D/g, "").length >= 8;
+
+  const allZonesSelected = AVAILABLE_ZONES.every((z) =>
+    selectedZones.includes(z),
+  );
+  const allDaysSelected = DAYS.every((d) => availableDays.includes(d));
+  const allShiftsSelected = SHIFTS.every((s) => availableShifts.includes(s));
 
   const getPaymentStatusBadge = (paymentStatus?: string) => {
     switch (paymentStatus) {
@@ -2401,84 +2435,106 @@ export default function BabysitterHomeScreen() {
 
                   <View style={styles.sectionDivider} />
 
-                  <Text style={styles.sectionTitle}>📍 Comunas de Trabajo</Text>
-                  <View style={styles.chipContainer}>
-                    {AVAILABLE_ZONES.map((zone) => {
-                      const isSelected = selectedZones.includes(zone);
-                      return (
-                        <TouchableOpacity
-                          key={zone}
-                          style={[
-                            styles.chip,
-                            isSelected && styles.chipSelected,
-                          ]}
-                          onPress={() => toggleZone(zone)}
-                        >
-                          <Text
-                            style={[
-                              styles.chipText,
-                              isSelected && styles.chipTextSelected,
-                            ]}
-                          >
-                            {zone}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-
-                  <Text style={styles.sectionTitle}>📅 Días Disponibles</Text>
-                  <View style={styles.chipContainer}>
-                    {DAYS.map((day) => {
-                      const isSelected = availableDays.includes(day);
-                      return (
-                        <TouchableOpacity
-                          key={day}
-                          style={[
-                            styles.chip,
-                            isSelected && styles.chipSelected,
-                          ]}
-                          onPress={() => toggleDay(day)}
-                        >
-                          <Text
-                            style={[
-                              styles.chipText,
-                              isSelected && styles.chipTextSelected,
-                            ]}
-                          >
-                            {day}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-
-                  <Text style={styles.sectionTitle}>
-                    ⏰ Horarios Disponibles
+                  <Text style={styles.availabilityHelperText}>
+                    Marca tu disponibilidad referencial. Solo recibirás
+                    solicitudes que coincidan con tus comunas, días y bloques
+                    elegidos.
                   </Text>
-                  <View style={styles.chipContainer}>
-                    {SHIFTS.map((shift) => {
-                      const isSelected = availableShifts.includes(shift);
-                      return (
-                        <TouchableOpacity
-                          key={shift}
-                          style={[
-                            styles.chip,
-                            isSelected && styles.chipSelected,
-                          ]}
-                          onPress={() => toggleShift(shift)}
-                        >
-                          <Text
-                            style={[
-                              styles.chipText,
-                              isSelected && styles.chipTextSelected,
-                            ]}
-                          >
-                            {shift}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
+
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      📍 Comunas de Trabajo
+                    </Text>
+                    <View style={styles.sectionHeaderActions}>
+                      <View style={styles.selectionCountBadge}>
+                        <Text style={styles.selectionCountText}>
+                          {selectedZones.length}/{AVAILABLE_ZONES.length}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.quickSelectBtn}
+                        onPress={handleToggleAllZones}
+                      >
+                        <Text style={styles.quickSelectBtnText}>
+                          {allZonesSelected ? "Limpiar" : "Todas"}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  <View style={styles.gridBlock}>
+                    <AdaptiveChipGrid
+                      options={AVAILABLE_ZONES.map((zone) => ({
+                        label: `📍 ${zone}`,
+                        value: zone,
+                      }))}
+                      mode="multi"
+                      selected={selectedZones}
+                      onSelect={toggleZone}
+                      shape="pill"
+                    />
+                  </View>
+
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionTitle}>📅 Días Disponibles</Text>
+                    <View style={styles.sectionHeaderActions}>
+                      <View style={styles.selectionCountBadge}>
+                        <Text style={styles.selectionCountText}>
+                          {availableDays.length}/{DAYS.length}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.quickSelectBtn}
+                        onPress={handleToggleAllDays}
+                      >
+                        <Text style={styles.quickSelectBtnText}>
+                          {allDaysSelected ? "Limpiar" : "Todos"}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  <View style={styles.gridBlock}>
+                    <AdaptiveChipGrid
+                      options={DAYS}
+                      mode="multi"
+                      selected={availableDays}
+                      onSelect={toggleDay}
+                      shape="rounded"
+                      compact
+                      equalWidth
+                      minItemWidth={92}
+                    />
+                  </View>
+
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionTitle}>
+                      ⏰ Horarios Disponibles
+                    </Text>
+                    <View style={styles.sectionHeaderActions}>
+                      <View style={styles.selectionCountBadge}>
+                        <Text style={styles.selectionCountText}>
+                          {availableShifts.length}/{SHIFTS.length}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.quickSelectBtn}
+                        onPress={handleToggleAllShifts}
+                      >
+                        <Text style={styles.quickSelectBtnText}>
+                          {allShiftsSelected ? "Limpiar" : "Todos"}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  <View style={styles.gridBlock}>
+                    <AdaptiveChipGrid
+                      options={SHIFT_OPTIONS}
+                      mode="multi"
+                      selected={availableShifts}
+                      onSelect={toggleShift}
+                      shape="rounded"
+                      equalWidth
+                      minItemWidth={110}
+                    />
                   </View>
 
                   <TouchableOpacity
@@ -3331,38 +3387,66 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
 
-  sectionDivider: { height: 1, backgroundColor: "#e2e8f0", marginVertical: 24 },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 12,
-  },
-
-  chipContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
+  sectionDivider: { height: 1, backgroundColor: "#e2e8f0", marginVertical: 20 },
+  availabilityHelperText: {
+    fontSize: 13,
+    color: "#718096",
+    lineHeight: 18,
     marginBottom: 16,
   },
-  chip: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
+  sectionHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
+    gap: 8,
+  },
+  sectionHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  selectionCountBadge: {
+    backgroundColor: "#fefcbf",
+    borderWidth: 1,
+    borderColor: "#d69e2e",
+    borderRadius: 999,
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+  },
+  selectionCountText: {
+    fontSize: 12,
+    fontWeight: "bold",
+    color: "#975a16",
+  },
+  quickSelectBtn: {
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+    borderRadius: 999,
     backgroundColor: "#edf2f7",
     borderWidth: 1,
     borderColor: "#cbd5e0",
   },
-  chipSelected: { backgroundColor: "#ebf8ff", borderColor: "#3182ce" },
-  chipText: { fontSize: 14, fontWeight: "600", color: "#4a5568" },
-  chipTextSelected: { color: "#2b6cb0" },
+  quickSelectBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#2b6cb0",
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#2d3748",
+  },
+  gridBlock: {
+    marginBottom: 18,
+  },
 
   saveButton: {
     backgroundColor: "#3182ce",
     paddingVertical: 14,
     borderRadius: 8,
     alignItems: "center",
-    marginTop: 16,
+    marginTop: 8,
   },
   saveButtonSuccess: {
     backgroundColor: "#38a169",
