@@ -218,6 +218,7 @@ export default function BabysitterHomeScreen() {
   const mainScrollRef = useRef<ScrollView | null>(null);
   const cardPositionsRef = useRef<{ [key: string]: number }>({});
   const chatScrollRef = useRef<ScrollView | null>(null);
+  const handledParamRequestIdRef = useRef<string | null>(null);
 
   // Refs para Chat 2.0 (badges en vivo + typing broadcast)
   const currentUserIdRef = useRef<string | null>(null);
@@ -597,13 +598,17 @@ export default function BabysitterHomeScreen() {
     markChatAsRead(req.id);
   };
 
-  // ATERRIZAJE INTELIGENTE POR ?requestId=<ID> (ÍTEM #20 FASE 2)
+  // ATERRIZAJE INTELIGENTE POR ?requestId=<ID> (ÍTEM #20 FASE 2 — UNA SOLA VEZ)
   useEffect(() => {
     if (!paramRequestId || loadingRequests || requests.length === 0) return;
 
     const targetId = String(paramRequestId);
+    if (handledParamRequestIdRef.current === targetId) return;
+
     const found = requests.find((r) => String(r.id) === targetId);
     if (!found) return;
+
+    handledParamRequestIdRef.current = targetId;
 
     const s = String(found.status || "")
       .toLowerCase()
@@ -614,7 +619,7 @@ export default function BabysitterHomeScreen() {
     setActiveTab(isHistory ? "history" : "requests");
     setHighlightedRequestId(targetId);
 
-    const scrollTimer = setTimeout(() => {
+    setTimeout(() => {
       const targetY = cardPositionsRef.current[targetId];
       if (typeof targetY === "number" && mainScrollRef.current) {
         mainScrollRef.current.scrollTo({
@@ -623,8 +628,6 @@ export default function BabysitterHomeScreen() {
         });
       }
     }, 400);
-
-    return () => clearTimeout(scrollTimer);
   }, [paramRequestId, loadingRequests, requests]);
 
   useEffect(() => {

@@ -135,6 +135,7 @@ export default function ParentHomeScreen() {
   const mainScrollRef = useRef<ScrollView | null>(null);
   const cardPositionsRef = useRef<{ [key: string]: number }>({});
   const chatScrollRef = useRef<ScrollView | null>(null);
+  const handledParamRequestIdRef = useRef<string | null>(null);
 
   // Refs para Chat 2.0 (badges en vivo + typing broadcast)
   const currentUserIdRef = useRef<string | null>(null);
@@ -536,10 +537,11 @@ export default function ParentHomeScreen() {
     markChatAsRead(reqId);
   };
 
-  // ATERRIZAJE INTELIGENTE POR ?requestId=<ID> (ÍTEM #20 FASE 2)
+  // ATERRIZAJE INTELIGENTE POR ?requestId=<ID> (ÍTEM #20 FASE 2 — UNA SOLA VEZ)
   useEffect(() => {
     if (!paramRequestId) return;
     const targetId = String(paramRequestId);
+    if (handledParamRequestIdRef.current === targetId) return;
 
     const foundInHistory = historyRequests.find(
       (item) => String(item.id) === targetId,
@@ -549,11 +551,13 @@ export default function ParentHomeScreen() {
     );
 
     if (!foundInHistory && !foundInActive) return;
+    if (foundInActive && loadingData) return;
 
+    handledParamRequestIdRef.current = targetId;
     setActiveTab(foundInHistory ? "history" : "nannies");
     setHighlightedRequestId(targetId);
 
-    const scrollTimer = setTimeout(() => {
+    setTimeout(() => {
       const targetY = cardPositionsRef.current[targetId];
       if (typeof targetY === "number" && mainScrollRef.current) {
         mainScrollRef.current.scrollTo({
@@ -562,9 +566,7 @@ export default function ParentHomeScreen() {
         });
       }
     }, 450);
-
-    return () => clearTimeout(scrollTimer);
-  }, [paramRequestId, myRequests, historyRequests, babysitters]);
+  }, [paramRequestId, myRequests, historyRequests, babysitters, loadingData]);
 
   useEffect(() => {
     let reqSubscription: any = null;
