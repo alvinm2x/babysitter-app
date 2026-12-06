@@ -8,6 +8,21 @@ import DateCalendarPicker, {
 } from "@/components/DateCalendarPicker";
 import TimeRangePicker from "@/components/TimeRangePicker";
 import { supabase } from "@/utils/supabase";
+import {
+  AVAILABLE_START_TIMES,
+  buildGoogleCalendarDates,
+  formatDurationLabel,
+  formatJobTimeRange,
+  getDurationHours,
+  getHoursFromTimeRange,
+  getRequiredShiftsForRange,
+  getShortDateLabelFromJobDate,
+  getValidEndTimeOptions,
+  isEndTimeNextDay,
+  isOvernightTimeRange,
+  minutesToHHMM,
+  timeToMinutes,
+} from "@/utils/timeUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -75,38 +90,6 @@ const formatAddressWithCommune = (rawAddress: string, commune: string) => {
   return cleanAddr ? `${cleanAddr}, ${commune}` : commune;
 };
 
-const AVAILABLE_TIMES = [
-  "08:00",
-  "08:30",
-  "09:00",
-  "09:30",
-  "10:00",
-  "10:30",
-  "11:00",
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-  "14:00",
-  "14:30",
-  "15:00",
-  "15:30",
-  "16:00",
-  "16:30",
-  "17:00",
-  "17:30",
-  "18:00",
-  "18:30",
-  "19:00",
-  "19:30",
-  "20:00",
-  "20:30",
-  "21:00",
-  "21:30",
-  "22:00",
-];
-
 const MAX_BOOKING_DAYS_AHEAD = 30;
 const PLATFORM_COMMISSION_RATE = 0.3;
 
@@ -138,53 +121,6 @@ const formatMsgTime = (iso?: string) => {
 
 const stripSupportPrefix = (content?: string) => {
   return String(content || "").replace(/^\[Soporte[^\]]*\]:\s*/i, "");
-};
-
-const timeToMinutes = (timeStr: string) => {
-  const [hours, minutes] = timeStr.split(":").map(Number);
-  return hours * 60 + minutes;
-};
-
-const AVAILABLE_START_TIMES = AVAILABLE_TIMES.filter(
-  (t) => timeToMinutes(t) <= timeToMinutes("20:00"),
-);
-
-const getHoursFromTimeRange = (jobTime?: string) => {
-  if (!jobTime) return 2;
-  const parts = jobTime.split("-").map((s) => s.trim());
-  if (parts.length !== 2) return 2;
-  const diffMins = timeToMinutes(parts[1]) - timeToMinutes(parts[0]);
-  return diffMins > 0 ? diffMins / 60 : 2;
-};
-
-const buildGoogleCalendarDates = (jobDate?: string, jobTime?: string) => {
-  if (!jobDate || !jobTime) return "";
-  const dateMatch = jobDate.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  const timeMatch = jobTime.match(/(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2})/);
-  if (!dateMatch || !timeMatch) return "";
-
-  const dd = dateMatch[1];
-  const mm = dateMatch[2];
-  const yyyy = dateMatch[3];
-  const startH = timeMatch[1];
-  const startM = timeMatch[2];
-  const endH = timeMatch[3];
-  const endM = timeMatch[4];
-
-  const ymd = yyyy + mm + dd;
-  return (
-    "&dates=" +
-    ymd +
-    "T" +
-    startH +
-    startM +
-    "00/" +
-    ymd +
-    "T" +
-    endH +
-    endM +
-    "00"
-  );
 };
 
 export default function ParentHomeScreen() {
@@ -299,7 +235,7 @@ export default function ParentHomeScreen() {
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaveSuccess, setProfileSaveSuccess] = useState(false);
 
-  // ESTADOS DEL GATEKEEPER JUST-IN-TIME (ÍTEM #22 FASE 1 & 2)
+  // ESTADOS DEL GATEKEEPER JUST-IN-TIME (ÍTEM #22 FASE 1 & 2 + #31 TRASNOCHE)
   const [showOnboardingGateModal, setShowOnboardingGateModal] = useState(false);
   const [pendingSitterIdForGate, setPendingSitterIdForGate] = useState<
     string | null
@@ -324,12 +260,32 @@ export default function ParentHomeScreen() {
     selectedGlobalStartTime !== "09:00" ||
     selectedGlobalEndTime !== "11:00";
 
-  const selectedDurationHours = Math.max(
-    2,
-    (timeToMinutes(selectedGlobalEndTime) -
-      timeToMinutes(selectedGlobalStartTime)) /
-      60,
+  // ESTADOS CALCULADOS DE HORARIO Y TRASNOCHE (#31)
+  const isSelectedOvernight = isEndTimeNextDay(
+    selectedGlobalStartTime,
+    selectedGlobalEndTime,
   );
+  const selectedDurationHours = getDurationHours(
+    selectedGlobalStartTime,
+    selectedGlobalEndTime,
+  );
+  const selectedDurationLabel = formatDurationLabel(selectedDurationHours);
+  const globalAvailableEndTimes = getValidEndTimeOptions(
+    selectedGlobalStartTime,
+  );
+  const sameDayShortLabel = getShortDateLabelFromJobDate(
+    selectedGlobalDate.value,
+    0,
+  );
+  const nextDayShortLabel = getShortDateLabelFromJobDate(
+    selectedGlobalDate.value,
+    1,
+  );
+  const requiredShiftsForSelection = getRequiredShiftsForRange(
+    selectedGlobalStartTime,
+    selectedGlobalEndTime,
+  );
+  const requiresTrasnoche = requiredShiftsForSelection.includes("Trasnoche");
 
   const handleResetFilters = () => {
     setSelectedZone("Todas");
@@ -983,23 +939,33 @@ export default function ParentHomeScreen() {
   };
 
   const handleGlobalStartTimeChange = (newStartTime: string) => {
+    const prevDurationMins = Math.round(
+      getDurationHours(selectedGlobalStartTime, selectedGlobalEndTime) * 60,
+    );
+    const validEndOptions = getValidEndTimeOptions(newStartTime);
+
     setSelectedGlobalStartTime(newStartTime);
-    const startMins = timeToMinutes(newStartTime);
-    const endMins = timeToMinutes(selectedGlobalEndTime);
 
-    if (endMins - startMins < 120) {
-      const validEndTimes = AVAILABLE_TIMES.filter(
-        (t) => timeToMinutes(t) >= startMins + 120,
-      );
-      if (validEndTimes.length > 0) setSelectedGlobalEndTime(validEndTimes[0]);
+    if (validEndOptions.length === 0) return;
+
+    // Si la hora de término actual sigue siendo válida en el nuevo rango (2–12 hrs), conservarla
+    const stillValid = validEndOptions.find(
+      (opt) => opt.value === selectedGlobalEndTime,
+    );
+    if (stillValid) return;
+
+    // Si no, intentar mantener la duración previa ajustada a [min, max]
+    const targetExtendedMins = timeToMinutes(newStartTime) + prevDurationMins;
+    const minOpt = validEndOptions[0];
+    const maxOpt = validEndOptions[validEndOptions.length - 1];
+
+    if (targetExtendedMins <= minOpt.extendedMinutes) {
+      setSelectedGlobalEndTime(minOpt.value);
+    } else if (targetExtendedMins >= maxOpt.extendedMinutes) {
+      setSelectedGlobalEndTime(maxOpt.value);
+    } else {
+      setSelectedGlobalEndTime(minutesToHHMM(targetExtendedMins));
     }
-  };
-
-  const getShiftFromTimes = (start: string) => {
-    const startMins = timeToMinutes(start);
-    if (startMins < 720) return "Mañana";
-    if (startMins < 1140) return "Tarde";
-    return "Noche";
   };
 
   const loadBabysitters = async () => {
@@ -1015,8 +981,14 @@ export default function ParentHomeScreen() {
       }
 
       query = query.contains("available_days", [selectedGlobalDate.dayName]);
-      const shiftRequired = getShiftFromTimes(selectedGlobalStartTime);
-      query = query.contains("available_shifts", [shiftRequired]);
+
+      // Matching multi-bloque (#31): exige todos los bloques que el turno atraviesa
+      // (incluyendo opt-in "Trasnoche" si termina después de las 00:00)
+      const shiftsRequired = getRequiredShiftsForRange(
+        selectedGlobalStartTime,
+        selectedGlobalEndTime,
+      );
+      query = query.contains("available_shifts", shiftsRequired);
 
       const { data, error } = await query;
       if (error) throw error;
@@ -1131,13 +1103,23 @@ export default function ParentHomeScreen() {
   };
 
   const handleInitiateRequestBabysitter = (babysitterId: string) => {
-    const startMins = timeToMinutes(selectedGlobalStartTime);
-    const endMins = timeToMinutes(selectedGlobalEndTime);
+    const durationHours = getDurationHours(
+      selectedGlobalStartTime,
+      selectedGlobalEndTime,
+    );
 
-    if (endMins - startMins < 120) {
+    if (durationHours < 2) {
       showAlert(
         "Duración insuficiente",
         "El servicio requiere un mínimo de 2 horas.",
+      );
+      return;
+    }
+
+    if (durationHours > 12) {
+      showAlert(
+        "Duración máxima excedida",
+        "Cada turno puede tener un máximo de 12 horas continuas.",
       );
       return;
     }
@@ -1154,8 +1136,19 @@ export default function ParentHomeScreen() {
     const hasChildrenInfo =
       parentProfile.children_info &&
       parentProfile.children_info.trim().length >= 2;
+    const hasEmergencyContact = Boolean(
+      parentProfile.emergency_contact &&
+      parentProfile.emergency_contact.trim().length >= 5,
+    );
+    const missingNightEmergency = isSelectedOvernight && !hasEmergencyContact;
 
-    if (!hasPhone || !hasAddress || !hasCommune || !hasChildrenInfo) {
+    if (
+      !hasPhone ||
+      !hasAddress ||
+      !hasCommune ||
+      !hasChildrenInfo ||
+      missingNightEmergency
+    ) {
       if (
         !parentProfile.commune &&
         !selectedParentCommune &&
@@ -1206,6 +1199,17 @@ export default function ParentHomeScreen() {
       showAlert(
         "Información de los niños requerida",
         "Indica brevemente cuántos niños son y sus edades (ej: 1 niño de 3 años).",
+      );
+      return;
+    }
+    if (
+      isSelectedOvernight &&
+      (!parentProfile.emergency_contact ||
+        parentProfile.emergency_contact.trim().length < 5)
+    ) {
+      showAlert(
+        "Contacto de emergencia obligatorio",
+        "Para turnos que cruzan la medianoche (trasnoche) necesitamos un nombre y teléfono de respaldo ante cualquier eventualidad.",
       );
       return;
     }
@@ -1264,10 +1268,12 @@ export default function ParentHomeScreen() {
   };
 
   const confirmRequestBabysitter = async (babysitterId: string) => {
-    const startMins = timeToMinutes(selectedGlobalStartTime);
-    const endMins = timeToMinutes(selectedGlobalEndTime);
+    const durationHours = getDurationHours(
+      selectedGlobalStartTime,
+      selectedGlobalEndTime,
+    );
 
-    if (endMins - startMins < 120) {
+    if (durationHours < 2) {
       showAlert(
         "Duración insuficiente",
         "El servicio requiere un mínimo de 2 horas.",
@@ -1275,14 +1281,23 @@ export default function ParentHomeScreen() {
       return;
     }
 
-    const durationHours = (endMins - startMins) / 60;
+    if (durationHours > 12) {
+      showAlert(
+        "Duración máxima excedida",
+        "Cada turno puede tener un máximo de 12 horas continuas.",
+      );
+      return;
+    }
+
     const hourlyRate = Number(selectedSitter?.hourly_rate) || 10000;
     const totalAmount = Math.round(durationHours * hourlyRate);
     const platformFee = Math.round(totalAmount * PLATFORM_COMMISSION_RATE);
     const babysitterPayout = totalAmount - platformFee;
 
-    const timeRangeString =
-      selectedGlobalStartTime + " - " + selectedGlobalEndTime;
+    const timeRangeString = formatJobTimeRange(
+      selectedGlobalStartTime,
+      selectedGlobalEndTime,
+    );
 
     setRequestingId(babysitterId);
     try {
@@ -1338,10 +1353,14 @@ export default function ParentHomeScreen() {
 
       await sendNotificationToSitter(
         babysitterId,
-        "Nueva Solicitud",
+        isSelectedOvernight
+          ? "🌙 Nueva Solicitud Trasnoche"
+          : "Nueva Solicitud",
         "Un padre te ha enviado una solicitud de trabajo para el " +
           selectedGlobalDate.value +
           " (" +
+          timeRangeString +
+          " · " +
           formatCLP(babysitterPayout) +
           " líquidos).",
       );
@@ -1442,7 +1461,7 @@ export default function ParentHomeScreen() {
       "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" +
         text +
         datesParam +
-        "&details=" +
+        "&ctz=America%2FSantiago&details=" +
         details +
         "&location=" +
         location,
@@ -1604,15 +1623,12 @@ export default function ParentHomeScreen() {
     if (!error) router.replace("/");
   };
 
-  const globalAvailableEndTimes = AVAILABLE_TIMES.filter(
-    (time) =>
-      timeToMinutes(time) >= timeToMinutes(selectedGlobalStartTime) + 120,
-  );
   const unreadNotificationsCount = notifications.filter(
     (n) => !n.is_read,
   ).length;
 
   const modalDurationHours = selectedDurationHours;
+  const modalDurationLabel = selectedDurationLabel;
   const modalHourlyRate = Number(selectedSitter?.hourly_rate) || 10000;
   const modalTotalAmount = Math.round(modalDurationHours * modalHourlyRate);
   const modalPlatformFee = Math.round(
@@ -1737,9 +1753,21 @@ export default function ParentHomeScreen() {
                   🔍 Filtros de búsqueda
                 </Text>
                 <View style={styles.filtersHeaderActions}>
-                  <View style={styles.activeFilterBadge}>
-                    <Text style={styles.activeFilterBadgeText}>
-                      ⏱️ {selectedDurationHours} hrs
+                  <View
+                    style={[
+                      styles.activeFilterBadge,
+                      isSelectedOvernight && styles.activeFilterBadgeNight,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.activeFilterBadgeText,
+                        isSelectedOvernight &&
+                          styles.activeFilterBadgeTextNight,
+                      ]}
+                    >
+                      {isSelectedOvernight ? "🌙" : "⏱️"}{" "}
+                      {selectedDurationLabel}
                     </Text>
                   </View>
                   {hasCustomFilters && (
@@ -1766,7 +1794,7 @@ export default function ParentHomeScreen() {
 
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>
-                  2. Horario (Mínimo 2 hrs)
+                  2. Horario (Mín. 2 hrs · Máx. 12 hrs)
                 </Text>
                 <TimeRangePicker
                   startTime={selectedGlobalStartTime}
@@ -1776,7 +1804,21 @@ export default function ParentHomeScreen() {
                   onChangeStart={handleGlobalStartTimeChange}
                   onChangeEnd={setSelectedGlobalEndTime}
                   minDurationHours={2}
+                  maxDurationHours={12}
+                  sameDayLabel={sameDayShortLabel}
+                  nextDayLabel={nextDayShortLabel}
+                  isEndNextDay={isSelectedOvernight}
                 />
+
+                {isSelectedOvernight && (
+                  <View style={styles.overnightFilterBanner}>
+                    <Text style={styles.overnightFilterBannerText}>
+                      🌙 Turno trasnoche: {sameDayShortLabel}{" "}
+                      {selectedGlobalStartTime} → {nextDayShortLabel}{" "}
+                      {selectedGlobalEndTime} ({selectedDurationLabel})
+                    </Text>
+                  </View>
+                )}
               </View>
 
               <View style={[styles.filterSection, { marginBottom: 0 }]}>
@@ -1806,11 +1848,14 @@ export default function ParentHomeScreen() {
             ) : babysitters.length === 0 ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyText}>
-                  Aún no tenemos niñeras disponibles para esta combinación.
+                  {requiresTrasnoche
+                    ? "Aún no hay niñeras con turno Trasnoche activado para esta búsqueda."
+                    : "Aún no tenemos niñeras disponibles para esta combinación."}
                 </Text>
                 <Text style={styles.emptySubText}>
-                  Prueba ampliando la comuna o ajustando el horario de tu
-                  búsqueda.
+                  {requiresTrasnoche
+                    ? "Los turnos que pasan de las 00:00 solo muestran niñeras que habilitaron disponibilidad en madrugada (00:00–06:00). Prueba ampliando la comuna o ajustando el horario."
+                    : "Prueba ampliando la comuna o ajustando el horario de tu búsqueda."}
                 </Text>
                 <View style={styles.emptyActionsRow}>
                   {selectedZone !== "Todas" && (
@@ -1838,9 +1883,12 @@ export default function ParentHomeScreen() {
             ) : (
               <View style={styles.listContainer}>
                 <Text style={styles.resultsSummary}>
-                  ✨ Mostrando niñeras disponibles para el{" "}
-                  {selectedGlobalDate.label} de {selectedGlobalStartTime} a{" "}
-                  {selectedGlobalEndTime}
+                  {isSelectedOvernight ? "🌙" : "✨"} Mostrando niñeras
+                  disponibles para el {selectedGlobalDate.label} de{" "}
+                  {selectedGlobalStartTime} a {selectedGlobalEndTime}
+                  {isSelectedOvernight
+                    ? ` (${nextDayShortLabel} · +1 día)`
+                    : ""}
                   {selectedZone !== "Todas" ? ` en ${selectedZone}` : ""}
                 </Text>
                 {babysitters.map((sitter) => {
@@ -1865,6 +1913,10 @@ export default function ParentHomeScreen() {
                     : "Nuevo";
 
                   const reqHours = getHoursFromTimeRange(reqData?.job_time);
+                  const reqHoursLabel = formatDurationLabel(reqHours);
+                  const reqIsOvernight = isOvernightTimeRange(
+                    reqData?.job_time,
+                  );
                   const reqRate = Number(sitter.hourly_rate) || 10000;
                   const reqTotal =
                     Number(reqData?.total_amount) ||
@@ -1985,6 +2037,13 @@ export default function ParentHomeScreen() {
                               </Text>
                               .
                             </Text>
+                            {reqIsOvernight && (
+                              <View style={styles.overnightTagPill}>
+                                <Text style={styles.overnightTagPillText}>
+                                  🌙 Turno Trasnoche (+1 día)
+                                </Text>
+                              </View>
+                            )}
                           </View>
 
                           <TouchableOpacity
@@ -2018,7 +2077,7 @@ export default function ParentHomeScreen() {
                                   Duración agendada:
                                 </Text>
                                 <Text style={styles.breakdownValue}>
-                                  {reqHours} hrs ({reqData?.job_time})
+                                  {reqHoursLabel} ({reqData?.job_time})
                                 </Text>
                               </View>
                               <View style={styles.breakdownDivider} />
@@ -2156,6 +2215,18 @@ export default function ParentHomeScreen() {
                             {reqData?.job_date || "Pendiente"} •{" "}
                             {reqData?.job_time || ""})
                           </Text>
+                          {reqIsOvernight && (
+                            <View
+                              style={[
+                                styles.overnightTagPill,
+                                { marginBottom: 8 },
+                              ]}
+                            >
+                              <Text style={styles.overnightTagPillText}>
+                                🌙 Turno Trasnoche (+1 día)
+                              </Text>
+                            </View>
+                          )}
                           <Text style={styles.pendingPrivacyHint}>
                             🔒 Tu dirección exacta y teléfono permanecen ocultos
                             hasta que {sitter.first_name} acepte el turno.
@@ -2225,8 +2296,8 @@ export default function ParentHomeScreen() {
                             <View style={styles.breakdownCard}>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Cálculo ({reqHours} hrs × {formatCLP(reqRate)}
-                                  ):
+                                  Cálculo ({reqHoursLabel} ×{" "}
+                                  {formatCLP(reqRate)}):
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqTotal)}
@@ -2299,6 +2370,8 @@ export default function ParentHomeScreen() {
                   const isRejected = item.status === "rejected";
 
                   const histHours = getHoursFromTimeRange(item.job_time);
+                  const histHoursLabel = formatDurationLabel(histHours);
+                  const histIsOvernight = isOvernightTimeRange(item.job_time);
                   const histRate = Number(sitter.hourly_rate) || 10000;
                   const histTotal =
                     Number(item.total_amount) ||
@@ -2370,8 +2443,20 @@ export default function ParentHomeScreen() {
                         </Text>
                         <Text style={styles.jobDetailsText}>
                           ⏰ Horario: {item.job_time || "No especificado"} (
-                          {histHours} hrs)
+                          {histHoursLabel})
                         </Text>
+                        {histIsOvernight && (
+                          <View
+                            style={[
+                              styles.overnightTagPill,
+                              { alignSelf: "flex-start", marginTop: 6 },
+                            ]}
+                          >
+                            <Text style={styles.overnightTagPillText}>
+                              🌙 Turno Trasnoche (+1 día)
+                            </Text>
+                          </View>
+                        )}
                       </View>
 
                       <TouchableOpacity
@@ -2392,7 +2477,7 @@ export default function ParentHomeScreen() {
                         <View style={styles.breakdownCard}>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Tarifa hora × {histHours} hrs:
+                              Tarifa hora × {histHoursLabel}:
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histTotal)}
@@ -2538,7 +2623,9 @@ export default function ParentHomeScreen() {
                 multiline
                 numberOfLines={3}
               />
-              <Text style={styles.inputLabel}>Contacto de Emergencia</Text>
+              <Text style={styles.inputLabel}>
+                Contacto de Emergencia (Obligatorio en turnos trasnoche)
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder="Nombre y teléfono de un familiar"
@@ -2666,7 +2753,7 @@ export default function ParentHomeScreen() {
                         alignItems: "center",
                       }}
                     >
-                      <View>
+                      <View style={{ flex: 1, paddingRight: 8 }}>
                         <Text
                           style={{
                             fontSize: 13,
@@ -2683,9 +2770,26 @@ export default function ParentHomeScreen() {
                             fontWeight: "600",
                           }}
                         >
-                          ⏰ {modalDurationHours} hrs ({selectedGlobalStartTime}{" "}
-                          - {selectedGlobalEndTime})
+                          ⏰ {modalDurationLabel} (
+                          {formatJobTimeRange(
+                            selectedGlobalStartTime,
+                            selectedGlobalEndTime,
+                          )}
+                          )
                         </Text>
+                        {isSelectedOvernight && (
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              color: "#2b6cb0",
+                              fontWeight: "700",
+                              marginTop: 2,
+                            }}
+                          >
+                            🌙 {sameDayShortLabel} {selectedGlobalStartTime} →{" "}
+                            {nextDayShortLabel} {selectedGlobalEndTime}
+                          </Text>
+                        )}
                         <Text style={styles.modalPriceText}>
                           {formatCLP(modalTotalAmount)}
                         </Text>
@@ -2789,7 +2893,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL GATEKEEPER JUST-IN-TIME DE DATOS MÍNIMOS (ÍTEM #22 & #28) */}
+      {/* MODAL GATEKEEPER JUST-IN-TIME DE DATOS MÍNIMOS (ÍTEM #22, #28 & #31) */}
       {showOnboardingGateModal && (
         <Modal
           visible={showOnboardingGateModal}
@@ -2833,6 +2937,22 @@ export default function ParentHomeScreen() {
                     únicamente al confirmarse la reserva.
                   </Text>
                 </View>
+
+                {isSelectedOvernight && (
+                  <View style={styles.overnightGateNotice}>
+                    <Text style={styles.overnightGateNoticeTitle}>
+                      🌙 Resguardo para turno trasnoche
+                    </Text>
+                    <Text style={styles.overnightGateNoticeText}>
+                      Como tu turno cruza la medianoche (término{" "}
+                      {selectedGlobalEndTime} +1 día), requerimos un{" "}
+                      <Text style={{ fontWeight: "bold" }}>
+                        Contacto de Emergencia
+                      </Text>{" "}
+                      para mayor tranquilidad de tu familia y de la niñera.
+                    </Text>
+                  </View>
+                )}
 
                 <Text style={styles.inputLabel}>
                   1. Dirección (calle y número, sin depto) *
@@ -2905,7 +3025,9 @@ export default function ParentHomeScreen() {
                 />
 
                 <Text style={styles.inputLabel}>
-                  5. Contacto de Emergencia (Opcional)
+                  {isSelectedOvernight
+                    ? "5. Contacto de Emergencia * (obligatorio en trasnoche)"
+                    : "5. Contacto de Emergencia (Opcional)"}
                 </Text>
                 <TextInput
                   style={styles.input}
@@ -3357,10 +3479,17 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     paddingHorizontal: 10,
   },
+  activeFilterBadgeNight: {
+    backgroundColor: "#ebf8ff",
+    borderColor: "#90cdf4",
+  },
   activeFilterBadgeText: {
     fontSize: 12,
     fontWeight: "bold",
     color: "#975a16",
+  },
+  activeFilterBadgeTextNight: {
+    color: "#2b6cb0",
   },
   clearFiltersBtn: {
     paddingVertical: 4,
@@ -3382,6 +3511,54 @@ const styles = StyleSheet.create({
     color: "#4a5568",
     marginBottom: 10,
     paddingHorizontal: 2,
+  },
+  overnightFilterBanner: {
+    marginTop: 10,
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1,
+    borderColor: "#90cdf4",
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  overnightFilterBannerText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#2b6cb0",
+    textAlign: "center",
+  },
+  overnightTagPill: {
+    marginTop: 6,
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1,
+    borderColor: "#90cdf4",
+    borderRadius: 999,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+  },
+  overnightTagPillText: {
+    fontSize: 11,
+    fontWeight: "bold",
+    color: "#2b6cb0",
+  },
+  overnightGateNotice: {
+    backgroundColor: "#f0f5ff",
+    borderWidth: 1,
+    borderColor: "#90cdf4",
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 16,
+  },
+  overnightGateNoticeTitle: {
+    fontSize: 13,
+    fontWeight: "bold",
+    color: "#2b6cb0",
+    marginBottom: 2,
+  },
+  overnightGateNoticeText: {
+    fontSize: 12,
+    color: "#2c5282",
+    lineHeight: 17,
   },
 
   privacyInfoBox: {

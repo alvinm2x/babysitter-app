@@ -1,6 +1,12 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
 import { supabase } from "@/utils/supabase";
+import {
+  buildGoogleCalendarDates,
+  formatDurationLabel,
+  getHoursFromTimeRange,
+  isOvernightTimeRange,
+} from "@/utils/timeUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -36,11 +42,12 @@ const DAYS = [
   "Sábado",
   "Domingo",
 ];
-const SHIFTS = ["Mañana", "Tarde", "Noche"];
+const SHIFTS = ["Mañana", "Tarde", "Noche", "Trasnoche"];
 const SHIFT_OPTIONS = [
-  { label: "🌅 Mañana", value: "Mañana" },
-  { label: "☀️ Tarde", value: "Tarde" },
-  { label: "🌙 Noche", value: "Noche" },
+  { label: "🌅 Mañana (07–12)", value: "Mañana" },
+  { label: "☀️ Tarde (12–19)", value: "Tarde" },
+  { label: "🌆 Noche (19–00)", value: "Noche" },
+  { label: "🌙 Trasnoche (00–06)", value: "Trasnoche" },
 ];
 const PLATFORM_COMMISSION_RATE = 0.3;
 
@@ -171,36 +178,6 @@ const showAlert = (title: string, message: string) => {
   }
 };
 
-const buildGoogleCalendarDates = (jobDate?: string, jobTime?: string) => {
-  if (!jobDate || !jobTime) return "";
-  const dateMatch = jobDate.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  const timeMatch = jobTime.match(/(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2})/);
-  if (!dateMatch || !timeMatch) return "";
-
-  const dd = dateMatch[1];
-  const mm = dateMatch[2];
-  const yyyy = dateMatch[3];
-  const startH = timeMatch[1];
-  const startM = timeMatch[2];
-  const endH = timeMatch[3];
-  const endM = timeMatch[4];
-
-  const ymd = yyyy + mm + dd;
-  return (
-    "&dates=" +
-    ymd +
-    "T" +
-    startH +
-    startM +
-    "00/" +
-    ymd +
-    "T" +
-    endH +
-    endM +
-    "00"
-  );
-};
-
 const formatCLP = (amount: number | string) => {
   const num = Number(amount) || 0;
   return "$" + new Intl.NumberFormat("es-CL").format(Math.round(num)) + " CLP";
@@ -227,19 +204,6 @@ const formatCurrencyInput = (value: string) => {
   const cleanValue = value.replace(/\D/g, "");
   if (!cleanValue) return "";
   return new Intl.NumberFormat("es-CL").format(Number(cleanValue));
-};
-
-const timeToMinutes = (timeStr: string) => {
-  const [hours, minutes] = timeStr.split(":").map(Number);
-  return hours * 60 + minutes;
-};
-
-const getHoursFromTimeRange = (jobTime?: string) => {
-  if (!jobTime) return 2;
-  const parts = jobTime.split("-").map((s) => s.trim());
-  if (parts.length !== 2) return 2;
-  const diffMins = timeToMinutes(parts[1]) - timeToMinutes(parts[0]);
-  return diffMins > 0 ? diffMins / 60 : 2;
 };
 
 export default function BabysitterHomeScreen() {
@@ -1209,7 +1173,7 @@ export default function BabysitterHomeScreen() {
       "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" +
         text +
         datesParam +
-        "&details=" +
+        "&ctz=America%2FSantiago&details=" +
         details +
         "&location=" +
         location,
@@ -1615,6 +1579,8 @@ export default function BabysitterHomeScreen() {
                     !exactLocationUnlocked && hasValidApproxCoords(parentInfo);
 
                   const reqHours = getHoursFromTimeRange(req.job_time);
+                  const reqHoursLabel = formatDurationLabel(reqHours);
+                  const reqIsOvernight = isOvernightTimeRange(req.job_time);
                   const myRate = Number(hourlyRate.replace(/\D/g, "")) || 10000;
                   const reqTotal =
                     Number(req.total_amount) || Math.round(reqHours * myRate);
@@ -1684,11 +1650,26 @@ export default function BabysitterHomeScreen() {
                           </Text>
                           <Text style={styles.jobDetailsText}>
                             ⏰ Horario: {req.job_time || "No especificado"} (
-                            {reqHours} hrs)
+                            {reqHoursLabel})
                           </Text>
                           <Text style={styles.jobDetailsText}>
                             📍 Comuna aproximada: {approximateZone}
                           </Text>
+                          {reqIsOvernight && (
+                            <View style={styles.overnightBadgeRow}>
+                              <View style={styles.overnightBadge}>
+                                <Text style={styles.overnightBadgeText}>
+                                  🌙 Turno Trasnoche (+1 día)
+                                </Text>
+                              </View>
+                              {!isAccepted && (
+                                <Text style={styles.overnightReturnHint}>
+                                  Termina de madrugada; evalúa tu traslado de
+                                  regreso antes de aceptar.
+                                </Text>
+                              )}
+                            </View>
+                          )}
                         </View>
                       )}
 
@@ -1744,6 +1725,14 @@ export default function BabysitterHomeScreen() {
 
                       {isExpanded && (
                         <View style={styles.breakdownCard}>
+                          <View style={styles.breakdownRow}>
+                            <Text style={styles.breakdownLabel}>
+                              Duración ({reqHoursLabel}):
+                            </Text>
+                            <Text style={styles.breakdownValue}>
+                              {req.job_time || "No especificado"}
+                            </Text>
+                          </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
                               Valor total del servicio:
@@ -2178,6 +2167,8 @@ export default function BabysitterHomeScreen() {
                   );
 
                   const histHours = getHoursFromTimeRange(req.job_time);
+                  const histHoursLabel = formatDurationLabel(histHours);
+                  const histIsOvernight = isOvernightTimeRange(req.job_time);
                   const myRate = Number(hourlyRate.replace(/\D/g, "")) || 10000;
                   const histTotal =
                     Number(req.total_amount) || Math.round(histHours * myRate);
@@ -2250,8 +2241,17 @@ export default function BabysitterHomeScreen() {
                           </Text>
                           <Text style={styles.jobDetailsText}>
                             ⏰ Horario: {req.job_time || "No especificado"} (
-                            {histHours} hrs)
+                            {histHoursLabel})
                           </Text>
+                          {histIsOvernight && (
+                            <View style={styles.overnightBadgeRow}>
+                              <View style={styles.overnightBadge}>
+                                <Text style={styles.overnightBadgeText}>
+                                  🌙 Turno Trasnoche (+1 día)
+                                </Text>
+                              </View>
+                            </View>
+                          )}
                         </View>
                       )}
                       {isCompleted && (
@@ -2271,6 +2271,14 @@ export default function BabysitterHomeScreen() {
                           </TouchableOpacity>
                           {isHistExpanded && (
                             <View style={styles.breakdownCard}>
+                              <View style={styles.breakdownRow}>
+                                <Text style={styles.breakdownLabel}>
+                                  Duración ({histHoursLabel}):
+                                </Text>
+                                <Text style={styles.breakdownValue}>
+                                  {req.job_time || "No especificado"}
+                                </Text>
+                              </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
                                   Valor total del servicio:
@@ -2533,8 +2541,16 @@ export default function BabysitterHomeScreen() {
                       onSelect={toggleShift}
                       shape="rounded"
                       equalWidth
-                      minItemWidth={110}
+                      minItemWidth={135}
                     />
+                    <Text style={styles.trasnocheOptInHint}>
+                      🌙 Activa{" "}
+                      <Text style={{ fontWeight: "700" }}>
+                        Trasnoche (00–06)
+                      </Text>{" "}
+                      solo si estás disponible para turnos nocturnos o eventos
+                      que terminan de madrugada (+1 día).
+                    </Text>
                   </View>
 
                   <TouchableOpacity
@@ -3013,6 +3029,35 @@ const styles = StyleSheet.create({
     color: "#2b6cb0",
     fontWeight: "600",
     marginBottom: 2,
+  },
+  overnightBadgeRow: {
+    marginTop: 6,
+    gap: 4,
+  },
+  overnightBadge: {
+    alignSelf: "flex-start",
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#90cdf4",
+    borderRadius: 999,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+  },
+  overnightBadgeText: {
+    fontSize: 11,
+    fontWeight: "bold",
+    color: "#2b6cb0",
+  },
+  overnightReturnHint: {
+    fontSize: 12,
+    color: "#2c5282",
+    lineHeight: 16,
+  },
+  trasnocheOptInHint: {
+    fontSize: 12,
+    color: "#4a5568",
+    marginTop: 8,
+    lineHeight: 17,
   },
 
   privacyLockBanner: {

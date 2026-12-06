@@ -1,4 +1,5 @@
 import { supabase } from "@/utils/supabase";
+import { isOvernightTimeRange, parseJobStartEndDates } from "@/utils/timeUtils";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -22,7 +23,7 @@ const COVERAGE_ZONES = [
   "Vitacura",
   "Santiago Centro",
 ];
-const COVERAGE_SHIFTS = ["Mañana", "Tarde", "Noche"];
+const COVERAGE_SHIFTS = ["Mañana", "Tarde", "Noche", "Trasnoche"];
 
 const showAlert = (title: string, message: string) => {
   if (Platform.OS === "web") {
@@ -184,33 +185,52 @@ const getRequestFinancials = (req: any) => {
 };
 
 const parseJobWindow = (jobDate?: string, jobTime?: string) => {
-  let jobDateStr = String(jobDate || "").trim();
-  const slashMatch = jobDateStr.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  if (slashMatch) {
-    jobDateStr = `${slashMatch[3]}-${slashMatch[2]}-${slashMatch[1]}`;
+  const parsed = parseJobStartEndDates(jobDate, jobTime);
+  if (parsed) {
+    return {
+      startDate: parsed.start,
+      endDate: parsed.end,
+      isValidStart: !isNaN(parsed.start.getTime()),
+      isOvernight: parsed.isOvernight,
+    };
   }
 
-  const timeParts = String(jobTime || "09:00 - 11:00")
-    .split("-")
-    .map((s) => s.trim());
-  const startTime = timeParts[0] || "09:00";
-  const endTime = timeParts[1] || "";
+  // Fallback para fechas legacy en formato YYYY-MM-DD
+  const jobDateStr = String(jobDate || "").trim();
+  const timeMatch = String(jobTime || "09:00 - 11:00").match(
+    /(\d{1,2}):(\d{2})(?:\s*-\s*(\d{1,2}):(\d{2}))?/,
+  );
+  const startH = timeMatch ? Number(timeMatch[1]) : 9;
+  const startM = timeMatch ? Number(timeMatch[2]) : 0;
+  const hasEnd = Boolean(timeMatch && timeMatch[3] && timeMatch[4]);
+  const endH = hasEnd && timeMatch ? Number(timeMatch[3]) : 0;
+  const endM = hasEnd && timeMatch ? Number(timeMatch[4]) : 0;
 
-  const startDate = new Date(`${jobDateStr}T${startTime}:00`);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const startDate = new Date(
+    `${jobDateStr}T${pad2(startH)}:${pad2(startM)}:00`,
+  );
   const isValidStart = !isNaN(startDate.getTime());
 
   let endDate: Date | null = null;
-  if (isValidStart && endTime) {
-    const parsedEnd = new Date(`${jobDateStr}T${endTime}:00`);
+  let isOvernight = isOvernightTimeRange(jobTime);
+
+  if (isValidStart && hasEnd) {
+    const parsedEnd = new Date(`${jobDateStr}T${pad2(endH)}:${pad2(endM)}:00`);
     if (!isNaN(parsedEnd.getTime())) {
+      if (endH * 60 + endM <= startH * 60 + startM) {
+        parsedEnd.setDate(parsedEnd.getDate() + 1);
+        isOvernight = true;
+      }
       endDate = parsedEnd;
     }
   }
+
   if (isValidStart && !endDate) {
     endDate = new Date(startDate.getTime() + 2 * 60 * 60 * 1000);
   }
 
-  return { startDate, endDate, isValidStart };
+  return { startDate, endDate, isValidStart, isOvernight };
 };
 
 const evaluateEscrowState = (req: any) => {
@@ -300,17 +320,22 @@ const getConciergeTemplates = (req: any) => {
 };
 
 // -----------------------------------------------------------------------------
-// MOTOR DETERMINISTA DE ALERTAS (FASE 1 & FASE 3: LIMPIEZA DE VENCIDOS)
+// MOTOR DETERMINISTA DE ALERTAS (SOPORTE TRASNOCHE / TURNOS LARGOS #31)
 // -----------------------------------------------------------------------------
 const evaluateJobAlert = (req: any) => {
   const now = new Date();
-  const { startDate, isValidStart } = parseJobWindow(
+  const { startDate, endDate, isValidStart } = parseJobWindow(
     req.job_date,
     req.job_time,
   );
   const diffHours = isValidStart
     ? (startDate.getTime() - now.getTime()) / (1000 * 60 * 60)
     : 999;
+  const hasEnded = isValidStart
+    ? endDate
+      ? now.getTime() > endDate.getTime()
+      : diffHours < -2
+    : false;
 
   // Si la fecha y hora del turno ya quedaron en el pasado y sigue pendiente, lo filtramos
   if (req.status === "pending" && diffHours < -1) {
@@ -334,19 +359,22 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  // 2. CRITICAL_CHECKIN (Turno inminente o ya iniciado)
+  // 2. CRITICAL_CHECKIN (Turno inminente o actualmente en curso hasta endDate real)
   if (
     req.status === "accepted" &&
     req.payment_status === "held" &&
-    diffHours > -2 &&
+    !hasEnded &&
     diffHours < 2
   ) {
+    const inProgress = diffHours <= 0;
     return {
       type: "critical",
       color: "#dd6b20",
       bg: "#fffff0",
-      badge: "🟡 INMINENTE",
-      message: "Servicio inicia pronto o acaba de empezar. Verificar check-in.",
+      badge: inProgress ? "🟡 EN CURSO" : "🟡 INMINENTE",
+      message: inProgress
+        ? "Turno actualmente en curso. Verificar check-in o novedades."
+        : "Servicio inicia pronto. Verificar check-in.",
       actionType: "check_in",
     };
   }
@@ -363,12 +391,8 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  // 4. WARNING_NEEDS_COMPLETION (Cierre atrasado)
-  if (
-    req.status === "accepted" &&
-    req.payment_status === "held" &&
-    diffHours < -2
-  ) {
+  // 4. WARNING_NEEDS_COMPLETION (Cierre atrasado después de endDate real)
+  if (req.status === "accepted" && req.payment_status === "held" && hasEnded) {
     return {
       type: "warning",
       color: "#319795",
@@ -1516,7 +1540,7 @@ export default function AdminDashboardScreen() {
 
   const completedRequests = requests.filter((r) => r.status === "completed");
 
-  // MÉTRICAS DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1)
+  // MÉTRICAS DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #31 TRASNOCHE)
   const scopedSitters = hideAdminTestAccounts
     ? babysittersDirectory.filter((s) => !s.isAdminAccount)
     : babysittersDirectory;
@@ -1566,7 +1590,7 @@ export default function AdminDashboardScreen() {
     if (sitterSearchQuery.trim()) {
       const q = normalizeText(sitterSearchQuery.trim());
       const haystack = normalizeText(
-        `${s.displayName} ${s.phone} ${s.zones.join(" ")}`,
+        `${s.displayName} ${s.phone} ${s.zones.join(" ")} ${s.shifts.join(" ")}`,
       );
       if (!haystack.includes(q)) return false;
     }
@@ -1715,6 +1739,7 @@ export default function AdminDashboardScreen() {
                   const sitterName = req.babysitter?.first_name || "Niñera";
                   const msgCount = msgCountsMap[String(req.id)] || 0;
                   const unreadCount = unreadCountsMap[String(req.id)] || 0;
+                  const reqIsOvernight = isOvernightTimeRange(req.job_time);
 
                   return (
                     <View
@@ -1725,14 +1750,23 @@ export default function AdminDashboardScreen() {
                       ]}
                     >
                       <View style={styles.cardHeader}>
-                        <Text
-                          style={[
-                            styles.badge,
-                            { backgroundColor: alert.color, color: "#fff" },
-                          ]}
-                        >
-                          {alert.badge}
-                        </Text>
+                        <View style={styles.alertBadgeGroup}>
+                          <Text
+                            style={[
+                              styles.badge,
+                              { backgroundColor: alert.color, color: "#fff" },
+                            ]}
+                          >
+                            {alert.badge}
+                          </Text>
+                          {reqIsOvernight && (
+                            <View style={styles.overnightPill}>
+                              <Text style={styles.overnightPillText}>
+                                🌙 Trasnoche (+1 día)
+                              </Text>
+                            </View>
+                          )}
+                        </View>
                         <Text
                           style={{
                             fontSize: 13,
@@ -1740,7 +1774,7 @@ export default function AdminDashboardScreen() {
                             fontWeight: "bold",
                           }}
                         >
-                          {req.job_date} a las {req.job_time}
+                          {req.job_date} · {req.job_time}
                         </Text>
                       </View>
 
@@ -1808,7 +1842,7 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* NUEVA PESTAÑA: OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1) */}
+            {/* NUEVA PESTAÑA: OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1 + #31 TRASNOCHE) */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
                 {/* KPIs DE SALUD DE OFERTA */}
@@ -1954,24 +1988,32 @@ export default function AdminDashboardScreen() {
                     ⏰ Bloques y Fines de Semana (Operativas)
                   </Text>
                   <View style={styles.coverageChipsRow}>
-                    {shiftCoverage.map(({ shift, count }) => (
-                      <View
-                        key={shift}
-                        style={[
-                          styles.shiftPill,
-                          count === 0 && styles.coverageChipEmpty,
-                        ]}
-                      >
-                        <Text
+                    {shiftCoverage.map(({ shift, count }) => {
+                      const isTrasnoche = shift === "Trasnoche";
+                      return (
+                        <View
+                          key={shift}
                           style={[
-                            styles.shiftPillText,
-                            count === 0 && styles.coverageChipTextEmpty,
+                            styles.shiftPill,
+                            isTrasnoche && count > 0 && styles.shiftPillNight,
+                            count === 0 && styles.coverageChipEmpty,
                           ]}
                         >
-                          {shift}: {count}
-                        </Text>
-                      </View>
-                    ))}
+                          <Text
+                            style={[
+                              styles.shiftPillText,
+                              isTrasnoche &&
+                                count > 0 &&
+                                styles.shiftPillTextNight,
+                              count === 0 && styles.coverageChipTextEmpty,
+                            ]}
+                          >
+                            {isTrasnoche ? "🌙 " : ""}
+                            {shift}: {count}
+                          </Text>
+                        </View>
+                      );
+                    })}
                     {weekendCoverage.map(({ day, count }) => (
                       <View
                         key={day}
@@ -1997,7 +2039,7 @@ export default function AdminDashboardScreen() {
                 <View style={styles.directoryFiltersBox}>
                   <TextInput
                     style={styles.searchInput}
-                    placeholder="🔍 Buscar por nombre, teléfono o comuna..."
+                    placeholder="🔍 Buscar por nombre, teléfono, comuna o bloque..."
                     placeholderTextColor="#a0aec0"
                     value={sitterSearchQuery}
                     onChangeText={setSitterSearchQuery}
@@ -2143,7 +2185,11 @@ export default function AdminDashboardScreen() {
                             ⏰ Horarios:{" "}
                             <Text style={{ fontWeight: "600" }}>
                               {sitter.shifts.length > 0
-                                ? sitter.shifts.join(" • ")
+                                ? sitter.shifts
+                                    .map((sh: string) =>
+                                      sh === "Trasnoche" ? "🌙 Trasnoche" : sh,
+                                    )
+                                    .join(" • ")
                                 : "Sin bloques"}
                             </Text>
                           </Text>
@@ -2167,7 +2213,7 @@ export default function AdminDashboardScreen() {
                               {sitter.missingFields.map((field: string) => (
                                 <View key={field} style={styles.missingChip}>
                                   <Text style={styles.missingChipText}>
-                                    • {field}
+                                    - {field}
                                   </Text>
                                 </View>
                               ))}
@@ -2344,6 +2390,9 @@ export default function AdminDashboardScreen() {
                         const unreadCount =
                           unreadCountsMap[String(req.id)] || 0;
                         const isBusy = updatingId === req.id;
+                        const reqIsOvernight = isOvernightTimeRange(
+                          req.job_time,
+                        );
 
                         return (
                           <View
@@ -2354,20 +2403,29 @@ export default function AdminDashboardScreen() {
                             ]}
                           >
                             <View style={styles.escrowCardTopRow}>
-                              <View
-                                style={[
-                                  styles.escrowStatePill,
-                                  { backgroundColor: escrowState.bg },
-                                ]}
-                              >
-                                <Text
+                              <View style={styles.alertBadgeGroup}>
+                                <View
                                   style={[
-                                    styles.escrowStatePillText,
-                                    { color: escrowState.color },
+                                    styles.escrowStatePill,
+                                    { backgroundColor: escrowState.bg },
                                   ]}
                                 >
-                                  {escrowState.label}
-                                </Text>
+                                  <Text
+                                    style={[
+                                      styles.escrowStatePillText,
+                                      { color: escrowState.color },
+                                    ]}
+                                  >
+                                    {escrowState.label}
+                                  </Text>
+                                </View>
+                                {reqIsOvernight && (
+                                  <View style={styles.overnightPill}>
+                                    <Text style={styles.overnightPillText}>
+                                      🌙 Trasnoche (+1 día)
+                                    </Text>
+                                  </View>
+                                )}
                               </View>
                               <Text style={styles.escrowShiftText}>
                                 📅 {req.job_date || "Sin fecha"} • ⏰{" "}
@@ -2516,13 +2574,23 @@ export default function AdminDashboardScreen() {
                         fee: feeAmt,
                         payout: payoutAmt,
                       } = getRequestFinancials(req);
+                      const reqIsOvernight = isOvernightTimeRange(req.job_time);
 
                       return (
                         <View key={req.id} style={styles.payoutCard}>
-                          <Text style={{ fontWeight: "bold", fontSize: 16 }}>
-                            Pagar a: {req.babysitter.first_name}{" "}
-                            {req.babysitter.last_name}
-                          </Text>
+                          <View style={styles.payoutHeaderRow}>
+                            <Text style={{ fontWeight: "bold", fontSize: 16 }}>
+                              Pagar a: {req.babysitter.first_name}{" "}
+                              {req.babysitter.last_name}
+                            </Text>
+                            {reqIsOvernight && (
+                              <View style={styles.overnightPill}>
+                                <Text style={styles.overnightPillText}>
+                                  🌙 Trasnoche
+                                </Text>
+                              </View>
+                            )}
+                          </View>
                           <Text
                             style={{
                               fontSize: 18,
@@ -2541,6 +2609,7 @@ export default function AdminDashboardScreen() {
                             }}
                           >
                             Servicio completado el: {req.job_date}
+                            {req.job_time ? ` (${req.job_time})` : ""}
                           </Text>
 
                           <TouchableOpacity
@@ -2667,6 +2736,13 @@ export default function AdminDashboardScreen() {
                             : "Pendiente"}
                       </Text>
                     </View>
+                    {isOvernightTimeRange(activeChatReq.job_time) && (
+                      <View style={styles.overnightPill}>
+                        <Text style={styles.overnightPillText}>
+                          🌙 Trasnoche
+                        </Text>
+                      </View>
+                    )}
                   </View>
 
                   <Text style={styles.chatContextActors}>
@@ -3119,10 +3195,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#cbd5e0",
   },
+  shiftPillNight: {
+    backgroundColor: "#ebf8ff",
+    borderColor: "#90cdf4",
+  },
   shiftPillText: {
     fontSize: 11.5,
     fontWeight: "600",
     color: "#4a5568",
+  },
+  shiftPillTextNight: {
+    color: "#2b6cb0",
+    fontWeight: "700",
   },
   directoryFiltersBox: {
     marginBottom: 14,
@@ -3284,7 +3368,35 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
     marginBottom: 12,
+  },
+  alertBadgeGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  overnightPill: {
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1,
+    borderColor: "#90cdf4",
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  overnightPillText: {
+    fontSize: 11,
+    fontWeight: "bold",
+    color: "#2b6cb0",
+  },
+  payoutHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 6,
   },
   badge: {
     paddingVertical: 4,
