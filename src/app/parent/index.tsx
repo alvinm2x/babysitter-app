@@ -11,10 +11,13 @@ import { supabase } from "@/utils/supabase";
 import {
   AVAILABLE_START_TIMES,
   buildGoogleCalendarDates,
+  formatChileDateTime,
+  formatCompletedByRole,
   formatDurationLabel,
   formatJobTimeRange,
   getDurationHours,
   getHoursFromTimeRange,
+  getJobPhaseInfo,
   getRequiredShiftsForRange,
   getShortDateLabelFromJobDate,
   getValidEndTimeOptions,
@@ -144,6 +147,22 @@ export default function ParentHomeScreen() {
   const typingClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+
+  // RELOJ REACTIVO Y MODALES DE CIERRE PROTEGIDO (#29 FASE 1)
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [confirmCompleteTarget, setConfirmCompleteTarget] = useState<{
+    sitter: any;
+    reqData: any;
+    reqTotal: number;
+    reqHoursLabel: string;
+    isEarlyClose: boolean;
+  } | null>(null);
+  const [confirmCancelTarget, setConfirmCancelTarget] = useState<{
+    sitter: any;
+    reqData: any;
+    hasStarted: boolean;
+  } | null>(null);
 
   const [activeTab, setActiveTab] = useState<"nannies" | "history" | "profile">(
     "nannies",
@@ -340,6 +359,13 @@ export default function ParentHomeScreen() {
   const toggleBreakdown = (id: string) => {
     setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  useEffect(() => {
+    const clockTimer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
+    return () => clearInterval(clockTimer);
+  }, []);
 
   useEffect(() => {
     isChatOpenRef.current = isChatOpen;
@@ -1028,7 +1054,7 @@ export default function ParentHomeScreen() {
       const { data, error } = await supabase
         .from("job_requests")
         .select(
-          "id, babysitter_id, status, job_date, job_time, total_amount, platform_fee, babysitter_payout, payment_status",
+          "id, babysitter_id, status, job_date, job_time, total_amount, platform_fee, babysitter_payout, payment_status, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role",
         )
         .eq("parent_id", user.id)
         .in("status", ["pending", "accepted"]);
@@ -1371,18 +1397,37 @@ export default function ParentHomeScreen() {
     }
   };
 
-  const handleCompleteRequest = async (babysitterId: string) => {
+  const handleCompleteRequest = async (
+    babysitterId: string,
+    reqId?: string,
+  ) => {
+    const busyKey = reqId || babysitterId;
+    setActionBusyId(busyKey);
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser();
       if (!user) return;
-      const { error } = await supabase
+
+      let updateQuery = supabase
         .from("job_requests")
-        .update({ status: "completed", payment_status: "ready_for_payout" })
-        .eq("parent_id", user.id)
-        .eq("babysitter_id", babysitterId);
+        .update({
+          status: "completed",
+          payment_status: "ready_for_payout",
+          completed_by_role: "parent",
+        })
+        .eq("parent_id", user.id);
+
+      if (reqId) {
+        updateQuery = updateQuery.eq("id", reqId);
+      } else {
+        updateQuery = updateQuery.eq("babysitter_id", babysitterId);
+      }
+
+      const { error } = await updateQuery;
       if (error) throw error;
+
+      setConfirmCompleteTarget(null);
       setMyRequests((prev) => {
         const copy = { ...prev };
         delete copy[babysitterId];
@@ -1399,21 +1444,37 @@ export default function ParentHomeScreen() {
         "El padre ha marcado el servicio como completado y tu pago está listo para liquidación. ¡Buen trabajo!",
       );
     } catch (error: any) {
-      showAlert("Error", error.message);
+      setConfirmCompleteTarget(null);
+      showAlert("No se puede finalizar todavía", error.message);
+    } finally {
+      setActionBusyId(null);
     }
   };
 
-  const handleCancelRequest = async (babysitterId: string) => {
+  const handleCancelRequest = async (babysitterId: string, reqId?: string) => {
+    const busyKey = reqId || babysitterId;
+    setActionBusyId(busyKey);
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser();
       if (!user) return;
-      await supabase
+
+      let cancelQuery = supabase
         .from("job_requests")
         .update({ status: "dismissed" })
-        .eq("parent_id", user.id)
-        .eq("babysitter_id", babysitterId);
+        .eq("parent_id", user.id);
+
+      if (reqId) {
+        cancelQuery = cancelQuery.eq("id", reqId);
+      } else {
+        cancelQuery = cancelQuery.eq("babysitter_id", babysitterId);
+      }
+
+      const { error } = await cancelQuery;
+      if (error) throw error;
+
+      setConfirmCancelTarget(null);
       setMyRequests((prev) => {
         const copy = { ...prev };
         delete copy[babysitterId];
@@ -1426,7 +1487,10 @@ export default function ParentHomeScreen() {
         "El padre ha cancelado la solicitud de trabajo.",
       );
     } catch (error: any) {
+      setConfirmCancelTarget(null);
       showAlert("Error al cancelar", error.message);
+    } finally {
+      setActionBusyId(null);
     }
   };
 
@@ -1894,6 +1958,8 @@ export default function ParentHomeScreen() {
                 {babysitters.map((sitter) => {
                   const reqData = myRequests[sitter.id];
                   const requestStatus = reqData?.status;
+                  const isBusyThis =
+                    actionBusyId === (reqData?.id || sitter.id);
                   const isHighlighted = Boolean(
                     reqData?.id && highlightedRequestId === String(reqData.id),
                   );
@@ -1911,6 +1977,12 @@ export default function ParentHomeScreen() {
                   const ratingLabel = sitter.rating
                     ? Number(sitter.rating).toFixed(1)
                     : "Nuevo";
+
+                  // CONTROL TEMPORAL DE CICLO DE VIDA (#29 FASE 1)
+                  const phaseInfo =
+                    requestStatus === "accepted"
+                      ? getJobPhaseInfo(reqData, "parent", nowMs)
+                      : null;
 
                   const reqHours = getHoursFromTimeRange(reqData?.job_time);
                   const reqHoursLabel = formatDurationLabel(reqHours);
@@ -2018,11 +2090,29 @@ export default function ParentHomeScreen() {
                         </Text>
                       </TouchableOpacity>
 
-                      {requestStatus === "accepted" ? (
+                      {requestStatus === "accepted" && phaseInfo ? (
                         <View
                           style={[styles.statusBox, styles.statusBoxAccepted]}
                         >
                           <View style={styles.acceptedBanner}>
+                            <View
+                              style={[
+                                styles.phaseBadgePill,
+                                {
+                                  backgroundColor: phaseInfo.badgeBg,
+                                  borderColor: phaseInfo.badgeBorder,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.phaseBadgeText,
+                                  { color: phaseInfo.badgeColor },
+                                ]}
+                              >
+                                {phaseInfo.badgeLabel}
+                              </Text>
+                            </View>
                             <Text style={styles.acceptedBannerTitle}>
                               🎉 ¡Servicio Confirmado!
                             </Text>
@@ -2188,18 +2278,57 @@ export default function ParentHomeScreen() {
                             </TouchableOpacity>
                           )}
 
-                          <TouchableOpacity
-                            style={styles.completeButton}
-                            onPress={() => handleCompleteRequest(sitter.id)}
-                          >
-                            <Text style={styles.completeButtonText}>
-                              ✅ Marcar Servicio como Completado
-                            </Text>
-                          </TouchableOpacity>
+                          {phaseInfo.canComplete ? (
+                            <TouchableOpacity
+                              style={styles.completeButton}
+                              onPress={() =>
+                                setConfirmCompleteTarget({
+                                  sitter,
+                                  reqData,
+                                  reqTotal,
+                                  reqHoursLabel,
+                                  isEarlyClose: phaseInfo.isEarlyCloseForParent,
+                                })
+                              }
+                              disabled={isBusyThis}
+                            >
+                              {isBusyThis ? (
+                                <ActivityIndicator color="#fff" size="small" />
+                              ) : (
+                                <Text style={styles.completeButtonText}>
+                                  {phaseInfo.completeButtonLabel}
+                                </Text>
+                              )}
+                            </TouchableOpacity>
+                          ) : (
+                            <TouchableOpacity
+                              activeOpacity={0.8}
+                              style={styles.completeButtonLocked}
+                              onPress={() =>
+                                phaseInfo.blockReason &&
+                                showAlert(
+                                  "Cierre protegido",
+                                  phaseInfo.blockReason,
+                                )
+                              }
+                              disabled={isBusyThis}
+                            >
+                              <Text style={styles.completeButtonLockedText}>
+                                {phaseInfo.completeButtonLabel}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
 
                           <TouchableOpacity
                             style={styles.cancelAcceptedButton}
-                            onPress={() => handleCancelRequest(sitter.id)}
+                            onPress={() =>
+                              setConfirmCancelTarget({
+                                sitter,
+                                reqData,
+                                hasStarted: phaseInfo.hasStarted,
+                              })
+                            }
+                            disabled={isBusyThis}
                           >
                             <Text style={styles.cancelAcceptedButtonText}>
                               Cerrar / Cancelar
@@ -2324,7 +2453,10 @@ export default function ParentHomeScreen() {
 
                           <TouchableOpacity
                             style={styles.cancelButton}
-                            onPress={() => handleCancelRequest(sitter.id)}
+                            onPress={() =>
+                              handleCancelRequest(sitter.id, reqData?.id)
+                            }
+                            disabled={isBusyThis}
                           >
                             <Text style={styles.cancelButtonText}>
                               Cancelar Solicitud
@@ -2517,6 +2649,14 @@ export default function ParentHomeScreen() {
                         </View>
                       )}
 
+                      {isCompleted && Boolean(item.completed_at) && (
+                        <Text style={styles.auditMetaText}>
+                          ✅ Finalizado por{" "}
+                          {formatCompletedByRole(item.completed_by_role)} ·{" "}
+                          {formatChileDateTime(item.completed_at)}
+                        </Text>
+                      )}
+
                       <Text style={styles.dateText}>
                         Registrado el:{" "}
                         {new Date(item.created_at).toLocaleDateString()}
@@ -2672,6 +2812,182 @@ export default function ParentHomeScreen() {
           )}
         </TouchableOpacity>
       </View>
+
+      {/* MODAL DOBLE CONFIRMACIÓN: FINALIZAR SERVICIO (#29 FASE 1) */}
+      {confirmCompleteTarget && (
+        <Modal
+          visible={!!confirmCompleteTarget}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => setConfirmCompleteTarget(null)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.confirmModalCard}>
+              <Text style={styles.confirmModalTitle}>
+                {confirmCompleteTarget.isEarlyClose
+                  ? "🏁 ¿Finalizar servicio antes de término?"
+                  : "🏁 ¿Confirmar término del servicio?"}
+              </Text>
+              <Text style={styles.confirmModalSub}>
+                Estás finalizando el turno con{" "}
+                <Text style={{ fontWeight: "bold", color: "#1a202c" }}>
+                  {confirmCompleteTarget.sitter.first_name}{" "}
+                  {confirmCompleteTarget.sitter.last_name}
+                </Text>
+                .
+              </Text>
+
+              <View style={styles.confirmSummaryBox}>
+                <Text style={styles.confirmSummaryLine}>
+                  📅{" "}
+                  {confirmCompleteTarget.reqData?.job_date || "Fecha agendada"}
+                </Text>
+                <Text style={styles.confirmSummaryLine}>
+                  ⏰ {confirmCompleteTarget.reqData?.job_time || "Horario"} (
+                  {confirmCompleteTarget.reqHoursLabel})
+                </Text>
+                <Text style={styles.confirmSummaryMoney}>
+                  💳 Monto que pasa a liberación:{" "}
+                  {formatCLP(confirmCompleteTarget.reqTotal)}
+                </Text>
+              </View>
+
+              {confirmCompleteTarget.isEarlyClose && (
+                <View style={styles.confirmEarlyCloseBox}>
+                  <Text style={styles.confirmEarlyCloseTitle}>
+                    ℹ️ Regreso anticipado
+                  </Text>
+                  <Text style={styles.confirmEarlyCloseText}>
+                    Al finalizar antes del horario pactado se respeta el{" "}
+                    <Text style={{ fontWeight: "bold" }}>
+                      100% del monto reservado (
+                      {formatCLP(confirmCompleteTarget.reqTotal)})
+                    </Text>
+                    , ya que {confirmCompleteTarget.sitter.first_name} reservó
+                    ese bloque completo para tu familia.
+                  </Text>
+                </View>
+              )}
+
+              <View style={styles.confirmInfoBox}>
+                <Text style={styles.confirmInfoText}>
+                  ⭐ Al confirmar, el pago pasará a liquidación para la niñera y
+                  podrás calificar su atención inmediatamente en tu{" "}
+                  <Text style={{ fontWeight: "bold" }}>Historial</Text>.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.confirmPrimaryBtn}
+                onPress={() =>
+                  handleCompleteRequest(
+                    confirmCompleteTarget.sitter.id,
+                    confirmCompleteTarget.reqData?.id,
+                  )
+                }
+                disabled={
+                  actionBusyId ===
+                  (confirmCompleteTarget.reqData?.id ||
+                    confirmCompleteTarget.sitter.id)
+                }
+              >
+                {actionBusyId ===
+                (confirmCompleteTarget.reqData?.id ||
+                  confirmCompleteTarget.sitter.id) ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.confirmPrimaryBtnText}>
+                    ✅ Sí, finalizar y liberar pago
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.confirmSecondaryBtn}
+                onPress={() => setConfirmCompleteTarget(null)}
+                disabled={
+                  actionBusyId ===
+                  (confirmCompleteTarget.reqData?.id ||
+                    confirmCompleteTarget.sitter.id)
+                }
+              >
+                <Text style={styles.confirmSecondaryBtnText}>Volver</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* MODAL CONFIRMACIÓN: CANCELAR RESERVA CONFIRMADA (#29 FASE 1) */}
+      {confirmCancelTarget && (
+        <Modal
+          visible={!!confirmCancelTarget}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => setConfirmCancelTarget(null)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.confirmModalCard}>
+              <Text style={styles.confirmModalTitle}>
+                {confirmCancelTarget.hasStarted
+                  ? "⚠️ Turno ya iniciado"
+                  : "⚠️ ¿Cancelar reserva confirmada?"}
+              </Text>
+              <Text style={styles.confirmModalSub}>
+                {confirmCancelTarget.hasStarted
+                  ? `Tu turno con ${confirmCancelTarget.sitter.first_name} ya comenzó. Si hubo algún inconveniente, te recomendamos escribir primero por el chat o a Soporte MiBabysitter antes de cancelar.`
+                  : `Vas a cancelar la reserva confirmada del ${confirmCancelTarget.reqData?.job_date || ""} con ${confirmCancelTarget.sitter.first_name}.`}
+              </Text>
+
+              <View style={styles.confirmDangerBox}>
+                <Text style={styles.confirmDangerText}>
+                  ↩️ Al cancelar, la reserva se cerrará y se notificará
+                  inmediatamente a {confirmCancelTarget.sitter.first_name}.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.confirmDangerBtn}
+                onPress={() =>
+                  handleCancelRequest(
+                    confirmCancelTarget.sitter.id,
+                    confirmCancelTarget.reqData?.id,
+                  )
+                }
+                disabled={
+                  actionBusyId ===
+                  (confirmCancelTarget.reqData?.id ||
+                    confirmCancelTarget.sitter.id)
+                }
+              >
+                {actionBusyId ===
+                (confirmCancelTarget.reqData?.id ||
+                  confirmCancelTarget.sitter.id) ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.confirmPrimaryBtnText}>
+                    Sí, cancelar reserva
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.confirmSecondaryBtn}
+                onPress={() => setConfirmCancelTarget(null)}
+                disabled={
+                  actionBusyId ===
+                  (confirmCancelTarget.reqData?.id ||
+                    confirmCancelTarget.sitter.id)
+                }
+              >
+                <Text style={styles.confirmSecondaryBtnText}>
+                  Volver y mantener reserva
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      )}
 
       {/* MODAL SIMPLIFICADO CON DISCLAIMER LEGAL */}
       {selectedSitter && (
@@ -3746,6 +4062,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     width: "100%",
   },
+  phaseBadgePill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+    marginBottom: 6,
+  },
+  phaseBadgeText: {
+    fontSize: 11.5,
+    fontWeight: "bold",
+  },
   acceptedBannerTitle: {
     fontSize: 16,
     fontWeight: "bold",
@@ -3913,14 +4240,158 @@ const styles = StyleSheet.create({
 
   completeButton: {
     backgroundColor: "#3182ce",
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 16,
     borderRadius: 6,
     marginBottom: 8,
     width: "100%",
     alignItems: "center",
   },
-  completeButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
+  completeButtonText: {
+    color: "#ffffff",
+    fontWeight: "bold",
+    fontSize: 14,
+    textAlign: "center",
+  },
+  completeButtonLocked: {
+    backgroundColor: "#edf2f7",
+    borderWidth: 1,
+    borderColor: "#cbd5e0",
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 6,
+    marginBottom: 8,
+    width: "100%",
+    alignItems: "center",
+  },
+  completeButtonLockedText: {
+    color: "#718096",
+    fontWeight: "bold",
+    fontSize: 13,
+    textAlign: "center",
+  },
+  auditMetaText: {
+    fontSize: 12,
+    color: "#2b6cb0",
+    fontWeight: "600",
+    marginTop: 4,
+  },
+
+  // MODALES DE DOBLE CONFIRMACIÓN (#29 FASE 1)
+  confirmModalCard: {
+    backgroundColor: "#ffffff",
+    borderRadius: 16,
+    padding: 22,
+    width: "100%",
+    maxWidth: 440,
+  },
+  confirmModalTitle: {
+    fontSize: 19,
+    fontWeight: "bold",
+    color: "#1a202c",
+    textAlign: "center",
+    marginBottom: 8,
+  },
+  confirmModalSub: {
+    fontSize: 14,
+    color: "#4a5568",
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  confirmSummaryBox: {
+    backgroundColor: "#f0fff4",
+    borderWidth: 1,
+    borderColor: "#9ae6b4",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+    gap: 4,
+  },
+  confirmSummaryLine: {
+    fontSize: 13.5,
+    color: "#2d3748",
+    fontWeight: "600",
+  },
+  confirmSummaryMoney: {
+    fontSize: 15,
+    fontWeight: "bold",
+    color: "#22543d",
+    marginTop: 4,
+  },
+  confirmEarlyCloseBox: {
+    backgroundColor: "#fffaf0",
+    borderWidth: 1,
+    borderColor: "#fbd38d",
+    borderRadius: 10,
+    padding: 11,
+    marginBottom: 12,
+  },
+  confirmEarlyCloseTitle: {
+    fontSize: 13,
+    fontWeight: "bold",
+    color: "#9c4221",
+    marginBottom: 3,
+  },
+  confirmEarlyCloseText: {
+    fontSize: 12.5,
+    color: "#744210",
+    lineHeight: 18,
+  },
+  confirmInfoBox: {
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1,
+    borderColor: "#bee3f8",
+    borderRadius: 10,
+    padding: 11,
+    marginBottom: 16,
+  },
+  confirmInfoText: {
+    fontSize: 12.5,
+    color: "#2c5282",
+    lineHeight: 18,
+  },
+  confirmDangerBox: {
+    backgroundColor: "#fff5f5",
+    borderWidth: 1,
+    borderColor: "#feb2b2",
+    borderRadius: 10,
+    padding: 11,
+    marginBottom: 16,
+  },
+  confirmDangerText: {
+    fontSize: 12.5,
+    color: "#9b2c2c",
+    lineHeight: 18,
+  },
+  confirmPrimaryBtn: {
+    backgroundColor: "#3182ce",
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  confirmDangerBtn: {
+    backgroundColor: "#e53e3e",
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  confirmPrimaryBtnText: {
+    color: "#ffffff",
+    fontSize: 15,
+    fontWeight: "bold",
+  },
+  confirmSecondaryBtn: {
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  confirmSecondaryBtnText: {
+    color: "#718096",
+    fontSize: 14,
+    fontWeight: "bold",
+  },
 
   reviewButton: {
     backgroundColor: "#d69e2e",

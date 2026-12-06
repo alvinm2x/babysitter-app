@@ -4,11 +4,46 @@ export const DAY_MINUTES = 1440; // 24 hrs
 export const START_TIME_MIN_MINUTES = 420; // 07:00
 export const START_TIME_MAX_MINUTES = 1410; // 23:30
 export const END_TIME_MAX_MINUTES = 1800; // 06:00 (+1 día)
+export const BABYSITTER_CLOSE_LEAD_MINUTES = 30; // 30 min antes del término
 
 export interface EndTimeOption {
   value: string;
   isNextDay: boolean;
   extendedMinutes: number;
+}
+
+export type JobLifecyclePhase =
+  | "scheduled"
+  | "in_progress"
+  | "ready_to_complete"
+  | "unknown";
+
+export interface JobTimingInput {
+  status?: string | null;
+  payment_status?: string | null;
+  job_date?: string | null;
+  job_time?: string | null;
+  scheduled_start_at?: string | null;
+  scheduled_end_at?: string | null;
+}
+
+export interface JobPhaseInfo {
+  phase: JobLifecyclePhase;
+  badgeLabel: string;
+  badgeBg: string;
+  badgeColor: string;
+  badgeBorder: string;
+  startDate: Date | null;
+  endDate: Date | null;
+  isOvernight: boolean;
+  hasStarted: boolean;
+  isEarlyCloseForParent: boolean;
+  isPaymentLocked: boolean;
+  canComplete: boolean;
+  unlockAt: Date | null;
+  unlockLabel: string;
+  completeButtonLabel: string;
+  blockReason: string | null;
 }
 
 const JS_DAYS_SHORT = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
@@ -269,4 +304,322 @@ export const parseJobStartEndDates = (
   );
 
   return { start, end, isOvernight: crossesDay };
+};
+
+// -----------------------------------------------------------------------------
+// CONTROL TEMPORAL Y AUDITORÍA DE CIERRE (ÍTEM #29 FASE 1)
+// -----------------------------------------------------------------------------
+
+const getChileDateParts = (date: Date) => {
+  try {
+    const parts = new Intl.DateTimeFormat("es-CL", {
+      timeZone: "America/Santiago",
+      weekday: "short",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+
+    const map: { [k: string]: string } = {};
+    parts.forEach((p) => {
+      if (p.type !== "literal") map[p.type] = p.value;
+    });
+
+    const rawWeekday = (map.weekday || "").replace(".", "").trim();
+    const weekday = rawWeekday
+      ? rawWeekday.charAt(0).toUpperCase() + rawWeekday.slice(1)
+      : JS_DAYS_SHORT[date.getDay()];
+
+    return {
+      weekday,
+      day: map.day || String(date.getDate()).padStart(2, "0"),
+      month: map.month || String(date.getMonth() + 1).padStart(2, "0"),
+      year: map.year || String(date.getFullYear()),
+      hour: map.hour === "24" ? "00" : map.hour || "00",
+      minute: map.minute || "00",
+    };
+  } catch {
+    return {
+      weekday: JS_DAYS_SHORT[date.getDay()],
+      day: String(date.getDate()).padStart(2, "0"),
+      month: String(date.getMonth() + 1).padStart(2, "0"),
+      year: String(date.getFullYear()),
+      hour: String(date.getHours()).padStart(2, "0"),
+      minute: String(date.getMinutes()).padStart(2, "0"),
+    };
+  }
+};
+
+export const formatChileDateTime = (
+  value?: string | Date | null,
+): string => {
+  if (!value) return "";
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return "";
+  const p = getChileDateParts(d);
+  return `${p.day}/${p.month} ${p.hour}:${p.minute}`;
+};
+
+export const formatChileUnlockLabel = (
+  unlockDate: Date,
+  nowDate: Date,
+): string => {
+  const u = getChileDateParts(unlockDate);
+  const n = getChileDateParts(nowDate);
+  const isSameDay =
+    u.year === n.year && u.month === n.month && u.day === n.day;
+
+  if (isSameDay) {
+    return `las ${u.hour}:${u.minute}`;
+  }
+  return `${u.weekday} ${u.day}/${u.month} · ${u.hour}:${u.minute}`;
+};
+
+export const formatCompletedByRole = (role?: string | null): string => {
+  switch (String(role || "").toLowerCase()) {
+    case "parent":
+      return "👨‍👩‍👧 Familia";
+    case "babysitter":
+      return "👩‍🍼 Niñera";
+    case "admin":
+      return "🛡️ Soporte Admin";
+    default:
+      return "Registro histórico";
+  }
+};
+
+export const resolveJobWindowDates = (
+  job?: JobTimingInput | null,
+): { start: Date; end: Date; isOvernight: boolean } | null => {
+  if (!job) return null;
+
+  if (job.scheduled_start_at && job.scheduled_end_at) {
+    const start = new Date(job.scheduled_start_at);
+    const end = new Date(job.scheduled_end_at);
+    if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
+      const sParts = getChileDateParts(start);
+      const eParts = getChileDateParts(end);
+      const crossesDay =
+        sParts.year !== eParts.year ||
+        sParts.month !== eParts.month ||
+        sParts.day !== eParts.day;
+      return {
+        start,
+        end,
+        isOvernight: crossesDay || isOvernightTimeRange(job.job_time),
+      };
+    }
+  }
+
+  return parseJobStartEndDates(job.job_date, job.job_time);
+};
+
+export const getJobPhaseInfo = (
+  job: JobTimingInput | null | undefined,
+  role: "parent" | "babysitter" | "admin",
+  nowMs: number = Date.now(),
+): JobPhaseInfo => {
+  const nowDate = new Date(nowMs);
+  const window = resolveJobWindowDates(job);
+  const payStatus = String(job?.payment_status || "")
+    .toLowerCase()
+    .trim();
+  const isPaid =
+    payStatus === "held" ||
+    payStatus === "ready_for_payout" ||
+    payStatus === "paid_out";
+  const isPaymentLocked = role !== "admin" && !isPaid;
+
+  if (!window) {
+    return {
+      phase: "unknown",
+      badgeLabel: "🗓️ Confirmado",
+      badgeBg: "#ebf8ff",
+      badgeColor: "#2b6cb0",
+      badgeBorder: "#bee3f8",
+      startDate: null,
+      endDate: null,
+      isOvernight: isOvernightTimeRange(job?.job_time),
+      hasStarted: true,
+      isEarlyCloseForParent: false,
+      isPaymentLocked,
+      canComplete: role === "admin" || isPaid,
+      unlockAt: null,
+      unlockLabel: "",
+      completeButtonLabel: isPaymentLocked
+        ? "🔒 Pago pendiente de acreditación"
+        : role === "parent"
+          ? "✅ Finalizar Servicio"
+          : "✅ Finalizar Turno",
+      blockReason: isPaymentLocked
+        ? "El pago aún no está acreditado en custodia."
+        : null,
+    };
+  }
+
+  const { start, end, isOvernight } = window;
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  const sitterUnlockMs =
+    endMs - BABYSITTER_CLOSE_LEAD_MINUTES * 60 * 1000;
+  const sitterUnlockDate = new Date(sitterUnlockMs);
+
+  const hasStarted = nowMs >= startMs;
+  const inClosingWindow = nowMs >= sitterUnlockMs;
+
+  let phase: JobLifecyclePhase = "scheduled";
+  let badgeLabel = "🗓️ Agendado";
+  let badgeBg = "#ebf8ff";
+  let badgeColor = "#2b6cb0";
+  let badgeBorder = "#90cdf4";
+
+  if (inClosingWindow) {
+    phase = "ready_to_complete";
+    badgeLabel = "🏁 Listo para finalizar";
+    badgeBg = "#e6fffa";
+    badgeColor = "#234e52";
+    badgeBorder = "#81e6d9";
+  } else if (hasStarted) {
+    phase = "in_progress";
+    badgeLabel = "🟢 En curso";
+    badgeBg = "#c6f6d5";
+    badgeColor = "#22543d";
+    badgeBorder = "#68d391";
+  }
+
+  if (role === "admin") {
+    return {
+      phase,
+      badgeLabel,
+      badgeBg,
+      badgeColor,
+      badgeBorder,
+      startDate: start,
+      endDate: end,
+      isOvernight,
+      hasStarted,
+      isEarlyCloseForParent: false,
+      isPaymentLocked: false,
+      canComplete: true,
+      unlockAt: null,
+      unlockLabel: "",
+      completeButtonLabel: "✅ Forzar Cierre y Payout",
+      blockReason: null,
+    };
+  }
+
+  if (isPaymentLocked) {
+    return {
+      phase,
+      badgeLabel,
+      badgeBg,
+      badgeColor,
+      badgeBorder,
+      startDate: start,
+      endDate: end,
+      isOvernight,
+      hasStarted,
+      isEarlyCloseForParent: false,
+      isPaymentLocked: true,
+      canComplete: false,
+      unlockAt: role === "parent" ? start : sitterUnlockDate,
+      unlockLabel: "",
+      completeButtonLabel: "🔒 Pago pendiente de acreditación",
+      blockReason:
+        "No se puede finalizar el turno hasta que el pago esté acreditado en custodia.",
+    };
+  }
+
+  if (role === "parent") {
+    if (!hasStarted) {
+      const unlockLabel = formatChileUnlockLabel(start, nowDate);
+      return {
+        phase,
+        badgeLabel,
+        badgeBg,
+        badgeColor,
+        badgeBorder,
+        startDate: start,
+        endDate: end,
+        isOvernight,
+        hasStarted: false,
+        isEarlyCloseForParent: false,
+        isPaymentLocked: false,
+        canComplete: false,
+        unlockAt: start,
+        unlockLabel,
+        completeButtonLabel: `🔒 Finalizar servicio (desde ${unlockLabel})`,
+        blockReason: `Podrás finalizar el servicio una vez que comience el turno (${unlockLabel}, hora Chile).`,
+      };
+    }
+
+    const isEarlyCloseForParent = !inClosingWindow;
+    return {
+      phase,
+      badgeLabel,
+      badgeBg,
+      badgeColor,
+      badgeBorder,
+      startDate: start,
+      endDate: end,
+      isOvernight,
+      hasStarted: true,
+      isEarlyCloseForParent,
+      isPaymentLocked: false,
+      canComplete: true,
+      unlockAt: start,
+      unlockLabel: "",
+      completeButtonLabel: isEarlyCloseForParent
+        ? "✅ Finalizar servicio (regreso anticipado)"
+        : "✅ Finalizar Servicio",
+      blockReason: null,
+    };
+  }
+
+  // role === "babysitter"
+  if (!inClosingWindow) {
+    const unlockLabel = formatChileUnlockLabel(sitterUnlockDate, nowDate);
+    return {
+      phase,
+      badgeLabel,
+      badgeBg,
+      badgeColor,
+      badgeBorder,
+      startDate: start,
+      endDate: end,
+      isOvernight,
+      hasStarted,
+      isEarlyCloseForParent: false,
+      isPaymentLocked: false,
+      canComplete: false,
+      unlockAt: sitterUnlockDate,
+      unlockLabel,
+      completeButtonLabel: `🔒 Finalizar turno (desde ${unlockLabel})`,
+      blockReason: hasStarted
+        ? `Podrás finalizar 30 min antes del término (${unlockLabel}). Si la familia regresó antes, pídele que marque el servicio como completado.`
+        : `Podrás finalizar el turno desde 30 min antes del término (${unlockLabel}, hora Chile).`,
+    };
+  }
+
+  return {
+    phase,
+    badgeLabel,
+    badgeBg,
+    badgeColor,
+    badgeBorder,
+    startDate: start,
+    endDate: end,
+    isOvernight,
+    hasStarted: true,
+    isEarlyCloseForParent: false,
+    isPaymentLocked: false,
+    canComplete: true,
+    unlockAt: sitterUnlockDate,
+    unlockLabel: "",
+    completeButtonLabel: "✅ Finalizar Turno",
+    blockReason: null,
+  };
 };

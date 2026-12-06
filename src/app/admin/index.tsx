@@ -1,5 +1,10 @@
 import { supabase } from "@/utils/supabase";
-import { isOvernightTimeRange, parseJobStartEndDates } from "@/utils/timeUtils";
+import {
+  formatChileDateTime,
+  formatCompletedByRole,
+  isOvernightTimeRange,
+  resolveJobWindowDates,
+} from "@/utils/timeUtils";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -184,19 +189,21 @@ const getRequestFinancials = (req: any) => {
   return { total, fee, payout };
 };
 
-const parseJobWindow = (jobDate?: string, jobTime?: string) => {
-  const parsed = parseJobStartEndDates(jobDate, jobTime);
-  if (parsed) {
+const parseJobWindow = (req: any) => {
+  // Prioriza scheduled_start_at / scheduled_end_at (timestamptz de Postgres, #29 Fase 1)
+  const resolved = resolveJobWindowDates(req);
+  if (resolved) {
     return {
-      startDate: parsed.start,
-      endDate: parsed.end,
-      isValidStart: !isNaN(parsed.start.getTime()),
-      isOvernight: parsed.isOvernight,
+      startDate: resolved.start,
+      endDate: resolved.end,
+      isValidStart: !isNaN(resolved.start.getTime()),
+      isOvernight: resolved.isOvernight,
     };
   }
 
   // Fallback para fechas legacy en formato YYYY-MM-DD
-  const jobDateStr = String(jobDate || "").trim();
+  const jobDateStr = String(req?.job_date || "").trim();
+  const jobTime = req?.job_time;
   const timeMatch = String(jobTime || "09:00 - 11:00").match(
     /(\d{1,2}):(\d{2})(?:\s*-\s*(\d{1,2}):(\d{2}))?/,
   );
@@ -235,10 +242,7 @@ const parseJobWindow = (jobDate?: string, jobTime?: string) => {
 
 const evaluateEscrowState = (req: any) => {
   const now = new Date();
-  const { startDate, endDate, isValidStart } = parseJobWindow(
-    req.job_date,
-    req.job_time,
-  );
+  const { startDate, endDate, isValidStart } = parseJobWindow(req);
 
   if (!isValidStart) {
     return {
@@ -320,14 +324,11 @@ const getConciergeTemplates = (req: any) => {
 };
 
 // -----------------------------------------------------------------------------
-// MOTOR DETERMINISTA DE ALERTAS (SOPORTE TRASNOCHE / TURNOS LARGOS #31)
+// MOTOR DETERMINISTA DE ALERTAS (SOPORTE TRASNOCHE / TURNOS LARGOS #31 + #29)
 // -----------------------------------------------------------------------------
 const evaluateJobAlert = (req: any) => {
   const now = new Date();
-  const { startDate, endDate, isValidStart } = parseJobWindow(
-    req.job_date,
-    req.job_time,
-  );
+  const { startDate, endDate, isValidStart } = parseJobWindow(req);
   const diffHours = isValidStart
     ? (startDate.getTime() - now.getTime()) / (1000 * 60 * 60)
     : 999;
@@ -1205,10 +1206,16 @@ export default function AdminDashboardScreen() {
   const executeForceCompletion = async (req: any) => {
     setUpdatingId(req.id);
     try {
-      const { error } = await supabase
+      const { data: updatedRow, error } = await supabase
         .from("job_requests")
-        .update({ status: "completed", payment_status: "ready_for_payout" })
-        .eq("id", req.id);
+        .update({
+          status: "completed",
+          payment_status: "ready_for_payout",
+          completed_by_role: "admin",
+        })
+        .eq("id", req.id)
+        .select("completed_at, completed_by_role")
+        .maybeSingle();
 
       if (error) throw error;
 
@@ -1219,6 +1226,9 @@ export default function AdminDashboardScreen() {
                 ...item,
                 status: "completed",
                 payment_status: "ready_for_payout",
+                completed_at:
+                  updatedRow?.completed_at || new Date().toISOString(),
+                completed_by_role: updatedRow?.completed_by_role || "admin",
               }
             : item,
         ),
@@ -2605,11 +2615,22 @@ export default function AdminDashboardScreen() {
                             style={{
                               fontSize: 12,
                               color: "#718096",
-                              marginBottom: 10,
+                              marginBottom: 4,
                             }}
                           >
-                            Servicio completado el: {req.job_date}
+                            Turno agendado: {req.job_date}
                             {req.job_time ? ` (${req.job_time})` : ""}
+                          </Text>
+                          <Text style={styles.payoutAuditText}>
+                            🧾 Cerrado por:{" "}
+                            <Text
+                              style={{ fontWeight: "700", color: "#2d3748" }}
+                            >
+                              {formatCompletedByRole(req.completed_by_role)}
+                            </Text>
+                            {req.completed_at
+                              ? ` · ${formatChileDateTime(req.completed_at)} (CL)`
+                              : ""}
                           </Text>
 
                           <TouchableOpacity
@@ -3397,6 +3418,11 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     flexWrap: "wrap",
     gap: 6,
+  },
+  payoutAuditText: {
+    fontSize: 12,
+    color: "#4a5568",
+    marginBottom: 10,
   },
   badge: {
     paddingVertical: 4,
