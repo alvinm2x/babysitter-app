@@ -84,6 +84,8 @@ const GoogleLogoIcon = () => {
 interface GoogleSignInButtonProps {
   mode?: "signin" | "signup";
   preselectedRole?: "parent" | "babysitter";
+  label?: string;
+  onBeforePress?: () => boolean;
   onError: (message: string) => void;
   disabled?: boolean;
 }
@@ -91,6 +93,8 @@ interface GoogleSignInButtonProps {
 export default function GoogleSignInButton({
   mode = "signin",
   preselectedRole,
+  label,
+  onBeforePress,
   onError,
   disabled = false,
 }: GoogleSignInButtonProps) {
@@ -102,6 +106,10 @@ export default function GoogleSignInButton({
 
   const handlePress = async () => {
     if (typeof window === "undefined") return;
+
+    if (onBeforePress && !onBeforePress()) {
+      return;
+    }
 
     if (!GOOGLE_WEB_CLIENT_ID) {
       onError("Falta configurar EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID en Vercel.");
@@ -137,6 +145,10 @@ export default function GoogleSignInButton({
     }
   };
 
+  const buttonText =
+    label ||
+    (mode === "signup" ? "Registrarse con Google" : "Continuar con Google");
+
   return (
     <View style={styles.wrapper}>
       <TouchableOpacity
@@ -155,11 +167,7 @@ export default function GoogleSignInButton({
         ) : (
           <View style={styles.inner}>
             <GoogleLogoIcon />
-            <Text style={styles.buttonText}>
-              {mode === "signup"
-                ? "Registrarse con Google"
-                : "Continuar con Google"}
-            </Text>
+            <Text style={styles.buttonText}>{buttonText}</Text>
           </View>
         )}
       </TouchableOpacity>

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -38,13 +39,37 @@ const consumePendingRequestId = (): string | null => {
   return null;
 };
 
+const translateLoginError = (rawMessage?: string): string => {
+  const msg = String(rawMessage || "").toLowerCase();
+  if (msg.includes("invalid login credentials")) {
+    return "Correo o contraseña incorrectos. Verifica tus datos o usa '¿Olvidaste tu contraseña?'.";
+  }
+  if (msg.includes("email not confirmed")) {
+    return "Tu correo aún no ha sido verificado. Ingresa el código de 6 dígitos que enviamos a tu bandeja.";
+  }
+  if (msg.includes("too many requests") || msg.includes("rate limit")) {
+    return "Demasiados intentos seguidos. Espera un par de minutos e intenta nuevamente.";
+  }
+  if (msg.includes("token has expired") || msg.includes("otp_expired")) {
+    return "El código expiró. Presiona 'Reenviar código' para recibir uno nuevo.";
+  }
+  if (msg.includes("invalid token") || msg.includes("otp")) {
+    return "El código de 6 dígitos no coincide. Revisa tu correo e intenta nuevamente.";
+  }
+  return rawMessage || "No se pudo iniciar sesión. Intenta nuevamente.";
+};
+
 export default function LoginScreen() {
   const router = useRouter();
-  const { requestId: paramRequestId } = useLocalSearchParams<{
-    requestId?: string;
-  }>();
+  const { requestId: paramRequestId, email: paramEmail } =
+    useLocalSearchParams<{
+      requestId?: string;
+      email?: string;
+    }>();
 
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(
+    paramEmail ? String(paramEmail).trim() : "",
+  );
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -56,7 +81,29 @@ export default function LoginScreen() {
   const [pendingGoogleUser, setPendingGoogleUser] = useState<any | null>(null);
   const [savingRole, setSavingRole] = useState(false);
 
+  // Rescate de cuentas creadas pero pendientes de verificar código OTP
+  const [showVerifyRescueModal, setShowVerifyRescueModal] = useState(false);
+  const [rescueEmail, setRescueEmail] = useState("");
+  const [rescueOtpCode, setRescueOtpCode] = useState("");
+  const [verifyingRescueOtp, setVerifyingRescueOtp] = useState(false);
+  const [resendingRescueOtp, setResendingRescueOtp] = useState(false);
+  const [rescueCooldown, setRescueCooldown] = useState(0);
+
   const isRoutingRef = useRef(false);
+
+  useEffect(() => {
+    if (paramEmail) {
+      setEmail(String(paramEmail).trim());
+    }
+  }, [paramEmail]);
+
+  useEffect(() => {
+    if (rescueCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setRescueCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [rescueCooldown]);
 
   const showAlert = (title: string, message: string) => {
     if (Platform.OS === "web") {
@@ -82,6 +129,36 @@ export default function LoginScreen() {
     }
   };
 
+  const ensureSubProfileForRole = async (
+    user: any,
+    chosenRole: "parent" | "babysitter",
+  ) => {
+    const fullName =
+      user.user_metadata?.full_name ||
+      user.user_metadata?.name ||
+      user.email?.split("@")[0] ||
+      "Usuario";
+
+    if (chosenRole === "parent") {
+      await supabase
+        .from("parent_profiles")
+        .upsert({ id: user.id }, { onConflict: "id", ignoreDuplicates: true });
+    } else {
+      const nameParts = String(fullName).trim().split(/\s+/);
+      const firstName = nameParts[0] || "Niñera";
+      const lastName = nameParts.slice(1).join(" ") || "";
+
+      await supabase.from("babysitter_profiles").upsert(
+        {
+          id: user.id,
+          first_name: firstName,
+          last_name: lastName,
+        },
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+    }
+  };
+
   const createProfileAndNavigate = async (
     user: any,
     chosenRole: "parent" | "babysitter",
@@ -104,24 +181,11 @@ export default function LoginScreen() {
 
     if (profileError) throw profileError;
 
+    await ensureSubProfileForRole(user, chosenRole);
+
     if (chosenRole === "parent") {
-      await supabase
-        .from("parent_profiles")
-        .upsert({ id: user.id }, { onConflict: "id", ignoreDuplicates: true });
       navigateWithPendingRequest("/parent");
     } else {
-      const nameParts = String(fullName).trim().split(/\s+/);
-      const firstName = nameParts[0] || "Niñera";
-      const lastName = nameParts.slice(1).join(" ") || "";
-
-      await supabase.from("babysitter_profiles").upsert(
-        {
-          id: user.id,
-          first_name: firstName,
-          last_name: lastName,
-        },
-        { onConflict: "id", ignoreDuplicates: true },
-      );
       navigateWithPendingRequest("/babysitter");
     }
   };
@@ -150,12 +214,14 @@ export default function LoginScreen() {
 
       if (profile?.role === "babysitter") {
         consumePendingGoogleRole();
+        await ensureSubProfileForRole(user, "babysitter");
         navigateWithPendingRequest("/babysitter");
         return;
       }
 
       if (profile?.role === "parent") {
         consumePendingGoogleRole();
+        await ensureSubProfileForRole(user, "parent");
         navigateWithPendingRequest("/parent");
         return;
       }
@@ -163,6 +229,12 @@ export default function LoginScreen() {
       const preselectedRole = consumePendingGoogleRole();
       if (preselectedRole) {
         await createProfileAndNavigate(user, preselectedRole);
+        return;
+      }
+
+      const metadataRole = user.user_metadata?.role;
+      if (metadataRole === "parent" || metadataRole === "babysitter") {
+        await createProfileAndNavigate(user, metadataRole);
         return;
       }
 
@@ -289,10 +361,10 @@ export default function LoginScreen() {
   }, [router, paramRequestId]);
 
   const handleLogin = async () => {
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail || !password) {
-      showAlert("Error", "Por favor ingresa correo y contraseña.");
+      showAlert("Campos requeridos", "Por favor ingresa correo y contraseña.");
       return;
     }
 
@@ -306,9 +378,77 @@ export default function LoginScreen() {
     setLoading(false);
 
     if (error) {
-      showAlert("Error de Inicio de Sesión", error.message);
+      const msgLower = String(error.message || "").toLowerCase();
+      if (msgLower.includes("email not confirmed")) {
+        setRescueEmail(cleanEmail);
+        setRescueOtpCode("");
+        setShowVerifyRescueModal(true);
+        return;
+      }
+      showAlert(
+        "Error de Inicio de Sesión",
+        translateLoginError(error.message),
+      );
     } else if (data.user) {
       await routeAuthenticatedUser(data.user);
+    }
+  };
+
+  const handleVerifyRescueOtp = async () => {
+    const cleanToken = rescueOtpCode.replace(/\D/g, "").trim();
+    if (cleanToken.length !== 6) {
+      showAlert(
+        "Código incompleto",
+        "Ingresa los 6 dígitos que enviamos a tu correo.",
+      );
+      return;
+    }
+
+    setVerifyingRescueOtp(true);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: rescueEmail,
+        token: cleanToken,
+        type: "signup",
+      });
+
+      if (error) throw error;
+
+      setShowVerifyRescueModal(false);
+
+      const verifiedUser = data?.user || data?.session?.user;
+      if (verifiedUser) {
+        await routeAuthenticatedUser(verifiedUser);
+      } else if (password) {
+        await handleLogin();
+      }
+    } catch (err: any) {
+      showAlert("Código inválido", translateLoginError(err?.message));
+    } finally {
+      setVerifyingRescueOtp(false);
+    }
+  };
+
+  const handleResendRescueOtp = async () => {
+    if (rescueCooldown > 0 || resendingRescueOtp || !rescueEmail) return;
+
+    setResendingRescueOtp(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: rescueEmail,
+      });
+      if (error) throw error;
+
+      setRescueCooldown(60);
+      showAlert(
+        "Código reenviado 📩",
+        `Enviamos un nuevo código de 6 dígitos a ${rescueEmail}.`,
+      );
+    } catch (err: any) {
+      showAlert("No se pudo reenviar", translateLoginError(err?.message));
+    } finally {
+      setResendingRescueOtp(false);
     }
   };
 
@@ -352,6 +492,7 @@ export default function LoginScreen() {
     <ScrollView
       contentContainerStyle={styles.scrollContent}
       style={{ flex: 1, backgroundColor: "#fff" }}
+      keyboardShouldPersistTaps="handled"
     >
       <View style={styles.container}>
         {needsRoleSelection ? (
@@ -552,6 +693,82 @@ export default function LoginScreen() {
           </>
         )}
       </View>
+
+      {/* Modal rescate de verificación OTP cuando el usuario cerró el registro antes de confirmar */}
+      <Modal
+        visible={showVerifyRescueModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowVerifyRescueModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalEmoji}>📩</Text>
+            <Text style={styles.modalTitle}>Verifica tu correo</Text>
+            <Text style={styles.modalDesc}>
+              Tu cuenta con{" "}
+              <Text style={{ fontWeight: "700" }}>{rescueEmail}</Text> aún no
+              está verificada. Ingresa el código de 6 dígitos que enviamos a tu
+              correo o solicita uno nuevo:
+            </Text>
+
+            <TextInput
+              style={styles.otpInput}
+              placeholder="000000"
+              placeholderTextColor="#cbd5e0"
+              value={rescueOtpCode}
+              onChangeText={(txt) =>
+                setRescueOtpCode(txt.replace(/\D/g, "").slice(0, 6))
+              }
+              keyboardType="number-pad"
+              maxLength={6}
+              textContentType="oneTimeCode"
+              autoComplete="one-time-code"
+            />
+
+            <TouchableOpacity
+              style={[
+                styles.button,
+                { width: "100%" },
+                (verifyingRescueOtp || rescueOtpCode.length < 6) && {
+                  opacity: 0.65,
+                },
+              ]}
+              onPress={handleVerifyRescueOtp}
+              disabled={verifyingRescueOtp || rescueOtpCode.length < 6}
+            >
+              {verifyingRescueOtp ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.buttonText}>Confirmar y entrar</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalSecondaryBtn}
+              onPress={handleResendRescueOtp}
+              disabled={rescueCooldown > 0 || resendingRescueOtp}
+            >
+              {resendingRescueOtp ? (
+                <ActivityIndicator size="small" color="#3182ce" />
+              ) : (
+                <Text style={styles.modalSecondaryText}>
+                  {rescueCooldown > 0
+                    ? `Reenviar código en ${rescueCooldown}s`
+                    : "🔄 Reenviar código de 6 dígitos"}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
+              onPress={() => setShowVerifyRescueModal(false)}
+            >
+              <Text style={styles.modalCancelText}>Cerrar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -695,6 +912,70 @@ const styles = StyleSheet.create({
     color: "#718096",
     fontSize: 14,
     fontWeight: "600",
+    textDecorationLine: "underline",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 400,
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    padding: 24,
+    alignItems: "center",
+  },
+  modalEmoji: {
+    fontSize: 36,
+    marginBottom: 8,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: "bold",
+    color: "#1a202c",
+    marginBottom: 8,
+  },
+  modalDesc: {
+    fontSize: 14,
+    color: "#4a5568",
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  otpInput: {
+    width: "100%",
+    height: 54,
+    backgroundColor: "#f7fafc",
+    borderWidth: 1.5,
+    borderColor: "#3182ce",
+    borderRadius: 10,
+    fontSize: 26,
+    fontWeight: "bold",
+    letterSpacing: 10,
+    textAlign: "center",
+    color: "#1a202c",
+    marginBottom: 16,
+  },
+  modalSecondaryBtn: {
+    marginTop: 14,
+    paddingVertical: 6,
+  },
+  modalSecondaryText: {
+    color: "#3182ce",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  modalCancelBtn: {
+    marginTop: 8,
+    paddingVertical: 6,
+  },
+  modalCancelText: {
+    color: "#718096",
+    fontSize: 13,
     textDecorationLine: "underline",
   },
 });
