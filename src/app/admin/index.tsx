@@ -1,3 +1,6 @@
+import DirectSupportChatModal, {
+  SupportChatTarget,
+} from "@/components/DirectSupportChatModal";
 import { supabase } from "@/utils/supabase";
 import {
   formatChileDateTime,
@@ -29,6 +32,15 @@ const COVERAGE_ZONES = [
   "Santiago Centro",
 ];
 const COVERAGE_SHIFTS = ["Mañana", "Tarde", "Noche", "Trasnoche"];
+
+interface SupportThreadSummary {
+  thread_id: string;
+  user_id: string;
+  unread_count: number;
+  last_message_at: string | null;
+  last_message_preview: string | null;
+  last_sender_role: string | null;
+}
 
 const showAlert = (title: string, message: string) => {
   if (Platform.OS === "web") {
@@ -443,6 +455,7 @@ export default function AdminDashboardScreen() {
     null,
   );
 
+  const [adminUserId, setAdminUserId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<
     "alerts" | "babysitters" | "finance"
   >("alerts");
@@ -460,14 +473,22 @@ export default function AdminDashboardScreen() {
     [key: string]: string;
   }>({});
 
-  // FILTROS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1)
+  // FILTROS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1 + #34)
   const [sitterStatusFilter, setSitterStatusFilter] = useState<
-    "all" | "operational" | "incomplete"
+    "all" | "operational" | "incomplete" | "unread_support"
   >("all");
   const [sitterZoneFilter, setSitterZoneFilter] = useState<string>("Todas");
   const [sitterSearchQuery, setSitterSearchQuery] = useState<string>("");
   const [hideAdminTestAccounts, setHideAdminTestAccounts] =
     useState<boolean>(false);
+
+  // CHAT DIRECTO DE SOPORTE CON NIÑERAS (ÍTEM #34 FASE 3)
+  const [supportSummaryMap, setSupportSummaryMap] = useState<{
+    [userId: string]: SupportThreadSummary;
+  }>({});
+  const [directSupportOpen, setDirectSupportOpen] = useState(false);
+  const [directSupportTarget, setDirectSupportTarget] =
+    useState<SupportChatTarget | null>(null);
 
   const [expandedBreakdownIds, setExpandedBreakdownIds] = useState<{
     [key: string]: boolean;
@@ -476,7 +497,7 @@ export default function AdminDashboardScreen() {
   // DETALLE INTERACTIVO DE ESCROW ACTIVO (ÍTEM #27)
   const [showEscrowDetail, setShowEscrowDetail] = useState(false);
 
-  // ESTADOS DEL CHAT OPERATIVO DE SOPORTE (ÍTEM #26 + #24 FASE 2)
+  // ESTADOS DEL CHAT OPERATIVO DE SOPORTE EN TURNOS (ÍTEM #26 + #24 FASE 2)
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [activeChatReq, setActiveChatReq] = useState<any | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -504,6 +525,49 @@ export default function AdminDashboardScreen() {
       : null;
   }, [isChatOpen, activeChatReq]);
 
+  const fetchSupportThreadsSummary = async () => {
+    try {
+      const { data, error } = await supabase.rpc("get_support_unread_counts", {
+        p_viewer_role: "admin",
+      });
+
+      if (error) {
+        console.error("Error cargando resumen de chats de soporte:", error);
+        return;
+      }
+
+      const nextMap: { [userId: string]: SupportThreadSummary } = {};
+      (data || []).forEach((row: any) => {
+        if (!row?.user_id) return;
+        nextMap[String(row.user_id)] = {
+          thread_id: String(row.thread_id),
+          user_id: String(row.user_id),
+          unread_count: Number(row.unread_count) || 0,
+          last_message_at: row.last_message_at || null,
+          last_message_preview: row.last_message_preview || null,
+          last_sender_role: row.last_sender_role || null,
+        };
+      });
+      setSupportSummaryMap(nextMap);
+    } catch (err) {
+      console.error("Error inesperado en resumen de soporte:", err);
+    }
+  };
+
+  const handleOpenDirectSupportChat = (sitter: any) => {
+    setDirectSupportTarget({
+      userId: sitter.id,
+      userName: sitter.displayName,
+      userRole: "babysitter",
+      statusLabel: sitter.isOperational ? "🟢 Operativa" : "🟡 Incompleta",
+      communesLabel:
+        sitter.zones.length > 0 ? sitter.zones.join(", ") : "Sin comunas",
+      contactLabel: sitter.phone || `ID ${String(sitter.id).slice(0, 8)}`,
+      missingFields: sitter.missingFields,
+    });
+    setDirectSupportOpen(true);
+  };
+
   const markAdminChatAsRead = async (reqId: string) => {
     if (!reqId) return;
     setUnreadCountsMap((prev) => ({ ...prev, [String(reqId)]: 0 }));
@@ -516,6 +580,7 @@ export default function AdminDashboardScreen() {
         } = await supabase.auth.getUser();
         uid = user?.id || null;
         adminUserIdRef.current = uid;
+        if (uid) setAdminUserId(uid);
       }
       if (!uid) return;
 
@@ -618,7 +683,10 @@ export default function AdminDashboardScreen() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (user) adminUserIdRef.current = user.id;
+      if (user) {
+        adminUserIdRef.current = user.id;
+        setAdminUserId(user.id);
+      }
 
       await fetchAdminData();
 
@@ -634,7 +702,15 @@ export default function AdminDashboardScreen() {
           },
           (payload) => {
             const incoming: any = payload.new;
-            const rId = String(incoming?.request_id || "");
+
+            // Hilo directo de soporte (#34): actualiza badges y previews sin tocar turnos
+            if (incoming?.support_thread_id) {
+              fetchSupportThreadsSummary();
+              return;
+            }
+
+            // Blindaje: solo procesar chats operacionales con request_id válido
+            const rId = incoming?.request_id ? String(incoming.request_id) : "";
             if (!rId || !trackedRequestIdsRef.current.includes(rId)) return;
 
             const isSupport = Boolean(
@@ -982,7 +1058,7 @@ export default function AdminDashboardScreen() {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      // Cargar solicitudes + directorio completo de niñeras en paralelo (#30 Fase 1)
+      // Cargar solicitudes + directorio completo de niñeras + resumen de soporte en paralelo (#30 + #34)
       const [reqsRes, allSittersRes, sitterMasterRes] = await Promise.all([
         supabase
           .from("job_requests")
@@ -990,6 +1066,7 @@ export default function AdminDashboardScreen() {
           .order("created_at", { ascending: false }),
         supabase.from("babysitter_profiles").select("*"),
         supabase.from("profiles").select("*").eq("role", "babysitter"),
+        fetchSupportThreadsSummary(),
       ]);
 
       if (reqsRes.error) throw reqsRes.error;
@@ -1104,12 +1181,14 @@ export default function AdminDashboardScreen() {
           } = await supabase.auth.getUser();
           adminUid = user?.id || null;
           adminUserIdRef.current = adminUid;
+          if (adminUid) setAdminUserId(adminUid);
         }
 
         const [msgRes, receiptsRes] = await Promise.all([
           supabase
             .from("messages")
             .select("request_id, content, created_at")
+            .not("request_id", "is", null)
             .in("request_id", reqIds),
           adminUid
             ? supabase
@@ -1550,13 +1629,21 @@ export default function AdminDashboardScreen() {
 
   const completedRequests = requests.filter((r) => r.status === "completed");
 
-  // MÉTRICAS DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #31 TRASNOCHE)
+  // MÉTRICAS DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #31 TRASNOCHE + #34 SOPORTE)
   const scopedSitters = hideAdminTestAccounts
     ? babysittersDirectory.filter((s) => !s.isAdminAccount)
     : babysittersDirectory;
 
   const operationalSitters = scopedSitters.filter((s) => s.isOperational);
   const incompleteSitters = scopedSitters.filter((s) => !s.isOperational);
+  const sittersWithUnreadSupport = scopedSitters.filter(
+    (s) => (supportSummaryMap[s.id]?.unread_count || 0) > 0,
+  );
+  const totalSupportUnreadMessages = sittersWithUnreadSupport.reduce(
+    (sum, s) => sum + (supportSummaryMap[s.id]?.unread_count || 0),
+    0,
+  );
+
   const activationRate =
     scopedSitters.length > 0
       ? Math.round((operationalSitters.length / scopedSitters.length) * 100)
@@ -1588,24 +1675,39 @@ export default function AdminDashboardScreen() {
     return { day: day.slice(0, 3), count };
   });
 
-  const filteredSitters = scopedSitters.filter((s) => {
-    if (sitterStatusFilter === "operational" && !s.isOperational) return false;
-    if (sitterStatusFilter === "incomplete" && s.isOperational) return false;
-    if (sitterZoneFilter !== "Todas") {
-      const matchesZone = s.zones.some((z: string) =>
-        normalizeText(z).includes(normalizeText(sitterZoneFilter)),
-      );
-      if (!matchesZone) return false;
-    }
-    if (sitterSearchQuery.trim()) {
-      const q = normalizeText(sitterSearchQuery.trim());
-      const haystack = normalizeText(
-        `${s.displayName} ${s.phone} ${s.zones.join(" ")} ${s.shifts.join(" ")}`,
-      );
-      if (!haystack.includes(q)) return false;
-    }
-    return true;
-  });
+  const filteredSitters = scopedSitters
+    .filter((s) => {
+      if (sitterStatusFilter === "operational" && !s.isOperational)
+        return false;
+      if (sitterStatusFilter === "incomplete" && s.isOperational) return false;
+      if (
+        sitterStatusFilter === "unread_support" &&
+        (supportSummaryMap[s.id]?.unread_count || 0) === 0
+      ) {
+        return false;
+      }
+      if (sitterZoneFilter !== "Todas") {
+        const matchesZone = s.zones.some((z: string) =>
+          normalizeText(z).includes(normalizeText(sitterZoneFilter)),
+        );
+        if (!matchesZone) return false;
+      }
+      if (sitterSearchQuery.trim()) {
+        const q = normalizeText(sitterSearchQuery.trim());
+        const haystack = normalizeText(
+          `${s.displayName} ${s.phone} ${s.zones.join(" ")} ${s.shifts.join(" ")}`,
+        );
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      // Prioriza arriba cualquier niñera con mensajes de soporte sin leer
+      const aUnread = supportSummaryMap[a.id]?.unread_count || 0;
+      const bUnread = supportSummaryMap[b.id]?.unread_count || 0;
+      if (aUnread !== bUnread) return bUnread - aUnread;
+      return 0;
+    });
 
   // CONTABILIDAD LIMPIA (#27): Escrow estricto (accepted + held) sin duplicar unpaid
   const unpaidAcceptedRequests = requests.filter(
@@ -1703,14 +1805,23 @@ export default function AdminDashboardScreen() {
             ]}
             onPress={() => setActiveTab("babysitters")}
           >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "babysitters" && styles.activeTabText,
-              ]}
-            >
-              👩‍🍼 Niñeras ({operationalSitters.length}/{scopedSitters.length})
-            </Text>
+            <View style={styles.tabLabelRow}>
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "babysitters" && styles.activeTabText,
+                ]}
+              >
+                👩‍🍼 Niñeras ({operationalSitters.length}/{scopedSitters.length})
+              </Text>
+              {totalSupportUnreadMessages > 0 && (
+                <View style={styles.tabUnreadDot}>
+                  <Text style={styles.tabUnreadDotText}>
+                    {totalSupportUnreadMessages}
+                  </Text>
+                </View>
+              )}
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -1852,7 +1963,7 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* NUEVA PESTAÑA: OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1 + #31 TRASNOCHE) */}
+            {/* PESTAÑA: OFERTA, DIRECTORIO DE NIÑERAS Y CHAT INTERNO SOPORTE (#30 + #31 + #34) */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
                 {/* KPIs DE SALUD DE OFERTA */}
@@ -2070,14 +2181,23 @@ export default function AdminDashboardScreen() {
                           key: "incomplete",
                           label: `🟡 Incompletas (${incompleteSitters.length})`,
                         },
+                        {
+                          key: "unread_support",
+                          label: `💬 Sin leer (${sittersWithUnreadSupport.length})`,
+                        },
                       ] as const
                     ).map((opt) => {
                       const active = sitterStatusFilter === opt.key;
+                      const highlightUnread =
+                        opt.key === "unread_support" &&
+                        sittersWithUnreadSupport.length > 0 &&
+                        !active;
                       return (
                         <TouchableOpacity
                           key={opt.key}
                           style={[
                             styles.filterPill,
+                            highlightUnread && styles.filterPillAlert,
                             active && styles.filterPillActive,
                           ]}
                           onPress={() => setSitterStatusFilter(opt.key)}
@@ -2085,6 +2205,7 @@ export default function AdminDashboardScreen() {
                           <Text
                             style={[
                               styles.filterPillText,
+                              highlightUnread && styles.filterPillTextAlert,
                               active && styles.filterPillTextActive,
                             ]}
                           >
@@ -2105,6 +2226,8 @@ export default function AdminDashboardScreen() {
                   filteredSitters.map((sitter) => {
                     const rescueMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde MiBabysitter.cl 😊 Vimos que ya creaste tu cuenta, pero aún te falta completar: ${sitter.missingFields.join(", ")} en tu perfil para aparecer a las familias. ¿Te ayudamos a dejarlo listo?`;
                     const checkMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde Soporte MiBabysitter.cl 😊 Queríamos saludarte y confirmar si tus comunas y horarios en la app siguen al día para recibir solicitudes.`;
+                    const supportInfo = supportSummaryMap[sitter.id];
+                    const supportUnread = supportInfo?.unread_count || 0;
 
                     return (
                       <View
@@ -2223,7 +2346,7 @@ export default function AdminDashboardScreen() {
                               {sitter.missingFields.map((field: string) => (
                                 <View key={field} style={styles.missingChip}>
                                   <Text style={styles.missingChipText}>
-                                    - {field}
+                                    • {field}
                                   </Text>
                                 </View>
                               ))}
@@ -2231,41 +2354,93 @@ export default function AdminDashboardScreen() {
                           </View>
                         )}
 
-                        {sitter.hasValidPhone ? (
+                        {supportInfo?.last_message_preview ? (
                           <TouchableOpacity
-                            style={
-                              sitter.isOperational
-                                ? styles.actionBtnGreen
-                                : styles.actionBtnYellow
-                            }
-                            onPress={() =>
-                              openWhatsApp(
-                                sitter.phone,
-                                sitter.isOperational
-                                  ? checkMessage
-                                  : rescueMessage,
-                              )
-                            }
+                            style={[
+                              styles.supportPreviewBox,
+                              supportUnread > 0 &&
+                                styles.supportPreviewBoxUnread,
+                            ]}
+                            onPress={() => handleOpenDirectSupportChat(sitter)}
                           >
+                            <View style={styles.supportPreviewHeaderRow}>
+                              <Text style={styles.supportPreviewSender}>
+                                {supportInfo.last_sender_role === "admin"
+                                  ? "🛡️ Último envío de Soporte"
+                                  : "👩‍🍼 Última respuesta de la niñera"}
+                              </Text>
+                              {supportInfo.last_message_at ? (
+                                <Text style={styles.supportPreviewTime}>
+                                  {formatShortDate(supportInfo.last_message_at)}{" "}
+                                  {formatMsgTime(supportInfo.last_message_at)}
+                                </Text>
+                              ) : null}
+                            </View>
                             <Text
-                              style={
-                                sitter.isOperational
-                                  ? styles.actionBtnText
-                                  : styles.actionBtnTextDark
-                              }
+                              style={styles.supportPreviewText}
+                              numberOfLines={2}
                             >
-                              {sitter.isOperational
-                                ? "📲 WhatsApp de Coordinación"
-                                : "📲 WhatsApp — Ayudar a Completar Perfil"}
+                              {supportInfo.last_message_preview}
                             </Text>
                           </TouchableOpacity>
-                        ) : (
-                          <View style={styles.actionBtnDisabled}>
-                            <Text style={styles.actionBtnTextDisabled}>
-                              ⚠️ Sin WhatsApp registrado todavía
-                            </Text>
-                          </View>
-                        )}
+                        ) : null}
+
+                        <View style={styles.sitterActionsWrap}>
+                          {sitter.hasValidPhone ? (
+                            <TouchableOpacity
+                              style={
+                                sitter.isOperational
+                                  ? styles.actionBtnGreen
+                                  : styles.actionBtnYellow
+                              }
+                              onPress={() =>
+                                openWhatsApp(
+                                  sitter.phone,
+                                  sitter.isOperational
+                                    ? checkMessage
+                                    : rescueMessage,
+                                )
+                              }
+                            >
+                              <Text
+                                style={
+                                  sitter.isOperational
+                                    ? styles.actionBtnText
+                                    : styles.actionBtnTextDark
+                                }
+                              >
+                                {sitter.isOperational
+                                  ? "📲 WhatsApp de Coordinación"
+                                  : "📲 WhatsApp — Ayudar a Completar Perfil"}
+                              </Text>
+                            </TouchableOpacity>
+                          ) : (
+                            <View style={styles.actionBtnDisabled}>
+                              <Text style={styles.actionBtnTextDisabled}>
+                                ⚠️ Sin WhatsApp registrado todavía
+                              </Text>
+                            </View>
+                          )}
+
+                          <TouchableOpacity
+                            style={styles.actionBtnSupportChat}
+                            onPress={() => handleOpenDirectSupportChat(sitter)}
+                          >
+                            <View style={styles.chatBtnContentRow}>
+                              <Text style={styles.actionBtnSupportChatText}>
+                                💬 Chat Interno (Soporte)
+                              </Text>
+                              {supportUnread > 0 && (
+                                <View style={styles.adminUnreadPill}>
+                                  <Text style={styles.adminUnreadPillText}>
+                                    {supportUnread}{" "}
+                                    {supportUnread === 1 ? "nuevo" : "nuevos"}
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                          </TouchableOpacity>
+                        </View>
                       </View>
                     );
                   })
@@ -2720,7 +2895,17 @@ export default function AdminDashboardScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* MODAL DE CHAT OPERATIVO DE SOPORTE (ÍTEM #26 + #24 FASE 2) */}
+      {/* MODAL DE CHAT DIRECTO DE SOPORTE CON NIÑERAS (ÍTEM #34 FASE 3) */}
+      <DirectSupportChatModal
+        visible={directSupportOpen}
+        onClose={() => setDirectSupportOpen(false)}
+        viewerRole="admin"
+        currentUserId={adminUserId}
+        target={directSupportTarget}
+        onThreadUpdated={fetchSupportThreadsSummary}
+      />
+
+      {/* MODAL DE CHAT OPERATIVO DE SOPORTE EN TURNOS (ÍTEM #26 + #24 FASE 2) */}
       {isChatOpen && activeChatReq && (
         <Modal
           visible={isChatOpen}
@@ -3079,6 +3264,27 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   activeTab: { backgroundColor: "#fff", elevation: 2 },
+  tabLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    flexWrap: "wrap",
+  },
+  tabUnreadDot: {
+    backgroundColor: "#e53e3e",
+    borderRadius: 10,
+    minWidth: 18,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabUnreadDotText: {
+    color: "#ffffff",
+    fontSize: 10,
+    fontWeight: "bold",
+  },
   tabText: {
     fontSize: 13,
     fontWeight: "600",
@@ -3094,7 +3300,7 @@ const styles = StyleSheet.create({
   },
   listContainer: { width: "100%", marginBottom: 32 },
 
-  // ESTILOS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1)
+  // ESTILOS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #34)
   supplyKpiRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -3256,6 +3462,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#cbd5e0",
   },
+  filterPillAlert: {
+    backgroundColor: "#fff5f5",
+    borderColor: "#feb2b2",
+  },
   filterPillActive: {
     backgroundColor: "#2b6cb0",
     borderColor: "#2b6cb0",
@@ -3264,6 +3474,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
     color: "#4a5568",
+  },
+  filterPillTextAlert: {
+    color: "#c53030",
+    fontWeight: "700",
   },
   filterPillTextActive: {
     color: "#ffffff",
@@ -3376,6 +3590,56 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: "600",
     color: "#744210",
+  },
+  supportPreviewBox: {
+    backgroundColor: "#fffaf0",
+    borderWidth: 1,
+    borderColor: "#f6e05e",
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 10,
+  },
+  supportPreviewBoxUnread: {
+    backgroundColor: "#fff5f5",
+    borderColor: "#fc8181",
+  },
+  supportPreviewHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 3,
+    gap: 8,
+  },
+  supportPreviewSender: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#975a16",
+  },
+  supportPreviewTime: {
+    fontSize: 10.5,
+    color: "#718096",
+  },
+  supportPreviewText: {
+    fontSize: 12.5,
+    color: "#2d3748",
+    lineHeight: 17,
+  },
+  sitterActionsWrap: {
+    gap: 8,
+  },
+  actionBtnSupportChat: {
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1.5,
+    borderColor: "#3182ce",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  actionBtnSupportChatText: {
+    color: "#2b6cb0",
+    fontWeight: "bold",
+    fontSize: 14,
   },
 
   alertCard: {

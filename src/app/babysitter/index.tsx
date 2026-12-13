@@ -1,5 +1,6 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
+import DirectSupportChatModal from "@/components/DirectSupportChatModal";
 import { supabase } from "@/utils/supabase";
 import {
   buildGoogleCalendarDates,
@@ -211,20 +212,24 @@ const formatCurrencyInput = (value: string) => {
 
 export default function BabysitterHomeScreen() {
   const router = useRouter();
-  const { requestId: paramRequestId } = useLocalSearchParams<{
-    requestId?: string;
-  }>();
+  const { requestId: paramRequestId, supportChat: paramSupportChat } =
+    useLocalSearchParams<{
+      requestId?: string;
+      supportChat?: string;
+    }>();
 
   const mainScrollRef = useRef<ScrollView | null>(null);
   const cardPositionsRef = useRef<{ [key: string]: number }>({});
   const chatScrollRef = useRef<ScrollView | null>(null);
   const handledParamRequestIdRef = useRef<string | null>(null);
+  const handledSupportChatParamRef = useRef<boolean>(false);
 
   // Refs para Chat 2.0 (badges en vivo + typing broadcast)
   const currentUserIdRef = useRef<string | null>(null);
   const activeRequestIdsRef = useRef<string[]>([]);
   const isChatOpenRef = useRef<boolean>(false);
   const activeRequestIdRef = useRef<string | null>(null);
+  const isSupportChatOpenRef = useRef<boolean>(false);
   const typingChannelRef = useRef<any>(null);
   const lastTypingEmitRef = useRef<number>(0);
   const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -232,6 +237,15 @@ export default function BabysitterHomeScreen() {
     null,
   );
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [currentUserId, setCurrentUserId] = useState<string>("");
+
+  // CANAL DIRECTO DE SOPORTE (#34 FASE 4)
+  const [isSupportChatOpen, setIsSupportChatOpen] = useState(false);
+  const [supportUnreadCount, setSupportUnreadCount] = useState(0);
+  const [supportLastPreview, setSupportLastPreview] = useState<string | null>(
+    null,
+  );
 
   // RELOJ REACTIVO EN VIVO PARA CONTROL TEMPORAL (#29 FASE 1)
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -285,7 +299,7 @@ export default function BabysitterHomeScreen() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
 
-  // Estados del Chat
+  // Estados del Chat de Turnos
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [activeChatParent, setActiveChatParent] = useState<any | null>(null);
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
@@ -312,6 +326,23 @@ export default function BabysitterHomeScreen() {
     setExpandedApproxMapIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const fetchSupportSummary = async () => {
+    try {
+      const { data, error } = await supabase.rpc("get_support_unread_counts", {
+        p_viewer_role: "user",
+      });
+      if (error) {
+        console.error("Error cargando resumen de soporte (babysitter):", error);
+        return;
+      }
+      const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+      setSupportUnreadCount(Number(row?.unread_count) || 0);
+      setSupportLastPreview(row?.last_message_preview || null);
+    } catch (err) {
+      console.error("Error inesperado en resumen de soporte:", err);
+    }
+  };
+
   useEffect(() => {
     const clockTimer = setInterval(() => {
       setNowMs(Date.now());
@@ -325,10 +356,24 @@ export default function BabysitterHomeScreen() {
   }, [isChatOpen, activeRequestId]);
 
   useEffect(() => {
+    isSupportChatOpenRef.current = isSupportChatOpen;
+  }, [isSupportChatOpen]);
+
+  useEffect(() => {
     return () => {
       if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
     };
   }, []);
+
+  // DEEP LINK ?supportChat=1 (UNA SOLA VEZ, LISTO PARA #35)
+  useEffect(() => {
+    if (!currentUserId || handledSupportChatParamRef.current) return;
+    const raw = String(paramSupportChat || "").toLowerCase();
+    if (raw === "1" || raw === "true") {
+      handledSupportChatParamRef.current = true;
+      setIsSupportChatOpen(true);
+    }
+  }, [paramSupportChat, currentUserId]);
 
   // NAVEGACIÓN RÁPIDA EN 1 TOQUE (#28 FASE 1)
   const handleOpenGoogleMaps = (parentInfo: any) => {
@@ -439,6 +484,7 @@ export default function BabysitterHomeScreen() {
         } = await supabase.auth.getUser();
         uid = user?.id || null;
         currentUserIdRef.current = uid;
+        if (uid) setCurrentUserId(uid);
       }
       if (!uid) return;
 
@@ -452,6 +498,7 @@ export default function BabysitterHomeScreen() {
         supabase
           .from("messages")
           .select("id, request_id, sender_id, content, created_at")
+          .not("request_id", "is", null)
           .in("request_id", reqIds),
       ]);
 
@@ -466,6 +513,7 @@ export default function BabysitterHomeScreen() {
       } = {};
 
       msgsRes.data?.forEach((m: any) => {
+        if (!m.request_id) return;
         const rId = String(m.request_id);
         const isSupport = Boolean(m.content?.startsWith("[Soporte"));
         const isFromMe = m.sender_id === uid && !isSupport;
@@ -503,6 +551,7 @@ export default function BabysitterHomeScreen() {
         } = await supabase.auth.getUser();
         uid = user?.id || null;
         currentUserIdRef.current = uid;
+        if (uid) setCurrentUserId(uid);
       }
       if (!uid) return;
 
@@ -634,16 +683,21 @@ export default function BabysitterHomeScreen() {
     let reqSubscription: any = null;
     let notifSubscription: any = null;
     let bgMsgSubscription: any = null;
+    let supportThreadSub: any = null;
 
     const initDataAndRealtime = async () => {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (user) currentUserIdRef.current = user.id;
+      if (user) {
+        currentUserIdRef.current = user.id;
+        setCurrentUserId(user.id);
+      }
 
       await fetchRequests();
       await loadProfile();
       await loadNotifications();
+      await fetchSupportSummary();
 
       if (user) {
         supabase.removeChannel(
@@ -651,6 +705,9 @@ export default function BabysitterHomeScreen() {
         );
         supabase.removeChannel(supabase.channel("babysitter_realtime_notifs"));
         supabase.removeChannel(supabase.channel("babysitter_realtime_bg_msgs"));
+        supabase.removeChannel(
+          supabase.channel("babysitter_realtime_support_thread"),
+        );
 
         reqSubscription = supabase
           .channel("babysitter_realtime_requests")
@@ -684,7 +741,26 @@ export default function BabysitterHomeScreen() {
           )
           .subscribe();
 
-        // ESCUCHA EN SEGUNDO PLANO DE MENSAJES PARA BADGES EN VIVO (#24 FASE 2)
+        // ESCUCHA EN SEGUNDO PLANO DE HILO DIRECTO DE SOPORTE (#34)
+        supportThreadSub = supabase
+          .channel("babysitter_realtime_support_thread")
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "support_threads",
+              filter: "user_id=eq." + user.id,
+            },
+            () => {
+              if (!isSupportChatOpenRef.current) {
+                fetchSupportSummary();
+              }
+            },
+          )
+          .subscribe();
+
+        // ESCUCHA EN SEGUNDO PLANO DE MENSAJES PARA BADGES EN VIVO (#24 + #34 BLINDADO)
         bgMsgSubscription = supabase
           .channel("babysitter_realtime_bg_msgs")
           .on(
@@ -696,8 +772,20 @@ export default function BabysitterHomeScreen() {
             },
             (payload) => {
               const incoming: any = payload.new;
-              const rId = String(incoming?.request_id || "");
-              if (!activeRequestIdsRef.current.includes(rId)) return;
+
+              // Mensaje de hilo directo de soporte (#34): actualizar resumen y no tocar turnos
+              if (incoming?.support_thread_id) {
+                if (!isSupportChatOpenRef.current) {
+                  fetchSupportSummary();
+                }
+                return;
+              }
+
+              // Blindaje estricto: solo procesar mensajes de turnos con request_id
+              const rId = incoming?.request_id
+                ? String(incoming.request_id)
+                : "";
+              if (!rId || !activeRequestIdsRef.current.includes(rId)) return;
 
               const isSupport = Boolean(
                 incoming?.content?.startsWith("[Soporte"),
@@ -733,6 +821,7 @@ export default function BabysitterHomeScreen() {
       if (reqSubscription) supabase.removeChannel(reqSubscription);
       if (notifSubscription) supabase.removeChannel(notifSubscription);
       if (bgMsgSubscription) supabase.removeChannel(bgMsgSubscription);
+      if (supportThreadSub) supabase.removeChannel(supportThreadSub);
     };
   }, []);
 
@@ -1029,6 +1118,7 @@ export default function BabysitterHomeScreen() {
       } = await supabase.auth.getUser();
       if (!user) return;
       currentUserIdRef.current = user.id;
+      setCurrentUserId(user.id);
 
       const { data: reqs, error: reqError } = await supabase
         .from("job_requests")
@@ -1488,25 +1578,45 @@ export default function BabysitterHomeScreen() {
         contentContainerStyle={styles.container}
       >
         <View style={styles.headerContainer}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
             <Text style={styles.title}>Panel de Niñera 👩‍🍼</Text>
             <Text style={styles.subtitle}>
               Gestiona tus solicitudes y ganancias.
             </Text>
           </View>
-          <TouchableOpacity
-            style={styles.bellButton}
-            onPress={() => setShowNotifications(true)}
-          >
-            <Text style={styles.bellIcon}>🔔</Text>
-            {unreadNotificationsCount > 0 && (
-              <View style={styles.badgeCount}>
-                <Text style={styles.badgeCountText}>
-                  {unreadNotificationsCount}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
+
+          <View style={styles.headerActionsRow}>
+            <TouchableOpacity
+              style={[
+                styles.supportHeaderBtn,
+                supportUnreadCount > 0 && styles.supportHeaderBtnActive,
+              ]}
+              onPress={() => setIsSupportChatOpen(true)}
+            >
+              <Text style={styles.supportHeaderBtnText}>🛡️ Soporte</Text>
+              {supportUnreadCount > 0 && (
+                <View style={styles.supportHeaderBadge}>
+                  <Text style={styles.supportHeaderBadgeText}>
+                    {supportUnreadCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.bellButton}
+              onPress={() => setShowNotifications(true)}
+            >
+              <Text style={styles.bellIcon}>🔔</Text>
+              {unreadNotificationsCount > 0 && (
+                <View style={styles.badgeCount}>
+                  <Text style={styles.badgeCountText}>
+                    {unreadNotificationsCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
 
         {!loadingProfile && !hasValidPhone && (
@@ -1590,6 +1700,38 @@ export default function BabysitterHomeScreen() {
 
         {activeTab === "requests" && (
           <View style={styles.contentArea}>
+            {/* BANNER DE MENSAJE DE SOPORTE SIN LEER (#34 — VISIBLE INCLUSO CON 0 TURNOS) */}
+            {supportUnreadCount > 0 && (
+              <TouchableOpacity
+                style={styles.supportUnreadBanner}
+                activeOpacity={0.85}
+                onPress={() => setIsSupportChatOpen(true)}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.supportUnreadBannerTitle}>
+                    🛡️ Tienes {supportUnreadCount}{" "}
+                    {supportUnreadCount === 1
+                      ? "mensaje nuevo"
+                      : "mensajes nuevos"}{" "}
+                    de Soporte MiBabysitter
+                  </Text>
+                  {supportLastPreview ? (
+                    <Text
+                      style={styles.supportUnreadBannerPreview}
+                      numberOfLines={2}
+                    >
+                      “{supportLastPreview}”
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={styles.supportUnreadBannerCta}>
+                  <Text style={styles.supportUnreadBannerCtaText}>
+                    Ver chat
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
             {loadingRequests ? (
               <ActivityIndicator
                 size="large"
@@ -2710,6 +2852,25 @@ export default function BabysitterHomeScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* MODAL CANAL DIRECTO CON SOPORTE MIBABYSITTER (#34 FASE 4) */}
+      <DirectSupportChatModal
+        visible={isSupportChatOpen}
+        onClose={() => setIsSupportChatOpen(false)}
+        viewerRole="babysitter"
+        currentUserId={currentUserId}
+        target={
+          currentUserId
+            ? {
+                userId: currentUserId,
+                userName:
+                  [firstName, lastName].filter(Boolean).join(" ") || "Niñera",
+                userRole: "babysitter",
+              }
+            : null
+        }
+        onThreadUpdated={fetchSupportSummary}
+      />
+
       {/* MODAL DOBLE CONFIRMACIÓN: FINALIZAR TURNO (#29 FASE 1) */}
       {confirmCompleteTarget && (
         <Modal
@@ -2851,7 +3012,7 @@ export default function BabysitterHomeScreen() {
         </Modal>
       )}
 
-      {/* NOTIFICACIONES ACCIONABLES (DEEP LINKING A SOLICITUD) */}
+      {/* NOTIFICACIONES ACCIONABLES (SOLICITUDES + CHAT DIRECTO DE SOPORTE #34) */}
       {showNotifications && (
         <Modal
           visible={showNotifications}
@@ -2886,34 +3047,46 @@ export default function BabysitterHomeScreen() {
                     No tienes notificaciones.
                   </Text>
                 ) : (
-                  notifications.map((notif) => (
-                    <TouchableOpacity
-                      key={notif.id}
-                      style={[
-                        styles.notificationCard,
-                        !notif.is_read && styles.notificationUnread,
-                      ]}
-                      onPress={async () => {
-                        await markNotificationAsRead(notif.id);
-                        setShowNotifications(false);
-                        setActiveTab("requests");
-                      }}
-                    >
-                      <View style={styles.notificationHeaderRow}>
-                        <Text style={styles.notificationTitle}>
-                          {notif.title}
+                  notifications.map((notif) => {
+                    const isDirectSupportNotif = String(
+                      notif.title || "",
+                    ).includes("Mensaje directo de Soporte");
+                    return (
+                      <TouchableOpacity
+                        key={notif.id}
+                        style={[
+                          styles.notificationCard,
+                          !notif.is_read && styles.notificationUnread,
+                        ]}
+                        onPress={async () => {
+                          await markNotificationAsRead(notif.id);
+                          setShowNotifications(false);
+                          if (isDirectSupportNotif) {
+                            setIsSupportChatOpen(true);
+                          } else {
+                            setActiveTab("requests");
+                          }
+                        }}
+                      >
+                        <View style={styles.notificationHeaderRow}>
+                          <Text style={styles.notificationTitle}>
+                            {notif.title}
+                          </Text>
+                          {!notif.is_read && <View style={styles.unreadDot} />}
+                        </View>
+                        <Text style={styles.notificationMessage}>
+                          {notif.message}
                         </Text>
-                        {!notif.is_read && <View style={styles.unreadDot} />}
-                      </View>
-                      <Text style={styles.notificationMessage}>
-                        {notif.message}
-                      </Text>
-                      <Text style={styles.notificationDate}>
-                        {new Date(notif.created_at).toLocaleString()} (Toca para
-                        ver)
-                      </Text>
-                    </TouchableOpacity>
-                  ))
+                        <Text style={styles.notificationDate}>
+                          {new Date(notif.created_at).toLocaleString()} (
+                          {isDirectSupportNotif
+                            ? "Toca para abrir chat con Soporte"
+                            : "Toca para ver"}
+                          )
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })
                 )}
               </ScrollView>
             </View>
@@ -3103,20 +3276,60 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     paddingHorizontal: 24,
   },
+  headerActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 4,
+  },
+  supportHeaderBtn: {
+    position: "relative",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "#fffaf0",
+    borderWidth: 1.5,
+    borderColor: "#d69e2e",
+    borderRadius: 20,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+  },
+  supportHeaderBtnActive: {
+    backgroundColor: "#fefcbf",
+    borderColor: "#b7791f",
+  },
+  supportHeaderBtnText: {
+    fontSize: 12.5,
+    fontWeight: "bold",
+    color: "#975a16",
+  },
+  supportHeaderBadge: {
+    backgroundColor: "#e53e3e",
+    borderRadius: 10,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  supportHeaderBadgeText: {
+    color: "#ffffff",
+    fontSize: 10,
+    fontWeight: "bold",
+  },
   title: {
-    fontSize: 28,
+    fontSize: 26,
     fontWeight: "bold",
     color: "#1a202c",
     marginBottom: 4,
   },
-  subtitle: { fontSize: 15, color: "#718096", marginBottom: 20 },
+  subtitle: { fontSize: 14.5, color: "#718096", marginBottom: 20 },
 
   bellButton: {
     position: "relative",
     padding: 8,
     backgroundColor: "#edf2f7",
     borderRadius: 20,
-    marginTop: 4,
   },
   bellIcon: { fontSize: 20 },
   badgeCount: {
@@ -3133,6 +3346,42 @@ const styles = StyleSheet.create({
     borderColor: "#f7fafc",
   },
   badgeCountText: { color: "#fff", fontSize: 10, fontWeight: "bold" },
+
+  supportUnreadBanner: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#fffaf0",
+    borderWidth: 1.5,
+    borderColor: "#d69e2e",
+    borderLeftWidth: 4,
+    borderRadius: 12,
+    padding: 13,
+    marginBottom: 16,
+  },
+  supportUnreadBannerTitle: {
+    fontSize: 13.5,
+    fontWeight: "bold",
+    color: "#975a16",
+    marginBottom: 2,
+  },
+  supportUnreadBannerPreview: {
+    fontSize: 12.5,
+    color: "#744210",
+    lineHeight: 17,
+  },
+  supportUnreadBannerCta: {
+    backgroundColor: "#d69e2e",
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+    borderRadius: 8,
+  },
+  supportUnreadBannerCtaText: {
+    color: "#ffffff",
+    fontSize: 12,
+    fontWeight: "bold",
+  },
 
   phoneGateBanner: {
     width: "90%",
