@@ -19,20 +19,22 @@ import {
 } from "react-native";
 
 const PENDING_REQUEST_STORAGE_KEY = "mibabysitter_pending_request_id";
+const PENDING_OPEN_CHAT_STORAGE_KEY = "mibabysitter_pending_open_chat_id";
+const PENDING_SUPPORT_CHAT_STORAGE_KEY = "mibabysitter_pending_support_chat";
 
-const savePendingRequestId = (reqId?: string) => {
-  if (!reqId || Platform.OS !== "web" || typeof window === "undefined") return;
+const saveSessionValue = (key: string, value?: string) => {
+  if (!value || Platform.OS !== "web" || typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(PENDING_REQUEST_STORAGE_KEY, reqId);
+    window.sessionStorage.setItem(key, value);
   } catch {}
 };
 
-const consumePendingRequestId = (): string | null => {
+const consumeSessionValue = (key: string): string | null => {
   if (Platform.OS !== "web" || typeof window === "undefined") return null;
   try {
-    const stored = window.sessionStorage.getItem(PENDING_REQUEST_STORAGE_KEY);
+    const stored = window.sessionStorage.getItem(key);
     if (stored) {
-      window.sessionStorage.removeItem(PENDING_REQUEST_STORAGE_KEY);
+      window.sessionStorage.removeItem(key);
       return stored;
     }
   } catch {}
@@ -61,11 +63,17 @@ const translateLoginError = (rawMessage?: string): string => {
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { requestId: paramRequestId, email: paramEmail } =
-    useLocalSearchParams<{
-      requestId?: string;
-      email?: string;
-    }>();
+  const {
+    requestId: paramRequestId,
+    openChat: paramOpenChat,
+    supportChat: paramSupportChat,
+    email: paramEmail,
+  } = useLocalSearchParams<{
+    requestId?: string;
+    openChat?: string;
+    supportChat?: string;
+    email?: string;
+  }>();
 
   const [email, setEmail] = useState(
     paramEmail ? String(paramEmail).trim() : "",
@@ -116,14 +124,41 @@ export default function LoginScreen() {
   const navigateWithPendingRequest = (
     basePath: "/parent" | "/babysitter" | "/admin",
   ) => {
-    const pendingReqId =
-      (paramRequestId ? String(paramRequestId) : null) ||
-      consumePendingRequestId();
+    const storedReqId = consumeSessionValue(PENDING_REQUEST_STORAGE_KEY);
+    const storedOpenChatId = consumeSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY);
+    const storedSupportFlag = consumeSessionValue(
+      PENDING_SUPPORT_CHAT_STORAGE_KEY,
+    );
 
-    if (pendingReqId && basePath !== "/admin") {
-      router.replace(
-        `${basePath}?requestId=${encodeURIComponent(pendingReqId)}` as any,
-      );
+    const pendingReqId =
+      (paramRequestId ? String(paramRequestId) : null) || storedReqId;
+    const pendingOpenChatId =
+      (paramOpenChat ? String(paramOpenChat) : null) || storedOpenChatId;
+    const pendingSupportFlag =
+      (paramSupportChat ? String(paramSupportChat) : null) || storedSupportFlag;
+
+    if (basePath === "/admin") {
+      router.replace(basePath as any);
+      return;
+    }
+
+    const queryParts: string[] = [];
+    const normalizedSupport = String(pendingSupportFlag || "").toLowerCase();
+    if (
+      basePath === "/babysitter" &&
+      (normalizedSupport === "1" || normalizedSupport === "true")
+    ) {
+      queryParts.push("supportChat=1");
+    } else if (pendingOpenChatId) {
+      queryParts.push(`openChat=${encodeURIComponent(pendingOpenChatId)}`);
+    }
+
+    if (pendingReqId) {
+      queryParts.push(`requestId=${encodeURIComponent(pendingReqId)}`);
+    }
+
+    if (queryParts.length > 0) {
+      router.replace(`${basePath}?${queryParts.join("&")}` as any);
     } else {
       router.replace(basePath as any);
     }
@@ -253,7 +288,16 @@ export default function LoginScreen() {
 
   useEffect(() => {
     if (paramRequestId) {
-      savePendingRequestId(String(paramRequestId));
+      saveSessionValue(PENDING_REQUEST_STORAGE_KEY, String(paramRequestId));
+    }
+    if (paramOpenChat) {
+      saveSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY, String(paramOpenChat));
+    }
+    if (paramSupportChat) {
+      saveSessionValue(
+        PENDING_SUPPORT_CHAT_STORAGE_KEY,
+        String(paramSupportChat),
+      );
     }
 
     const initAuth = async () => {
@@ -358,7 +402,7 @@ export default function LoginScreen() {
     return () => {
       authListener.subscription.unsubscribe();
     };
-  }, [router, paramRequestId]);
+  }, [router, paramRequestId, paramOpenChat, paramSupportChat]);
 
   const handleLogin = async () => {
     const cleanEmail = email.trim().toLowerCase();

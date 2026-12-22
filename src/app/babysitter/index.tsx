@@ -212,16 +212,21 @@ const formatCurrencyInput = (value: string) => {
 
 export default function BabysitterHomeScreen() {
   const router = useRouter();
-  const { requestId: paramRequestId, supportChat: paramSupportChat } =
-    useLocalSearchParams<{
-      requestId?: string;
-      supportChat?: string;
-    }>();
+  const {
+    requestId: paramRequestId,
+    openChat: paramOpenChat,
+    supportChat: paramSupportChat,
+  } = useLocalSearchParams<{
+    requestId?: string;
+    openChat?: string;
+    supportChat?: string;
+  }>();
 
   const mainScrollRef = useRef<ScrollView | null>(null);
   const cardPositionsRef = useRef<{ [key: string]: number }>({});
   const chatScrollRef = useRef<ScrollView | null>(null);
   const handledParamRequestIdRef = useRef<string | null>(null);
+  const handledOpenChatIdRef = useRef<string | null>(null);
   const handledSupportChatParamRef = useRef<boolean>(false);
 
   // Refs para Chat 2.0 (badges en vivo + typing broadcast)
@@ -365,7 +370,7 @@ export default function BabysitterHomeScreen() {
     };
   }, []);
 
-  // DEEP LINK ?supportChat=1 (UNA SOLA VEZ, LISTO PARA #35)
+  // DEEP LINK ?supportChat=1 (UNA SOLA VEZ — #34 + #35)
   useEffect(() => {
     if (!currentUserId || handledSupportChatParamRef.current) return;
     const raw = String(paramSupportChat || "").toLowerCase();
@@ -679,6 +684,31 @@ export default function BabysitterHomeScreen() {
     }, 400);
   }, [paramRequestId, loadingRequests, requests]);
 
+  // APERTURA DIRECTA DE CHAT DESDE CORREO POR ?openChat=<requestId> (ÍTEM #35 FASE 3)
+  useEffect(() => {
+    if (!paramOpenChat || loadingRequests || requests.length === 0) return;
+
+    const targetId = String(paramOpenChat);
+    if (handledOpenChatIdRef.current === targetId) return;
+
+    const found = requests.find((r) => String(r.id) === targetId);
+    if (!found) return;
+
+    handledOpenChatIdRef.current = targetId;
+
+    const s = String(found.status || "")
+      .toLowerCase()
+      .trim();
+    const isHistory =
+      s === "completed" || s === "rejected" || s === "dismissed";
+    const parentInfo = found.parent_profiles || {};
+    const parentDisplayName = parentInfo.parent_name || "Familia";
+
+    setActiveTab(isHistory ? "history" : "requests");
+    setHighlightedRequestId(targetId);
+    openChatForRequest(found, parentDisplayName, parentInfo);
+  }, [paramOpenChat, loadingRequests, requests]);
+
   useEffect(() => {
     let reqSubscription: any = null;
     let notifSubscription: any = null;
@@ -689,7 +719,26 @@ export default function BabysitterHomeScreen() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (user) {
+
+      if (!user) {
+        const normalizedSupport = String(paramSupportChat || "").toLowerCase();
+        if (normalizedSupport === "1" || normalizedSupport === "true") {
+          router.replace("/?supportChat=1" as any);
+          return;
+        }
+        if (paramOpenChat) {
+          router.replace(
+            `/?openChat=${encodeURIComponent(String(paramOpenChat))}` as any,
+          );
+          return;
+        }
+        if (paramRequestId) {
+          router.replace(
+            `/?requestId=${encodeURIComponent(String(paramRequestId))}` as any,
+          );
+          return;
+        }
+      } else {
         currentUserIdRef.current = user.id;
         setCurrentUserId(user.id);
       }
