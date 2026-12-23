@@ -1,6 +1,8 @@
+import BrandLogo from "@/components/BrandLogo";
 import DirectSupportChatModal, {
   SupportChatTarget,
 } from "@/components/DirectSupportChatModal";
+import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import {
   PayoutAccountData,
   buildPayoutClipboardText,
@@ -15,6 +17,36 @@ import {
   resolveJobWindowDates,
 } from "@/utils/timeUtils";
 import { useRouter } from "expo-router";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Bell,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  Eye,
+  Flame,
+  Landmark,
+  Lock,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Moon,
+  Phone,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  ShieldCheck,
+  Star,
+  Users,
+  Wallet,
+  X
+} from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -208,7 +240,6 @@ const getRequestFinancials = (req: any) => {
 };
 
 const parseJobWindow = (req: any) => {
-  // Prioriza scheduled_start_at / scheduled_end_at (timestamptz de Postgres, #29 Fase 1)
   const resolved = resolveJobWindowDates(req);
   if (resolved) {
     return {
@@ -219,7 +250,6 @@ const parseJobWindow = (req: any) => {
     };
   }
 
-  // Fallback para fechas legacy en formato YYYY-MM-DD
   const jobDateStr = String(req?.job_date || "").trim();
   const jobTime = req?.job_time;
   const timeMatch = String(jobTime || "09:00 - 11:00").match(
@@ -265,10 +295,10 @@ const evaluateEscrowState = (req: any) => {
   if (!isValidStart) {
     return {
       priority: 3,
-      label: "🟢 Agendado",
-      color: "#22543d",
-      bg: "#c6f6d5",
-      borderColor: "#cbd5e0",
+      label: "Agendado",
+      color: COLORS.statusSuccess,
+      bg: COLORS.brandSageSoft,
+      borderColor: COLORS.brandSage,
       sortTime: Number.MAX_SAFE_INTEGER,
     };
   }
@@ -282,10 +312,10 @@ const evaluateEscrowState = (req: any) => {
   if (hasEnded) {
     return {
       priority: 1,
-      label: "🔵 Por cerrar",
-      color: "#234e52",
-      bg: "#b2f5ea",
-      borderColor: "#319795",
+      label: "Por cerrar",
+      color: COLORS.brandIndigo,
+      bg: COLORS.brandIndigoSoft,
+      borderColor: COLORS.brandIndigo,
       sortTime: startDate.getTime(),
     };
   }
@@ -293,20 +323,20 @@ const evaluateEscrowState = (req: any) => {
   if (diffHoursToStart < 2) {
     return {
       priority: 2,
-      label: "🟡 En curso / Inminente",
-      color: "#975a16",
-      bg: "#fefcbf",
-      borderColor: "#d69e2e",
+      label: "En curso / Inminente",
+      color: COLORS.statusWarn,
+      bg: COLORS.statusWarnSoft,
+      borderColor: COLORS.statusWarn,
       sortTime: startDate.getTime(),
     };
   }
 
   return {
     priority: 3,
-    label: "🟢 Agendado",
-    color: "#22543d",
-    bg: "#c6f6d5",
-    borderColor: "#cbd5e0",
+    label: "Agendado",
+    color: COLORS.statusSuccess,
+    bg: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSage,
     sortTime: startDate.getTime(),
   };
 };
@@ -320,22 +350,22 @@ const getConciergeTemplates = (req: any) => {
   return [
     {
       id: "checkin",
-      label: "👋 Check-in",
+      label: "Check-in",
       text: `Hola, les escribimos desde Soporte MiBabysitter. Confirmamos que su turno del ${jobDate} (${jobTime}) sigue en pie. ¿Todo coordinado por ambos lados?`,
     },
     {
       id: "nudge",
-      label: "⚡ Destrabar",
+      label: "Destrabar",
       text: `Hola ${sitterName}, desde Soporte MiBabysitter vemos que la familia de ${parentName} espera respuesta para el ${jobDate} (${jobTime}). ¿Podrás tomar este turno?`,
     },
     {
       id: "payment",
-      label: "💳 Pago",
+      label: "Pago",
       text: `Hola ${parentName}, te escribimos desde Soporte MiBabysitter. Tu turno del ${jobDate} con ${sitterName} ya está aceptado; recuerda confirmar el pago protegido para liberar los datos de contacto.`,
     },
     {
       id: "close",
-      label: "✅ Cierre",
+      label: "Cierre",
       text: `Hola, desde Soporte MiBabysitter vemos que el horario del turno (${jobTime}) ya finalizó. Recuerden marcar el servicio como completado para liberar el pago protegido.`,
     },
   ];
@@ -356,12 +386,11 @@ const evaluateJobAlert = (req: any) => {
       : diffHours < -2
     : false;
 
-  // Si la fecha y hora del turno ya quedaron en el pasado y sigue pendiente, lo filtramos
   if (req.status === "pending" && diffHours < -1) {
     return null;
   }
 
-  // 1. CRITICAL_UNPAID_SOON (Riesgo de cancelación por falta de pago)
+  // 1. CRITICAL_UNPAID_SOON
   if (
     req.status === "accepted" &&
     req.payment_status === "unpaid" &&
@@ -369,16 +398,18 @@ const evaluateJobAlert = (req: any) => {
   ) {
     return {
       type: "critical",
-      color: "#e53e3e",
-      bg: "#fff5f5",
-      badge: "🔴 URGENTE",
+      accent: COLORS.statusDanger,
+      badgeBg: COLORS.statusDangerSoft,
+      badgeBorder: COLORS.statusDangerBorder,
+      badgeText: COLORS.statusDanger,
+      badge: "URGENTE",
       message:
-        "Servicio pronto a iniciar SIN PAGO. Contactar al padre urgente.",
+        "Servicio pronto a iniciar sin pago acreditado. Contactar a la familia urgente.",
       actionType: "nudge_parent_pay",
     };
   }
 
-  // 2. CRITICAL_CHECKIN (Turno inminente o actualmente en curso hasta endDate real)
+  // 2. CRITICAL_CHECKIN
   if (
     req.status === "accepted" &&
     req.payment_status === "held" &&
@@ -388,37 +419,43 @@ const evaluateJobAlert = (req: any) => {
     const inProgress = diffHours <= 0;
     return {
       type: "critical",
-      color: "#dd6b20",
-      bg: "#fffff0",
-      badge: inProgress ? "🟡 EN CURSO" : "🟡 INMINENTE",
+      accent: COLORS.statusWarn,
+      badgeBg: COLORS.statusWarnSoft,
+      badgeBorder: COLORS.statusWarnBorder,
+      badgeText: COLORS.statusWarn,
+      badge: inProgress ? "EN CURSO" : "INMINENTE",
       message: inProgress
         ? "Turno actualmente en curso. Verificar check-in o novedades."
-        : "Servicio inicia pronto. Verificar check-in.",
+        : "Servicio inicia pronto. Verificar check-in con ambas partes.",
       actionType: "check_in",
     };
   }
 
-  // 3. WARNING_PENDING_SLA (Padre esperando respuesta)
+  // 3. WARNING_PENDING_SLA
   if (req.status === "pending") {
     return {
       type: "warning",
-      color: "#d69e2e",
-      bg: "#fffff0",
-      badge: "⏳ PENDIENTE",
-      message: "Niñera aún no responde. Riesgo de fuga del cliente.",
+      accent: COLORS.brandPeach,
+      badgeBg: COLORS.brandPeachSoft,
+      badgeBorder: COLORS.brandPeachBorder,
+      badgeText: COLORS.brandPeachDark,
+      badge: "PENDIENTE",
+      message: "Niñera aún no responde. Riesgo de fuga de la familia.",
       actionType: "nudge_babysitter_accept",
     };
   }
 
-  // 4. WARNING_NEEDS_COMPLETION (Cierre atrasado después de endDate real)
+  // 4. WARNING_NEEDS_COMPLETION
   if (req.status === "accepted" && req.payment_status === "held" && hasEnded) {
     return {
       type: "warning",
-      color: "#319795",
-      bg: "#e6fffa",
-      badge: "🔵 CIERRE ATRASADO",
+      accent: COLORS.brandIndigo,
+      badgeBg: COLORS.brandIndigoSoft,
+      badgeBorder: COLORS.brandIndigoBorder,
+      badgeText: COLORS.brandIndigo,
+      badge: "CIERRE ATRASADO",
       message:
-        "El horario de servicio ya pasó. Requiere cierre administrativo.",
+        "El horario del turno ya terminó. Requiere cierre administrativo.",
       actionType: "force_completion",
     };
   }
@@ -431,10 +468,12 @@ const evaluateJobAlert = (req: any) => {
   ) {
     return {
       type: "ok",
-      color: "#38a169",
-      bg: "#f0fff4",
-      badge: "🟢 EN REGLA",
-      message: "Todo listo. Fondos en custodia.",
+      accent: COLORS.brandSage,
+      badgeBg: COLORS.brandSageSoft,
+      badgeBorder: COLORS.brandSageBorder,
+      badgeText: COLORS.statusSuccess,
+      badge: "EN REGLA",
+      message: "Todo listo. Fondos protegidos en custodia (Escrow).",
       actionType: "none",
     };
   }
@@ -450,7 +489,6 @@ export default function AdminDashboardScreen() {
   const chatScrollRef = useRef<ScrollView | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Refs para Chat 2.0 en Torre de Control (#24 Fase 2)
   const adminUserIdRef = useRef<string | null>(null);
   const trackedRequestIdsRef = useRef<string[]>([]);
   const isChatOpenRef = useRef<boolean>(false);
@@ -582,7 +620,7 @@ export default function AdminDashboardScreen() {
       userId: sitter.id,
       userName: sitter.displayName,
       userRole: "babysitter",
-      statusLabel: sitter.isOperational ? "🟢 Operativa" : "🟡 Incompleta",
+      statusLabel: sitter.isOperational ? "Operativa" : "Incompleta",
       communesLabel:
         sitter.zones.length > 0 ? sitter.zones.join(", ") : "Sin comunas",
       contactLabel: sitter.phone || `ID ${String(sitter.id).slice(0, 8)}`,
@@ -796,13 +834,11 @@ export default function AdminDashboardScreen() {
           (payload) => {
             const incoming: any = payload.new;
 
-            // Hilo directo de soporte (#34): actualiza badges y previews sin tocar turnos
             if (incoming?.support_thread_id) {
               fetchSupportThreadsSummary();
               return;
             }
 
-            // Blindaje: solo procesar chats operacionales con request_id válido
             const rId = incoming?.request_id ? String(incoming.request_id) : "";
             if (!rId || !trackedRequestIdsRef.current.includes(rId)) return;
 
@@ -945,8 +981,8 @@ export default function AdminDashboardScreen() {
 
           const label =
             payload.role === "babysitter"
-              ? `👩‍🍼 ${activeChatReq.babysitter?.first_name || payload.name || "La niñera"} está escribiendo...`
-              : `👨‍👩‍👧 ${activeChatReq.parent?.parent_name || payload.name || "La familia"} está escribiendo...`;
+              ? `${activeChatReq.babysitter?.first_name || payload.name || "La niñera"} está escribiendo...`
+              : `${activeChatReq.parent?.parent_name || payload.name || "La familia"} está escribiendo...`;
           setTypingIndicatorText(label);
 
           typingClearTimerRef.current = setTimeout(() => {
@@ -1085,7 +1121,6 @@ export default function AdminDashboardScreen() {
 
       markAdminChatAsRead(String(activeChatReq.id));
 
-      // Notificación institucional en campanita (deduplicada por usuario)
       const preview =
         cleanBody.length > 90 ? cleanBody.slice(0, 87) + "..." : cleanBody;
       const recipientIds: string[] = [];
@@ -1151,7 +1186,6 @@ export default function AdminDashboardScreen() {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      // Cargar solicitudes + directorio de niñeras + cuentas bancarias privadas + soporte (#30 + #34 + #17)
       const [reqsRes, allSittersRes, sitterMasterRes, payoutAccountsRes] =
         await Promise.all([
           supabase
@@ -1190,7 +1224,6 @@ export default function AdminDashboardScreen() {
         if (mp?.id) sitterMasterMap[String(mp.id)] = mp;
       });
 
-      // Buscar perfiles maestros faltantes para niñeras que tienen fila en babysitter_profiles (ej: super-admins)
       const missingMasterIds = Object.keys(sitterProfileMap).filter(
         (id) => !sitterMasterMap[id],
       );
@@ -1204,7 +1237,6 @@ export default function AdminDashboardScreen() {
         });
       }
 
-      // Contabilizar turnos activos y completados por niñera
       const sitterStatsMap: {
         [id: string]: { active: number; completed: number; earnedNet: number };
       } = {};
@@ -1248,7 +1280,6 @@ export default function AdminDashboardScreen() {
           };
         })
         .sort((a, b) => {
-          // Primero operativas, luego por más turnos completados y nombre
           if (a.isOperational !== b.isOperational) {
             return a.isOperational ? -1 : 1;
           }
@@ -1406,7 +1437,7 @@ export default function AdminDashboardScreen() {
       }
 
       showAlert(
-        "Transferencia Registrada ✅",
+        "Transferencia registrada",
         `Pago liquidado con comprobante "${cleanReference}" y notificado a la niñera.`,
       );
     } catch (error: any) {
@@ -1486,8 +1517,8 @@ export default function AdminDashboardScreen() {
       );
 
       showAlert(
-        "Servicio Cerrado",
-        "Se marcó como completado y el dinero pasó a Liquidaciones Pendientes (Payouts).",
+        "Servicio cerrado",
+        "Se marcó como completado y el monto pasó a Liquidaciones Pendientes (Payouts).",
       );
     } catch (error: any) {
       showAlert("Error", error.message);
@@ -1546,7 +1577,7 @@ export default function AdminDashboardScreen() {
       );
 
       showAlert(
-        "Reembolso Registrado",
+        "Reembolso registrado",
         "La reserva fue cancelada y marcada como reembolsada.",
       );
     } catch (error: any) {
@@ -1603,17 +1634,17 @@ export default function AdminDashboardScreen() {
 
       setEmailStatusMap((prev) => ({
         ...prev,
-        [req.id]: "✅ Recordatorio enviado",
+        [req.id]: "Recordatorio enviado",
       }));
       showAlert(
-        "Correo Enviado",
+        "Correo enviado",
         "Se ha enviado un recordatorio por correo a la niñera.",
       );
     } catch (err: any) {
       console.error(err);
       setEmailStatusMap((prev) => ({
         ...prev,
-        [req.id]: "✅ Recordatorio registrado",
+        [req.id]: "Recordatorio registrado",
       }));
       showAlert("Aviso", "Notificación interna registrada para la niñera.");
     } finally {
@@ -1638,20 +1669,31 @@ export default function AdminDashboardScreen() {
           <View style={{ gap: 8 }}>
             {hasParentPhone ? (
               <TouchableOpacity
-                style={styles.actionBtnRed}
+                style={BUTTON_STYLES.primary}
                 onPress={() =>
                   openWhatsApp(
                     req.parent.phone,
                     `¡Hola! Te escribimos de MiBabysitter.cl. Tu servicio agendado para el ${req.job_date} a las ${req.job_time} con ${req.babysitter.first_name} ha sido aceptado, pero vemos que el pago aún está pendiente.`,
                   )
                 }
+                activeOpacity={0.85}
               >
-                <Text style={styles.actionBtnText}>📲 WhatsApp al Padre</Text>
+                <View style={styles.btnContentRow}>
+                  <Phone size={15} color={COLORS.textInverse} strokeWidth={2} />
+                  <Text style={BUTTON_STYLES.primaryText}>
+                    WhatsApp a la familia
+                  </Text>
+                </View>
               </TouchableOpacity>
             ) : (
               <View style={styles.actionBtnDisabled}>
+                <AlertTriangle
+                  size={14}
+                  color={COLORS.textMuted}
+                  strokeWidth={2}
+                />
                 <Text style={styles.actionBtnTextDisabled}>
-                  ⚠️ Sin Teléfono Padre
+                  Sin teléfono de familia
                 </Text>
               </View>
             )}
@@ -1660,46 +1702,52 @@ export default function AdminDashboardScreen() {
 
       case "check_in":
         return (
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
+          <View style={styles.twoColRow}>
             {hasSitterPhone ? (
               <TouchableOpacity
-                style={[styles.actionBtnGreen, { flex: 1 }]}
+                style={[BUTTON_STYLES.secondary, { flex: 1 }]}
                 onPress={() =>
                   openWhatsApp(
                     req.babysitter.phone,
                     `¡Hola ${req.babysitter.first_name}! Desde MiBabysitter.cl vemos que tu servicio inicia pronto a las ${req.job_time}. ¿Vas en camino?`,
                   )
                 }
+                activeOpacity={0.8}
               >
-                <Text style={styles.actionBtnText}>📲 Niñera</Text>
+                <View style={styles.btnContentRow}>
+                  <Phone size={14} color={COLORS.brandSage} strokeWidth={2} />
+                  <Text style={BUTTON_STYLES.secondaryText}>
+                    WhatsApp Niñera
+                  </Text>
+                </View>
               </TouchableOpacity>
             ) : (
               <View style={[styles.actionBtnDisabled, { flex: 1 }]}>
-                <Text style={styles.actionBtnTextDisabled}>⚠️ Sin Niñera</Text>
+                <Text style={styles.actionBtnTextDisabled}>Sin Niñera</Text>
               </View>
             )}
 
             {hasParentPhone ? (
               <TouchableOpacity
-                style={[styles.actionBtnGreen, { flex: 1 }]}
+                style={[BUTTON_STYLES.secondary, { flex: 1 }]}
                 onPress={() =>
                   openWhatsApp(
                     req.parent.phone,
                     `¡Hola ${req.parent.parent_name}! ¿Llegó bien ${req.babysitter.first_name}? Cualquier novedad nos comentas.`,
                   )
                 }
+                activeOpacity={0.8}
               >
-                <Text style={styles.actionBtnText}>📲 Familia</Text>
+                <View style={styles.btnContentRow}>
+                  <Phone size={14} color={COLORS.brandIndigo} strokeWidth={2} />
+                  <Text style={BUTTON_STYLES.secondaryText}>
+                    WhatsApp Familia
+                  </Text>
+                </View>
               </TouchableOpacity>
             ) : (
               <View style={[styles.actionBtnDisabled, { flex: 1 }]}>
-                <Text style={styles.actionBtnTextDisabled}>⚠️ Sin Familia</Text>
+                <Text style={styles.actionBtnTextDisabled}>Sin Familia</Text>
               </View>
             )}
           </View>
@@ -1710,37 +1758,61 @@ export default function AdminDashboardScreen() {
           <View style={{ gap: 8 }}>
             {hasSitterPhone ? (
               <TouchableOpacity
-                style={styles.actionBtnYellow}
+                style={BUTTON_STYLES.primary}
                 onPress={() =>
                   openWhatsApp(
                     req.babysitter.phone,
                     `¡Hola ${req.babysitter.first_name}! Tienes una solicitud de cuidado pendiente en MiBabysitter.cl para el ${req.job_date}. ¿Podrás tomarla?`,
                   )
                 }
+                activeOpacity={0.85}
               >
-                <Text style={styles.actionBtnTextDark}>
-                  📲 WhatsApp a Niñera
-                </Text>
+                <View style={styles.btnContentRow}>
+                  <Phone size={15} color={COLORS.textInverse} strokeWidth={2} />
+                  <Text style={BUTTON_STYLES.primaryText}>
+                    WhatsApp a niñera
+                  </Text>
+                </View>
               </TouchableOpacity>
             ) : (
               <View style={styles.actionBtnDisabled}>
+                <AlertTriangle
+                  size={14}
+                  color={COLORS.textMuted}
+                  strokeWidth={2}
+                />
                 <Text style={styles.actionBtnTextDisabled}>
-                  ⚠️ Sin Teléfono WhatsApp (Niñera)
+                  Sin WhatsApp de niñera
                 </Text>
               </View>
             )}
 
             <TouchableOpacity
-              style={styles.actionBtnTeal}
+              style={BUTTON_STYLES.secondary}
               onPress={() => handleNudgeByEmail(req)}
               disabled={updatingId === req.id}
+              activeOpacity={0.8}
             >
               {updatingId === req.id ? (
-                <ActivityIndicator color="#fff" size="small" />
+                <ActivityIndicator color={COLORS.brandIndigo} size="small" />
               ) : (
-                <Text style={styles.actionBtnText}>
-                  {emailStatus || "✉️ Apurar por Correo (Resend)"}
-                </Text>
+                <View style={styles.btnContentRow}>
+                  <Mail
+                    size={15}
+                    color={
+                      emailStatus ? COLORS.statusSuccess : COLORS.brandIndigo
+                    }
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      BUTTON_STYLES.secondaryText,
+                      emailStatus && { color: COLORS.statusSuccess },
+                    ]}
+                  >
+                    {emailStatus || "Apurar por correo (Resend)"}
+                  </Text>
+                </View>
               )}
             </TouchableOpacity>
           </View>
@@ -1749,16 +1821,24 @@ export default function AdminDashboardScreen() {
       case "force_completion":
         return (
           <TouchableOpacity
-            style={styles.actionBtnTeal}
+            style={BUTTON_STYLES.primary}
             onPress={() => handleForceCompletion(req)}
             disabled={updatingId === req.id}
+            activeOpacity={0.85}
           >
             {updatingId === req.id ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color={COLORS.textInverse} />
             ) : (
-              <Text style={styles.actionBtnText}>
-                ✅ Forzar Cierre y Payout
-              </Text>
+              <View style={styles.btnContentRow}>
+                <CheckCircle2
+                  size={16}
+                  color={COLORS.textInverse}
+                  strokeWidth={2}
+                />
+                <Text style={BUTTON_STYLES.primaryText}>
+                  Forzar cierre y pasar a Payout
+                </Text>
+              </View>
             )}
           </TouchableOpacity>
         );
@@ -1867,14 +1947,13 @@ export default function AdminDashboardScreen() {
       return true;
     })
     .sort((a, b) => {
-      // Prioriza arriba cualquier niñera con mensajes de soporte sin leer
       const aUnread = supportSummaryMap[a.id]?.unread_count || 0;
       const bUnread = supportSummaryMap[b.id]?.unread_count || 0;
       if (aUnread !== bUnread) return bUnread - aUnread;
       return 0;
     });
 
-  // CONTABILIDAD LIMPIA (#27): Escrow estricto (accepted + held) sin duplicar unpaid
+  // CONTABILIDAD LIMPIA (#27): Escrow estricto (accepted + held)
   const unpaidAcceptedRequests = requests.filter(
     (r) => r.status === "accepted" && r.payment_status === "unpaid",
   );
@@ -1928,97 +2007,166 @@ export default function AdminDashboardScreen() {
 
   return (
     <View style={styles.mainWrapper}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.container}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.container}
+        stickyHeaderIndices={[1]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* CABECERA EDITORIAL TORRE DE CONTROL */}
         <View style={styles.headerContainer}>
-          <View style={styles.headerTitleRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title}>Torre de Control 🗼</Text>
-              <Text style={styles.subtitle}>
-                Operación, Oferta de Niñeras y Finanzas
-              </Text>
-            </View>
+          <BrandLogo
+            variant="horizontal"
+            size={28}
+            subtitle="Torre de Control"
+          />
+
+          <View style={styles.headerActions}>
             <TouchableOpacity
               style={styles.refreshBtn}
               onPress={fetchAdminData}
               disabled={loading}
+              activeOpacity={0.8}
             >
+              <RefreshCw size={15} color={COLORS.brandIndigo} strokeWidth={2} />
               <Text style={styles.refreshBtnText}>
-                {loading ? "⏳" : "🔄 Actualizar"}
+                {loading ? "Cargando" : "Actualizar"}
               </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.iconActionButton}
+              onPress={() => router.replace("/")}
+              accessibilityLabel="Volver al inicio"
+              activeOpacity={0.8}
+            >
+              <ArrowLeft
+                size={18}
+                color={COLORS.textSecondary}
+                strokeWidth={2}
+              />
             </TouchableOpacity>
           </View>
         </View>
 
-        <View style={styles.tabContainer}>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "alerts" && styles.activeTab]}
-            onPress={() => setActiveTab("alerts")}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "alerts" && styles.activeTabText,
-              ]}
+        {/* TABS PEGAJOSAS */}
+        <View style={styles.stickyTabsWrapper}>
+          <View style={styles.tabContainer}>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "alerts" && styles.activeTab]}
+              onPress={() => setActiveTab("alerts")}
+              activeOpacity={0.85}
             >
-              🔥 Alertas ({sortedAlertCards.length})
-            </Text>
-          </TouchableOpacity>
+              <View style={styles.tabLabelRow}>
+                <Flame
+                  size={14}
+                  color={
+                    activeTab === "alerts"
+                      ? COLORS.brandIndigo
+                      : COLORS.textSecondary
+                  }
+                  strokeWidth={2}
+                />
+                <Text
+                  style={[
+                    styles.tabText,
+                    activeTab === "alerts" && styles.activeTabText,
+                  ]}
+                >
+                  Alertas ({sortedAlertCards.length})
+                </Text>
+              </View>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.tab,
-              activeTab === "babysitters" && styles.activeTab,
-            ]}
-            onPress={() => setActiveTab("babysitters")}
-          >
-            <View style={styles.tabLabelRow}>
-              <Text
-                style={[
-                  styles.tabText,
-                  activeTab === "babysitters" && styles.activeTabText,
-                ]}
-              >
-                👩‍🍼 Niñeras ({operationalSitters.length}/{scopedSitters.length})
-              </Text>
-              {totalSupportUnreadMessages > 0 && (
-                <View style={styles.tabUnreadDot}>
-                  <Text style={styles.tabUnreadDotText}>
-                    {totalSupportUnreadMessages}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "finance" && styles.activeTab]}
-            onPress={() => setActiveTab("finance")}
-          >
-            <Text
+            <TouchableOpacity
               style={[
-                styles.tabText,
-                activeTab === "finance" && styles.activeTabText,
+                styles.tab,
+                activeTab === "babysitters" && styles.activeTab,
               ]}
+              onPress={() => setActiveTab("babysitters")}
+              activeOpacity={0.85}
             >
-              💰 Tesorería
-            </Text>
-          </TouchableOpacity>
+              <View style={styles.tabLabelRow}>
+                <Users
+                  size={14}
+                  color={
+                    activeTab === "babysitters"
+                      ? COLORS.brandIndigo
+                      : COLORS.textSecondary
+                  }
+                  strokeWidth={2}
+                />
+                <Text
+                  style={[
+                    styles.tabText,
+                    activeTab === "babysitters" && styles.activeTabText,
+                  ]}
+                >
+                  Niñeras ({operationalSitters.length}/{scopedSitters.length})
+                </Text>
+                {totalSupportUnreadMessages > 0 && (
+                  <View style={styles.tabUnreadDot}>
+                    <Text style={styles.tabUnreadDotText}>
+                      {totalSupportUnreadMessages}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "finance" && styles.activeTab]}
+              onPress={() => setActiveTab("finance")}
+              activeOpacity={0.85}
+            >
+              <View style={styles.tabLabelRow}>
+                <Wallet
+                  size={14}
+                  color={
+                    activeTab === "finance"
+                      ? COLORS.brandIndigo
+                      : COLORS.textSecondary
+                  }
+                  strokeWidth={2}
+                />
+                <Text
+                  style={[
+                    styles.tabText,
+                    activeTab === "finance" && styles.activeTabText,
+                  ]}
+                >
+                  Tesorería
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {loading ? (
           <ActivityIndicator
             size="large"
-            color="#3182ce"
-            style={{ marginVertical: 32 }}
+            color={COLORS.brandIndigo}
+            style={{ marginVertical: 36 }}
           />
         ) : (
           <View style={styles.contentArea}>
+            {/* PESTAÑA 1: ALERTAS */}
             {activeTab === "alerts" && (
               <View style={styles.listContainer}>
                 {sortedAlertCards.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    Bandeja limpia. Todo en orden.
-                  </Text>
+                  <View style={styles.emptyState}>
+                    <CheckCircle2
+                      size={28}
+                      color={COLORS.brandSage}
+                      strokeWidth={1.9}
+                    />
+                    <Text style={styles.emptyTitle}>
+                      Bandeja operativa limpia
+                    </Text>
+                    <Text style={styles.emptySub}>
+                      No hay turnos con alertas pendientes en este momento.
+                    </Text>
+                  </View>
                 ) : null}
 
                 {sortedAlertCards.map(({ req, alert }) => {
@@ -2033,83 +2181,77 @@ export default function AdminDashboardScreen() {
                       key={req.id}
                       style={[
                         styles.alertCard,
-                        { borderColor: alert.color, backgroundColor: alert.bg },
+                        { borderLeftColor: alert.accent },
                       ]}
                     >
                       <View style={styles.cardHeader}>
                         <View style={styles.alertBadgeGroup}>
-                          <Text
+                          <View
                             style={[
-                              styles.badge,
-                              { backgroundColor: alert.color, color: "#fff" },
+                              styles.statusPill,
+                              {
+                                backgroundColor: alert.badgeBg,
+                                borderColor: alert.badgeBorder,
+                              },
                             ]}
                           >
-                            {alert.badge}
-                          </Text>
+                            <Text
+                              style={[
+                                styles.statusPillText,
+                                { color: alert.badgeText },
+                              ]}
+                            >
+                              {alert.badge}
+                            </Text>
+                          </View>
                           {reqIsOvernight && (
                             <View style={styles.overnightPill}>
+                              <Moon
+                                size={11}
+                                color={COLORS.brandIndigo}
+                                strokeWidth={2}
+                              />
                               <Text style={styles.overnightPillText}>
-                                🌙 Trasnoche (+1 día)
+                                Trasnoche (+1d)
                               </Text>
                             </View>
                           )}
                         </View>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            color: "#4a5568",
-                            fontWeight: "bold",
-                          }}
-                        >
+                        <Text style={styles.alertShiftTime}>
                           {req.job_date} · {req.job_time}
                         </Text>
                       </View>
 
-                      <Text
-                        style={{
-                          fontSize: 15,
-                          color: "#2d3748",
-                          marginBottom: 12,
-                          fontWeight: "500",
-                        }}
-                      >
-                        {alert.message}
-                      </Text>
+                      <Text style={styles.alertMessage}>{alert.message}</Text>
 
                       <View style={styles.participantsMiniBox}>
-                        <Text style={{ fontSize: 13, color: "#4a5568" }}>
-                          👶 Niñera:{" "}
-                          <Text style={{ fontWeight: "bold" }}>
-                            {sitterName}
-                          </Text>
+                        <Text style={styles.participantLine}>
+                          <Text style={styles.boldText}>Niñera: </Text>
+                          {sitterName}
                         </Text>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            color: "#4a5568",
-                            marginTop: 2,
-                          }}
-                        >
-                          🏡 Familia de:{" "}
-                          <Text
-                            style={{ fontWeight: "bold", color: "#2b6cb0" }}
-                          >
-                            {parentName}
-                          </Text>{" "}
-                          ({req.parent?.address || "Sin dirección"})
+                        <Text style={styles.participantLine}>
+                          <Text style={styles.boldText}>Familia: </Text>
+                          {parentName} ({req.parent?.address || "Sin dirección"}
+                          )
                         </Text>
                       </View>
 
-                      <View style={{ marginTop: 8, gap: 8 }}>
+                      <View style={{ marginTop: 6, gap: 8 }}>
                         {renderActionButtons(req, alert.actionType)}
 
                         <TouchableOpacity
-                          style={styles.actionBtnPurple}
+                          style={BUTTON_STYLES.secondary}
                           onPress={() => handleOpenAdminChat(req)}
+                          activeOpacity={0.8}
                         >
                           <View style={styles.chatBtnContentRow}>
-                            <Text style={styles.actionBtnText}>
-                              💬 Abrir Chat Operativo ({msgCount}{" "}
+                            <MessageCircle
+                              size={15}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={2}
+                            />
+                            <Text style={BUTTON_STYLES.secondaryText}>
+                              Chat operativo ({msgCount}{" "}
                               {msgCount === 1 ? "msg" : "msgs"})
                             </Text>
                             {unreadCount > 0 && (
@@ -2129,7 +2271,7 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* PESTAÑA: OFERTA, DIRECTORIO DE NIÑERAS Y CHAT INTERNO SOPORTE (#30 + #31 + #34 + #17) */}
+            {/* PESTAÑA 2: OFERTA, DIRECTORIO DE NIÑERAS Y CHAT INTERNO SOPORTE */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
                 {/* KPIs DE SALUD DE OFERTA */}
@@ -2146,9 +2288,15 @@ export default function AdminDashboardScreen() {
                         prev === "operational" ? "all" : "operational",
                       )
                     }
+                    activeOpacity={0.82}
                   >
-                    <Text style={styles.supplyKpiLabel}>🟢 Operativas</Text>
-                    <Text style={[styles.supplyKpiValue, { color: "#22543d" }]}>
+                    <Text style={styles.supplyKpiLabel}>Operativas</Text>
+                    <Text
+                      style={[
+                        styles.supplyKpiValue,
+                        { color: COLORS.statusSuccess },
+                      ]}
+                    >
                       {operationalSitters.length}
                     </Text>
                     <Text style={styles.supplyKpiMicro}>
@@ -2168,9 +2316,15 @@ export default function AdminDashboardScreen() {
                         prev === "incomplete" ? "all" : "incomplete",
                       )
                     }
+                    activeOpacity={0.82}
                   >
-                    <Text style={styles.supplyKpiLabel}>🟡 Incompletas</Text>
-                    <Text style={[styles.supplyKpiValue, { color: "#9c4221" }]}>
+                    <Text style={styles.supplyKpiLabel}>Incompletas</Text>
+                    <Text
+                      style={[
+                        styles.supplyKpiValue,
+                        { color: COLORS.brandPeachDark },
+                      ]}
+                    >
                       {incompleteSitters.length}
                     </Text>
                     <Text style={styles.supplyKpiMicro}>Faltan datos</Text>
@@ -2183,9 +2337,15 @@ export default function AdminDashboardScreen() {
                       sitterStatusFilter === "all" && styles.supplyKpiSelected,
                     ]}
                     onPress={() => setSitterStatusFilter("all")}
+                    activeOpacity={0.82}
                   >
-                    <Text style={styles.supplyKpiLabel}>📊 Activación</Text>
-                    <Text style={[styles.supplyKpiValue, { color: "#2b6cb0" }]}>
+                    <Text style={styles.supplyKpiLabel}>Activación</Text>
+                    <Text
+                      style={[
+                        styles.supplyKpiValue,
+                        { color: COLORS.brandIndigo },
+                      ]}
+                    >
                       {activationRate}%
                     </Text>
                     <Text style={styles.supplyKpiMicro}>
@@ -2202,6 +2362,7 @@ export default function AdminDashboardScreen() {
                       hideAdminTestAccounts && styles.testFilterBarActive,
                     ]}
                     onPress={() => setHideAdminTestAccounts((prev) => !prev)}
+                    activeOpacity={0.82}
                   >
                     <Text
                       style={[
@@ -2210,17 +2371,24 @@ export default function AdminDashboardScreen() {
                       ]}
                     >
                       {hideAdminTestAccounts
-                        ? `✅ Ocultando ${adminTestAccountsCount} cuentas Admin/Test (mostrando solo oferta real)`
-                        : `🧪 Incluyendo ${adminTestAccountsCount} cuentas Admin/Test — Toca para ver solo oferta real`}
+                        ? `Ocultando ${adminTestAccountsCount} cuentas Admin/Test (solo oferta real)`
+                        : `Incluyendo ${adminTestAccountsCount} cuentas Admin/Test · Toca para ver solo oferta real`}
                     </Text>
                   </TouchableOpacity>
                 )}
 
-                {/* MAPA DE COBERTURA POR COMUNA Y HORARIO (SOLO OPERATIVAS) */}
+                {/* MAPA DE COBERTURA POR COMUNA Y HORARIO */}
                 <View style={styles.coverageCard}>
-                  <Text style={styles.coverageTitle}>
-                    🗺️ Cobertura Operativa por Comuna
-                  </Text>
+                  <View style={styles.inlineHeaderRow}>
+                    <MapPin
+                      size={14}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.coverageTitle}>
+                      Cobertura operativa por comuna
+                    </Text>
+                  </View>
                   <View style={styles.coverageChipsRow}>
                     <TouchableOpacity
                       style={[
@@ -2237,7 +2405,7 @@ export default function AdminDashboardScreen() {
                             styles.coverageChipTextActive,
                         ]}
                       >
-                        🌎 Todas ({operationalSitters.length})
+                        Todas ({operationalSitters.length})
                       </Text>
                     </TouchableOpacity>
 
@@ -2271,9 +2439,16 @@ export default function AdminDashboardScreen() {
                     })}
                   </View>
 
-                  <Text style={[styles.coverageTitle, { marginTop: 10 }]}>
-                    ⏰ Bloques y Fines de Semana (Operativas)
-                  </Text>
+                  <View style={[styles.inlineHeaderRow, { marginTop: 12 }]}>
+                    <Clock
+                      size={14}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.coverageTitle}>
+                      Bloques y fines de semana (operativas)
+                    </Text>
+                  </View>
                   <View style={styles.coverageChipsRow}>
                     {shiftCoverage.map(({ shift, count }) => {
                       const isTrasnoche = shift === "Trasnoche";
@@ -2295,7 +2470,6 @@ export default function AdminDashboardScreen() {
                               count === 0 && styles.coverageChipTextEmpty,
                             ]}
                           >
-                            {isTrasnoche ? "🌙 " : ""}
                             {shift}: {count}
                           </Text>
                         </View>
@@ -2324,13 +2498,20 @@ export default function AdminDashboardScreen() {
 
                 {/* BUSCADOR Y FILTROS DE DIRECTORIO */}
                 <View style={styles.directoryFiltersBox}>
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="🔍 Buscar por nombre, teléfono, comuna o bloque..."
-                    placeholderTextColor="#a0aec0"
-                    value={sitterSearchQuery}
-                    onChangeText={setSitterSearchQuery}
-                  />
+                  <View style={styles.searchWrapper}>
+                    <Search
+                      size={16}
+                      color={COLORS.textMuted}
+                      strokeWidth={2}
+                    />
+                    <TextInput
+                      style={styles.searchInput}
+                      placeholder="Buscar por nombre, teléfono, comuna o bloque..."
+                      placeholderTextColor={COLORS.textMuted}
+                      value={sitterSearchQuery}
+                      onChangeText={setSitterSearchQuery}
+                    />
+                  </View>
 
                   <View style={styles.filterPillsRow}>
                     {(
@@ -2341,15 +2522,15 @@ export default function AdminDashboardScreen() {
                         },
                         {
                           key: "operational",
-                          label: `🟢 Operativas (${operationalSitters.length})`,
+                          label: `Operativas (${operationalSitters.length})`,
                         },
                         {
                           key: "incomplete",
-                          label: `🟡 Incompletas (${incompleteSitters.length})`,
+                          label: `Incompletas (${incompleteSitters.length})`,
                         },
                         {
                           key: "unread_support",
-                          label: `💬 Sin leer (${sittersWithUnreadSupport.length})`,
+                          label: `Sin leer (${sittersWithUnreadSupport.length})`,
                         },
                       ] as const
                     ).map((opt) => {
@@ -2385,9 +2566,14 @@ export default function AdminDashboardScreen() {
 
                 {/* LISTADO DE NIÑERAS */}
                 {filteredSitters.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    No hay niñeras que coincidan con estos filtros.
-                  </Text>
+                  <View style={styles.emptyState}>
+                    <Text style={styles.emptyTitle}>
+                      Sin coincidencias en el directorio
+                    </Text>
+                    <Text style={styles.emptySub}>
+                      Prueba ajustando los filtros o limpiando la búsqueda.
+                    </Text>
+                  </View>
                 ) : (
                   filteredSitters.map((sitter) => {
                     const rescueMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde MiBabysitter.cl 😊 Vimos que ya creaste tu cuenta, pero aún te falta completar: ${sitter.missingFields.join(", ")} en tu perfil para aparecer a las familias. ¿Te ayudamos a dejarlo listo?`;
@@ -2415,33 +2601,45 @@ export default function AdminDashboardScreen() {
                               {sitter.isAdminAccount && (
                                 <View style={styles.adminTagPill}>
                                   <Text style={styles.adminTagText}>
-                                    🧪 Test/Admin
+                                    Test / Admin
                                   </Text>
                                 </View>
                               )}
                             </View>
-                            <Text style={styles.sitterSubMeta}>
-                              {sitter.hourlyRate >= 10000
-                                ? `${formatCLPCompact(sitter.hourlyRate)}/hr`
-                                : "Sin tarifa"}
-                              {" • "}⭐{" "}
-                              {sitter.rating
-                                ? `${sitter.rating.toFixed(1)} (${sitter.reviewsCount})`
-                                : "Nuevo"}
-                              {" • "}
-                              {sitter.completedJobsCount}{" "}
-                              {sitter.completedJobsCount === 1
-                                ? "turno"
-                                : "turnos"}
-                              {sitter.activeJobsCount > 0
-                                ? ` (${sitter.activeJobsCount} activos)`
-                                : ""}
-                            </Text>
+                            <View style={styles.sitterMetaRow}>
+                              <Text style={styles.sitterSubMeta}>
+                                {sitter.hourlyRate >= 10000
+                                  ? `${formatCLPCompact(sitter.hourlyRate)}/hr`
+                                  : "Sin tarifa"}
+                              </Text>
+                              <Text style={styles.sitterMetaDot}>·</Text>
+                              <Star
+                                size={12}
+                                color={COLORS.statusWarn}
+                                fill={COLORS.statusWarn}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.sitterSubMeta}>
+                                {sitter.rating
+                                  ? `${sitter.rating.toFixed(1)} (${sitter.reviewsCount})`
+                                  : "Nuevo"}
+                              </Text>
+                              <Text style={styles.sitterMetaDot}>·</Text>
+                              <Text style={styles.sitterSubMeta}>
+                                {sitter.completedJobsCount}{" "}
+                                {sitter.completedJobsCount === 1
+                                  ? "turno"
+                                  : "turnos"}
+                                {sitter.activeJobsCount > 0
+                                  ? ` (${sitter.activeJobsCount} act.)`
+                                  : ""}
+                              </Text>
+                            </View>
                           </View>
 
                           <View
                             style={[
-                              styles.sitterStatusBadge,
+                              styles.statusPill,
                               sitter.isOperational
                                 ? styles.sitterStatusOk
                                 : styles.sitterStatusWarn,
@@ -2449,65 +2647,55 @@ export default function AdminDashboardScreen() {
                           >
                             <Text
                               style={[
-                                styles.sitterStatusText,
+                                styles.statusPillText,
                                 sitter.isOperational
-                                  ? { color: "#22543d" }
-                                  : { color: "#9c4221" },
+                                  ? { color: COLORS.statusSuccess }
+                                  : { color: COLORS.brandPeachDark },
                               ]}
                             >
                               {sitter.isOperational
-                                ? "🟢 Operativa"
-                                : "🟡 Incompleta"}
+                                ? "Operativa"
+                                : "Incompleta"}
                             </Text>
                           </View>
                         </View>
 
                         <View style={styles.sitterDetailsBox}>
                           <Text style={styles.sitterDetailLine}>
-                            📍 Comunas:{" "}
-                            <Text style={{ fontWeight: "600" }}>
-                              {sitter.zones.length > 0
-                                ? sitter.zones.join(", ")
-                                : "No definidas"}
-                            </Text>
+                            <Text style={styles.boldText}>Comunas: </Text>
+                            {sitter.zones.length > 0
+                              ? sitter.zones.join(", ")
+                              : "No definidas"}
                           </Text>
                           <Text style={styles.sitterDetailLine}>
-                            📅 Días:{" "}
-                            <Text style={{ fontWeight: "600" }}>
-                              {sitter.days.length > 0
-                                ? sitter.days
-                                    .map((d: string) => d.slice(0, 3))
-                                    .join(", ")
-                                : "Sin días"}
-                            </Text>
+                            <Text style={styles.boldText}>Días: </Text>
+                            {sitter.days.length > 0
+                              ? sitter.days
+                                  .map((d: string) => d.slice(0, 3))
+                                  .join(", ")
+                              : "Sin días"}
                           </Text>
                           <Text style={styles.sitterDetailLine}>
-                            ⏰ Horarios:{" "}
-                            <Text style={{ fontWeight: "600" }}>
-                              {sitter.shifts.length > 0
-                                ? sitter.shifts
-                                    .map((sh: string) =>
-                                      sh === "Trasnoche" ? "🌙 Trasnoche" : sh,
-                                    )
-                                    .join(" • ")
-                                : "Sin bloques"}
-                            </Text>
+                            <Text style={styles.boldText}>Horarios: </Text>
+                            {sitter.shifts.length > 0
+                              ? sitter.shifts.join(" · ")
+                              : "Sin bloques"}
                           </Text>
                           <Text style={styles.sitterDetailLine}>
-                            📞 WhatsApp:{" "}
-                            <Text style={{ fontWeight: "600" }}>
-                              {sitter.phone || "No registrado"}
-                            </Text>
+                            <Text style={styles.boldText}>WhatsApp: </Text>
+                            {sitter.phone || "No registrado"}
                             {sitter.updatedAt
-                              ? `  •  Act.: ${formatShortDate(sitter.updatedAt)}`
+                              ? ` · Act.: ${formatShortDate(sitter.updatedAt)}`
                               : ""}
                           </Text>
                           <Text style={styles.sitterDetailLine}>
-                            🏦 Cuenta pagos:{" "}
+                            <Text style={styles.boldText}>Cuenta pagos: </Text>
                             <Text
                               style={{
-                                fontWeight: "600",
-                                color: bankAcc ? "#22543d" : "#9c4221",
+                                fontFamily: FONTS.semiBold,
+                                color: bankAcc
+                                  ? COLORS.statusSuccess
+                                  : COLORS.brandPeachDark,
                               }}
                             >
                               {bankAcc
@@ -2520,13 +2708,13 @@ export default function AdminDashboardScreen() {
                         {!sitter.isOperational && (
                           <View style={styles.missingFieldsBox}>
                             <Text style={styles.missingFieldsTitle}>
-                              ⚠️ Pendiente para estar operativa:
+                              Pendiente para estar operativa:
                             </Text>
                             <View style={styles.missingChipsRow}>
                               {sitter.missingFields.map((field: string) => (
                                 <View key={field} style={styles.missingChip}>
                                   <Text style={styles.missingChipText}>
-                                    • {field}
+                                    {field}
                                   </Text>
                                 </View>
                               ))}
@@ -2544,11 +2732,18 @@ export default function AdminDashboardScreen() {
                             onPress={() => handleOpenDirectSupportChat(sitter)}
                           >
                             <View style={styles.supportPreviewHeaderRow}>
-                              <Text style={styles.supportPreviewSender}>
-                                {supportInfo.last_sender_role === "admin"
-                                  ? "🛡️ Último envío de Soporte"
-                                  : "👩‍🍼 Última respuesta de la niñera"}
-                              </Text>
+                              <View style={styles.inlineHeaderRow}>
+                                <ShieldCheck
+                                  size={12}
+                                  color={COLORS.brandPeachDark}
+                                  strokeWidth={2}
+                                />
+                                <Text style={styles.supportPreviewSender}>
+                                  {supportInfo.last_sender_role === "admin"
+                                    ? "Último envío de Soporte"
+                                    : "Última respuesta de la niñera"}
+                                </Text>
+                              </View>
                               {supportInfo.last_message_at ? (
                                 <Text style={styles.supportPreviewTime}>
                                   {formatShortDate(supportInfo.last_message_at)}{" "}
@@ -2566,49 +2761,19 @@ export default function AdminDashboardScreen() {
                         ) : null}
 
                         <View style={styles.sitterActionsWrap}>
-                          {sitter.hasValidPhone ? (
-                            <TouchableOpacity
-                              style={
-                                sitter.isOperational
-                                  ? styles.actionBtnGreen
-                                  : styles.actionBtnYellow
-                              }
-                              onPress={() =>
-                                openWhatsApp(
-                                  sitter.phone,
-                                  sitter.isOperational
-                                    ? checkMessage
-                                    : rescueMessage,
-                                )
-                              }
-                            >
-                              <Text
-                                style={
-                                  sitter.isOperational
-                                    ? styles.actionBtnText
-                                    : styles.actionBtnTextDark
-                                }
-                              >
-                                {sitter.isOperational
-                                  ? "📲 WhatsApp de Coordinación"
-                                  : "📲 WhatsApp — Ayudar a Completar Perfil"}
-                              </Text>
-                            </TouchableOpacity>
-                          ) : (
-                            <View style={styles.actionBtnDisabled}>
-                              <Text style={styles.actionBtnTextDisabled}>
-                                ⚠️ Sin WhatsApp registrado todavía
-                              </Text>
-                            </View>
-                          )}
-
                           <TouchableOpacity
-                            style={styles.actionBtnSupportChat}
+                            style={BUTTON_STYLES.primary}
                             onPress={() => handleOpenDirectSupportChat(sitter)}
+                            activeOpacity={0.85}
                           >
                             <View style={styles.chatBtnContentRow}>
-                              <Text style={styles.actionBtnSupportChatText}>
-                                💬 Chat Interno (Soporte)
+                              <MessageCircle
+                                size={15}
+                                color={COLORS.textInverse}
+                                strokeWidth={2}
+                              />
+                              <Text style={BUTTON_STYLES.primaryText}>
+                                Chat interno (Soporte)
                               </Text>
                               {supportUnread > 0 && (
                                 <View style={styles.adminUnreadPill}>
@@ -2620,6 +2785,40 @@ export default function AdminDashboardScreen() {
                               )}
                             </View>
                           </TouchableOpacity>
+
+                          {sitter.hasValidPhone ? (
+                            <TouchableOpacity
+                              style={BUTTON_STYLES.secondary}
+                              onPress={() =>
+                                openWhatsApp(
+                                  sitter.phone,
+                                  sitter.isOperational
+                                    ? checkMessage
+                                    : rescueMessage,
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.btnContentRow}>
+                                <Phone
+                                  size={14}
+                                  color={COLORS.brandSage}
+                                  strokeWidth={2}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  {sitter.isOperational
+                                    ? "WhatsApp de coordinación"
+                                    : "WhatsApp · Ayudar a completar perfil"}
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+                          ) : (
+                            <View style={styles.actionBtnDisabled}>
+                              <Text style={styles.actionBtnTextDisabled}>
+                                Sin WhatsApp registrado todavía
+                              </Text>
+                            </View>
+                          )}
                         </View>
                       </View>
                     );
@@ -2628,13 +2827,14 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
+            {/* PESTAÑA 3: TESORERÍA */}
             {activeTab === "finance" && (
               <View style={styles.listContainer}>
                 <View style={styles.financeGrid}>
                   <View style={styles.financeBox}>
-                    <Text style={styles.financeLabel}>Por Cobrar a Padres</Text>
+                    <Text style={styles.financeLabel}>Por cobrar</Text>
                     <Text style={styles.financeValue}>
-                      {formatCLP(unpaidAcceptedTotal)}
+                      {formatCLPCompact(unpaidAcceptedTotal)}
                     </Text>
                     <Text style={styles.financeMicroNote}>
                       {unpaidAcceptedRequests.length}{" "}
@@ -2646,7 +2846,7 @@ export default function AdminDashboardScreen() {
 
                   {/* KPI INTERACTIVO: ESCROW ACTIVO (#27) */}
                   <TouchableOpacity
-                    activeOpacity={0.8}
+                    activeOpacity={0.82}
                     onPress={() => setShowEscrowDetail((prev) => !prev)}
                     style={[
                       styles.financeBox,
@@ -2655,27 +2855,47 @@ export default function AdminDashboardScreen() {
                     ]}
                   >
                     <View style={styles.escrowKpiHeaderRow}>
-                      <Text style={styles.financeLabel}>Escrow Activo</Text>
-                      <Text style={styles.escrowToggleHint}>
-                        {showEscrowDetail ? "Ocultar ▲" : "Detalle ▼"}
-                      </Text>
+                      <Text style={styles.financeLabel}>Escrow activo</Text>
+                      <View style={styles.escrowToggleRow}>
+                        <Text style={styles.escrowToggleHint}>
+                          {showEscrowDetail ? "Ocultar" : "Detalle"}
+                        </Text>
+                        {showEscrowDetail ? (
+                          <ChevronUp
+                            size={13}
+                            color={COLORS.brandPeachDark}
+                            strokeWidth={2.2}
+                          />
+                        ) : (
+                          <ChevronDown
+                            size={13}
+                            color={COLORS.brandPeachDark}
+                            strokeWidth={2.2}
+                          />
+                        )}
+                      </View>
                     </View>
-                    <Text style={[styles.financeValue, { color: "#c05621" }]}>
-                      {formatCLP(escrowTotal)}
+                    <Text
+                      style={[
+                        styles.financeValue,
+                        { color: COLORS.brandPeachDark },
+                      ]}
+                    >
+                      {formatCLPCompact(escrowTotal)}
                     </Text>
                     <Text style={styles.escrowCountNote}>
-                      🔒 {escrowItems.length}{" "}
+                      {escrowItems.length}{" "}
                       {escrowItems.length === 1
-                        ? "turno retenido"
-                        : "turnos retenidos"}
+                        ? "turno en custodia"
+                        : "turnos en custodia"}
                       {escrowNeedsCloseCount > 0
                         ? ` (${escrowNeedsCloseCount} por cerrar)`
                         : ""}
                     </Text>
                     {escrowTotal > 0 && (
                       <Text style={styles.escrowSplitNote}>
-                        Niñeras: {formatCLPCompact(escrowBabysitterTotal)} •
-                        App: {formatCLPCompact(escrowPlatformTotal)}
+                        70%: {formatCLPCompact(escrowBabysitterTotal)} · 30%:{" "}
+                        {formatCLPCompact(escrowPlatformTotal)}
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -2683,12 +2903,20 @@ export default function AdminDashboardScreen() {
                   <View
                     style={[
                       styles.financeBox,
-                      { backgroundColor: "#ebf8ff", borderColor: "#bee3f8" },
+                      {
+                        backgroundColor: COLORS.brandIndigoSoft,
+                        borderColor: COLORS.brandIndigoBorder,
+                      },
                     ]}
                   >
-                    <Text style={styles.financeLabel}>Por Pagar a Niñeras</Text>
-                    <Text style={[styles.financeValue, { color: "#2b6cb0" }]}>
-                      {formatCLP(pendingPayouts)}
+                    <Text style={styles.financeLabel}>Por pagar (niñeras)</Text>
+                    <Text
+                      style={[
+                        styles.financeValue,
+                        { color: COLORS.brandIndigo },
+                      ]}
+                    >
+                      {formatCLPCompact(pendingPayouts)}
                     </Text>
                     <Text style={styles.financeMicroNote}>
                       {pendingPayoutRequests.length}{" "}
@@ -2697,15 +2925,24 @@ export default function AdminDashboardScreen() {
                         : "liquidaciones pendientes"}
                     </Text>
                   </View>
+
                   <View
                     style={[
                       styles.financeBox,
-                      { backgroundColor: "#f0fff4", borderColor: "#c6f6d5" },
+                      {
+                        backgroundColor: COLORS.brandSageSoft,
+                        borderColor: COLORS.brandSageBorder,
+                      },
                     ]}
                   >
-                    <Text style={styles.financeLabel}>Ganancia Histórica</Text>
-                    <Text style={[styles.financeValue, { color: "#2f855a" }]}>
-                      {formatCLP(revenue)}
+                    <Text style={styles.financeLabel}>Ganancia histórica</Text>
+                    <Text
+                      style={[
+                        styles.financeValue,
+                        { color: COLORS.statusSuccess },
+                      ]}
+                    >
+                      {formatCLPCompact(revenue)}
                     </Text>
                     <Text style={styles.financeMicroNote}>
                       Comisión bruta 30% ({completedRequests.length} turnos)
@@ -2717,30 +2954,43 @@ export default function AdminDashboardScreen() {
                 {showEscrowDetail && (
                   <View style={styles.escrowSectionContainer}>
                     <View style={styles.escrowSectionHeader}>
-                      <Text style={styles.escrowSectionTitle}>
-                        🔒 Detalle de Fondos en Escrow ({escrowItems.length})
-                      </Text>
+                      <View style={styles.inlineHeaderRow}>
+                        <Lock
+                          size={15}
+                          color={COLORS.brandPeachDark}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.escrowSectionTitle}>
+                          Fondos en Escrow ({escrowItems.length})
+                        </Text>
+                      </View>
                       <TouchableOpacity
                         onPress={() => setShowEscrowDetail(false)}
                       >
-                        <Text style={styles.escrowCloseLink}>Ocultar ▲</Text>
+                        <Text style={styles.escrowCloseLink}>Ocultar</Text>
                       </TouchableOpacity>
                     </View>
 
                     {escrowItems.length > 0 && (
                       <View style={styles.escrowSummaryBar}>
                         <Text style={styles.escrowSummaryText}>
-                          Pasivo Niñeras (70%):{" "}
+                          Pasivo niñeras (70%):{" "}
                           <Text
-                            style={{ fontWeight: "bold", color: "#2b6cb0" }}
+                            style={{
+                              fontFamily: FONTS.bold,
+                              color: COLORS.brandIndigo,
+                            }}
                           >
                             {formatCLP(escrowBabysitterTotal)}
                           </Text>
                         </Text>
                         <Text style={styles.escrowSummaryText}>
-                          Comisión Proyectada (30%):{" "}
+                          Comisión proyectada (30%):{" "}
                           <Text
-                            style={{ fontWeight: "bold", color: "#2f855a" }}
+                            style={{
+                              fontFamily: FONTS.bold,
+                              color: COLORS.statusSuccess,
+                            }}
                           >
                             {formatCLP(escrowPlatformTotal)}
                           </Text>
@@ -2749,7 +2999,7 @@ export default function AdminDashboardScreen() {
                     )}
 
                     {escrowItems.length === 0 ? (
-                      <Text style={styles.emptyText}>
+                      <Text style={styles.emptySub}>
                         No hay fondos retenidos en Escrow actualmente.
                       </Text>
                     ) : (
@@ -2795,33 +3045,32 @@ export default function AdminDashboardScreen() {
                                 </View>
                                 {reqIsOvernight && (
                                   <View style={styles.overnightPill}>
+                                    <Moon
+                                      size={11}
+                                      color={COLORS.brandIndigo}
+                                      strokeWidth={2}
+                                    />
                                     <Text style={styles.overnightPillText}>
-                                      🌙 Trasnoche (+1 día)
+                                      Trasnoche (+1d)
                                     </Text>
                                   </View>
                                 )}
                               </View>
                               <Text style={styles.escrowShiftText}>
-                                📅 {req.job_date || "Sin fecha"} • ⏰{" "}
+                                {req.job_date || "Sin fecha"} ·{" "}
                                 {req.job_time || "Sin hora"}
                               </Text>
                             </View>
 
                             <Text style={styles.escrowActorsText}>
-                              👨‍👩‍👧{" "}
-                              <Text style={{ fontWeight: "bold" }}>
-                                {parentName}
-                              </Text>{" "}
-                              ↔ 👩‍🍼{" "}
-                              <Text style={{ fontWeight: "bold" }}>
-                                {sitterName}
-                              </Text>
+                              <Text style={styles.boldText}>{parentName}</Text>{" "}
+                              ↔{" "}
+                              <Text style={styles.boldText}>{sitterName}</Text>
                             </Text>
                             <Text
                               style={styles.escrowAddressText}
                               numberOfLines={1}
                             >
-                              📍{" "}
                               {req.parent?.address || "Dirección sin registro"}
                             </Text>
 
@@ -2833,7 +3082,7 @@ export default function AdminDashboardScreen() {
                                 <Text
                                   style={[
                                     styles.escrowMoneyValue,
-                                    { color: "#c05621" },
+                                    { color: COLORS.brandPeachDark },
                                   ]}
                                 >
                                   {formatCLPCompact(financials.total)}
@@ -2847,7 +3096,7 @@ export default function AdminDashboardScreen() {
                                 <Text
                                   style={[
                                     styles.escrowMoneyValue,
-                                    { color: "#2b6cb0" },
+                                    { color: COLORS.brandIndigo },
                                   ]}
                                 >
                                   {formatCLPCompact(financials.payout)}
@@ -2861,7 +3110,7 @@ export default function AdminDashboardScreen() {
                                 <Text
                                   style={[
                                     styles.escrowMoneyValue,
-                                    { color: "#2f855a" },
+                                    { color: COLORS.statusSuccess },
                                   ]}
                                 >
                                   {formatCLPCompact(financials.fee)}
@@ -2871,51 +3120,74 @@ export default function AdminDashboardScreen() {
 
                             <View style={styles.escrowActionsWrap}>
                               <TouchableOpacity
-                                style={styles.actionBtnPurple}
-                                onPress={() => handleOpenAdminChat(req)}
+                                style={BUTTON_STYLES.primary}
+                                onPress={() => handleForceCompletion(req)}
                                 disabled={isBusy}
+                                activeOpacity={0.85}
                               >
-                                <View style={styles.chatBtnContentRow}>
-                                  <Text style={styles.actionBtnText}>
-                                    💬 Chat Operativo ({msgCount}{" "}
-                                    {msgCount === 1 ? "msg" : "msgs"})
-                                  </Text>
-                                  {unreadCount > 0 && (
-                                    <View style={styles.adminUnreadPill}>
-                                      <Text style={styles.adminUnreadPillText}>
-                                        {unreadCount}{" "}
-                                        {unreadCount === 1 ? "nuevo" : "nuevos"}
-                                      </Text>
-                                    </View>
-                                  )}
-                                </View>
+                                {isBusy ? (
+                                  <ActivityIndicator
+                                    color={COLORS.textInverse}
+                                    size="small"
+                                  />
+                                ) : (
+                                  <View style={styles.btnContentRow}>
+                                    <CheckCircle2
+                                      size={15}
+                                      color={COLORS.textInverse}
+                                      strokeWidth={2}
+                                    />
+                                    <Text style={BUTTON_STYLES.primaryText}>
+                                      Pasar a Payout
+                                    </Text>
+                                  </View>
+                                )}
                               </TouchableOpacity>
 
                               <View style={styles.escrowSecondaryActionsRow}>
                                 <TouchableOpacity
-                                  style={[styles.actionBtnTeal, { flex: 1.4 }]}
-                                  onPress={() => handleForceCompletion(req)}
+                                  style={[
+                                    BUTTON_STYLES.secondary,
+                                    { flex: 1.3 },
+                                  ]}
+                                  onPress={() => handleOpenAdminChat(req)}
                                   disabled={isBusy}
+                                  activeOpacity={0.8}
                                 >
-                                  {isBusy ? (
-                                    <ActivityIndicator
-                                      color="#fff"
-                                      size="small"
+                                  <View style={styles.chatBtnContentRow}>
+                                    <MessageCircle
+                                      size={14}
+                                      color={COLORS.brandIndigo}
+                                      strokeWidth={2}
                                     />
-                                  ) : (
-                                    <Text style={styles.actionBtnText}>
-                                      ✅ Pasar a Payout
+                                    <Text style={BUTTON_STYLES.secondaryText}>
+                                      Chat ({msgCount})
                                     </Text>
-                                  )}
+                                    {unreadCount > 0 && (
+                                      <View style={styles.adminUnreadPill}>
+                                        <Text
+                                          style={styles.adminUnreadPillText}
+                                        >
+                                          {unreadCount}
+                                        </Text>
+                                      </View>
+                                    )}
+                                  </View>
                                 </TouchableOpacity>
 
                                 <TouchableOpacity
                                   style={[styles.refundBtnOutline, { flex: 1 }]}
                                   onPress={() => handleRefundEscrow(req)}
                                   disabled={isBusy}
+                                  activeOpacity={0.8}
                                 >
+                                  <RotateCcw
+                                    size={14}
+                                    color={COLORS.statusDanger}
+                                    strokeWidth={2}
+                                  />
                                   <Text style={styles.refundBtnOutlineText}>
-                                    ↩️ Reembolsar
+                                    Reembolsar
                                   </Text>
                                 </TouchableOpacity>
                               </View>
@@ -2928,12 +3200,23 @@ export default function AdminDashboardScreen() {
                 )}
 
                 <Text style={styles.sectionTitle}>
-                  Liquidaciones Pendientes (Payouts · SLA 24–48h hábiles)
+                  Liquidaciones pendientes (SLA 24–48h hábiles)
                 </Text>
+
                 {pendingPayoutRequests.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    No hay pagos pendientes a niñeras.
-                  </Text>
+                  <View style={styles.emptyState}>
+                    <CheckCircle2
+                      size={26}
+                      color={COLORS.brandSage}
+                      strokeWidth={1.9}
+                    />
+                    <Text style={styles.emptyTitle}>
+                      Sin pagos pendientes a niñeras
+                    </Text>
+                    <Text style={styles.emptySub}>
+                      Todas las liquidaciones completadas están al día.
+                    </Text>
+                  </View>
                 ) : (
                   pendingPayoutRequests.map((req) => {
                     const isHistExpanded = Boolean(
@@ -2963,40 +3246,34 @@ export default function AdminDashboardScreen() {
                     return (
                       <View key={req.id} style={styles.payoutCard}>
                         <View style={styles.payoutHeaderRow}>
-                          <Text style={{ fontWeight: "bold", fontSize: 16 }}>
-                            Pagar a: {sitterFullName}
+                          <Text style={styles.payoutSitterName}>
+                            Pagar a {sitterFullName}
                           </Text>
                           {reqIsOvernight && (
                             <View style={styles.overnightPill}>
+                              <Moon
+                                size={11}
+                                color={COLORS.brandIndigo}
+                                strokeWidth={2}
+                              />
                               <Text style={styles.overnightPillText}>
-                                🌙 Trasnoche
+                                Trasnoche
                               </Text>
                             </View>
                           )}
                         </View>
-                        <Text
-                          style={{
-                            fontSize: 18,
-                            color: "#2b6cb0",
-                            fontWeight: "bold",
-                            marginVertical: 8,
-                          }}
-                        >
+
+                        <Text style={styles.payoutAmountHero}>
                           {formatCLP(payoutAmt)}
                         </Text>
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            color: "#718096",
-                            marginBottom: 4,
-                          }}
-                        >
-                          Turno agendado: {req.job_date}
+
+                        <Text style={styles.payoutMetaLine}>
+                          Turno: {req.job_date}
                           {req.job_time ? ` (${req.job_time})` : ""}
                         </Text>
                         <Text style={styles.payoutAuditText}>
-                          🧾 Cerrado por:{" "}
-                          <Text style={{ fontWeight: "700", color: "#2d3748" }}>
+                          Cerrado por:{" "}
+                          <Text style={styles.boldText}>
                             {formatCompletedByRole(req.completed_by_role)}
                           </Text>
                           {req.completed_at
@@ -3004,13 +3281,20 @@ export default function AdminDashboardScreen() {
                             : ""}
                         </Text>
 
-                        {/* FICHA BANCARIA COPIABLE O ALERTA DE CUENTA FALTANTE (#17 FASE 1) */}
+                        {/* FICHA BANCARIA COPIABLE O ALERTA DE CUENTA FALTANTE */}
                         {bankAcc ? (
                           <View style={styles.bankBox}>
                             <View style={styles.bankTitleRow}>
-                              <Text style={styles.bankBoxTitle}>
-                                🏦 Datos Bancarios de Transferencia
-                              </Text>
+                              <View style={styles.inlineHeaderRow}>
+                                <Landmark
+                                  size={14}
+                                  color={COLORS.statusSuccess}
+                                  strokeWidth={2}
+                                />
+                                <Text style={styles.bankBoxTitle}>
+                                  Datos bancarios de transferencia
+                                </Text>
+                              </View>
                               <TouchableOpacity
                                 style={[
                                   styles.bankCopyBtn,
@@ -3024,13 +3308,26 @@ export default function AdminDashboardScreen() {
                                   )
                                 }
                               >
+                                {isCopied ? (
+                                  <Check
+                                    size={13}
+                                    color={COLORS.textInverse}
+                                    strokeWidth={2.4}
+                                  />
+                                ) : (
+                                  <Copy
+                                    size={13}
+                                    color={COLORS.statusSuccess}
+                                    strokeWidth={2}
+                                  />
+                                )}
                                 <Text
                                   style={[
                                     styles.bankCopyBtnText,
                                     isCopied && styles.bankCopyBtnTextCopied,
                                   ]}
                                 >
-                                  {isCopied ? "✅ Copiado" : "📋 Copiar"}
+                                  {isCopied ? "Copiado" : "Copiar"}
                                 </Text>
                               </TouchableOpacity>
                             </View>
@@ -3045,7 +3342,7 @@ export default function AdminDashboardScreen() {
                             </Text>
                             <Text style={styles.bankDetailLine}>
                               RUT:{" "}
-                              <Text style={styles.bankDetailBold}>
+                              <Text style={styles.bankDetailBoldTabular}>
                                 {formatRut(bankAcc.rut)}
                               </Text>
                             </Text>
@@ -3057,7 +3354,7 @@ export default function AdminDashboardScreen() {
                             </Text>
                             <Text style={styles.bankDetailLine}>
                               N° Cuenta:{" "}
-                              <Text style={styles.bankDetailBold}>
+                              <Text style={styles.bankDetailBoldTabular}>
                                 {bankAcc.account_number}
                               </Text>
                             </Text>
@@ -3072,9 +3369,16 @@ export default function AdminDashboardScreen() {
                           </View>
                         ) : (
                           <View style={styles.bankBoxMissing}>
-                            <Text style={styles.bankBoxMissingTitle}>
-                              ⚠️ Falta cuenta bancaria de {sitterFullName}
-                            </Text>
+                            <View style={styles.inlineHeaderRow}>
+                              <AlertTriangle
+                                size={14}
+                                color={COLORS.statusDanger}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.bankBoxMissingTitle}>
+                                Falta cuenta bancaria de {sitterFullName}
+                              </Text>
+                            </View>
                             <Text style={styles.bankBoxMissingSub}>
                               La niñera aún no registra sus datos de
                               transferencia en su perfil. Solicítalos antes de
@@ -3083,8 +3387,8 @@ export default function AdminDashboardScreen() {
                             <View style={styles.missingBankActionsRow}>
                               <TouchableOpacity
                                 style={[
-                                  styles.actionBtnSupportChat,
-                                  { flex: 1, paddingVertical: 8 },
+                                  BUTTON_STYLES.secondary,
+                                  { flex: 1, paddingVertical: 9 },
                                 ]}
                                 onPress={() =>
                                   handleOpenDirectSupportForBabysitterId(
@@ -3094,20 +3398,27 @@ export default function AdminDashboardScreen() {
                                   )
                                 }
                               >
-                                <Text
-                                  style={[
-                                    styles.actionBtnSupportChatText,
-                                    { fontSize: 12.5 },
-                                  ]}
-                                >
-                                  💬 Pedir por Soporte
-                                </Text>
+                                <View style={styles.btnContentRow}>
+                                  <MessageCircle
+                                    size={14}
+                                    color={COLORS.brandIndigo}
+                                    strokeWidth={2}
+                                  />
+                                  <Text
+                                    style={[
+                                      BUTTON_STYLES.secondaryText,
+                                      { fontSize: 12.5 },
+                                    ]}
+                                  >
+                                    Pedir por Soporte
+                                  </Text>
+                                </View>
                               </TouchableOpacity>
                               {hasSitterPhone && (
                                 <TouchableOpacity
                                   style={[
-                                    styles.actionBtnGreen,
-                                    { flex: 1, paddingVertical: 8 },
+                                    BUTTON_STYLES.secondary,
+                                    { flex: 1, paddingVertical: 9 },
                                   ]}
                                   onPress={() =>
                                     openWhatsApp(
@@ -3116,14 +3427,21 @@ export default function AdminDashboardScreen() {
                                     )
                                   }
                                 >
-                                  <Text
-                                    style={[
-                                      styles.actionBtnText,
-                                      { fontSize: 12.5 },
-                                    ]}
-                                  >
-                                    📲 WhatsApp
-                                  </Text>
+                                  <View style={styles.btnContentRow}>
+                                    <Phone
+                                      size={14}
+                                      color={COLORS.brandSage}
+                                      strokeWidth={2}
+                                    />
+                                    <Text
+                                      style={[
+                                        BUTTON_STYLES.secondaryText,
+                                        { fontSize: 12.5 },
+                                      ]}
+                                    >
+                                      WhatsApp
+                                    </Text>
+                                  </View>
                                 </TouchableOpacity>
                               )}
                             </View>
@@ -3136,19 +3454,41 @@ export default function AdminDashboardScreen() {
                             toggleBreakdown("admin_payout_" + req.id)
                           }
                         >
-                          <Text style={styles.breakdownToggleText}>
-                            📊 Ver matemática del servicio
-                          </Text>
-                          <Text style={styles.breakdownToggleArrow}>
-                            {isHistExpanded ? "Ocultar ▲" : "Ver detalle ▼"}
-                          </Text>
+                          <View style={styles.inlineHeaderRow}>
+                            <Receipt
+                              size={14}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.breakdownToggleText}>
+                              Matemática del servicio
+                            </Text>
+                          </View>
+                          <View style={styles.inlineHeaderRow}>
+                            <Text style={styles.breakdownToggleArrow}>
+                              {isHistExpanded ? "Ocultar" : "Ver detalle"}
+                            </Text>
+                            {isHistExpanded ? (
+                              <ChevronUp
+                                size={14}
+                                color={COLORS.textSecondary}
+                                strokeWidth={2}
+                              />
+                            ) : (
+                              <ChevronDown
+                                size={14}
+                                color={COLORS.textSecondary}
+                                strokeWidth={2}
+                              />
+                            )}
+                          </View>
                         </TouchableOpacity>
 
                         {isHistExpanded && (
                           <View style={styles.breakdownCard}>
                             <View style={styles.breakdownRow}>
                               <Text style={styles.breakdownLabel}>
-                                Total cobrado al padre:
+                                Total cobrado a la familia
                               </Text>
                               <Text style={styles.breakdownValue}>
                                 {formatCLP(totalAmt)}
@@ -3156,12 +3496,12 @@ export default function AdminDashboardScreen() {
                             </View>
                             <View style={styles.breakdownRow}>
                               <Text style={styles.breakdownLabel}>
-                                Comisión App (30%):
+                                Comisión plataforma (30%)
                               </Text>
                               <Text
                                 style={[
                                   styles.breakdownValue,
-                                  { color: "#2f855a" },
+                                  { color: COLORS.statusSuccess },
                                 ]}
                               >
                                 {formatCLP(feeAmt)}
@@ -3169,12 +3509,12 @@ export default function AdminDashboardScreen() {
                             </View>
                             <View style={styles.breakdownRow}>
                               <Text style={styles.breakdownLabel}>
-                                Transferencia neta:
+                                Transferencia neta niñera (70%)
                               </Text>
                               <Text
                                 style={[
                                   styles.breakdownValue,
-                                  { fontWeight: "bold" },
+                                  { fontFamily: FONTS.bold },
                                 ]}
                               >
                                 {formatCLP(payoutAmt)}
@@ -3189,7 +3529,7 @@ export default function AdminDashboardScreen() {
                         <TextInput
                           style={styles.payoutRefInput}
                           placeholder="Ej: TRF-984512 / BancoEstado #4421"
-                          placeholderTextColor="#a0aec0"
+                          placeholderTextColor={COLORS.textMuted}
                           value={currentRef}
                           onChangeText={(txt) =>
                             setPayoutReferenceMap((prev) => ({
@@ -3201,18 +3541,26 @@ export default function AdminDashboardScreen() {
 
                         <TouchableOpacity
                           style={[
-                            styles.payoutButton,
+                            BUTTON_STYLES.primary,
                             !hasValidRef && styles.payoutButtonDisabled,
                           ]}
                           onPress={() => handleMarkPaidOut(req)}
                           disabled={updatingId === req.id}
+                          activeOpacity={0.85}
                         >
                           {updatingId === req.id ? (
-                            <ActivityIndicator color="#fff" />
+                            <ActivityIndicator color={COLORS.textInverse} />
                           ) : (
-                            <Text style={styles.payoutButtonText}>
-                              Marcar como Transferido ✅
-                            </Text>
+                            <View style={styles.btnContentRow}>
+                              <CheckCircle2
+                                size={16}
+                                color={COLORS.textInverse}
+                                strokeWidth={2}
+                              />
+                              <Text style={BUTTON_STYLES.primaryText}>
+                                Marcar como transferido
+                              </Text>
+                            </View>
                           )}
                         </TouchableOpacity>
                       </View>
@@ -3226,14 +3574,36 @@ export default function AdminDashboardScreen() {
                     <TouchableOpacity
                       style={styles.paidOutHistoryToggle}
                       onPress={() => setShowPaidOutHistory((prev) => !prev)}
+                      activeOpacity={0.8}
                     >
-                      <Text style={styles.paidOutHistoryToggleText}>
-                        📜 Liquidaciones ya transferidas (
-                        {paidOutRequests.length})
-                      </Text>
-                      <Text style={styles.breakdownToggleArrow}>
-                        {showPaidOutHistory ? "Ocultar ▲" : "Ver historial ▼"}
-                      </Text>
+                      <View style={styles.inlineHeaderRow}>
+                        <Receipt
+                          size={15}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.paidOutHistoryToggleText}>
+                          Liquidaciones transferidas ({paidOutRequests.length})
+                        </Text>
+                      </View>
+                      <View style={styles.inlineHeaderRow}>
+                        <Text style={styles.breakdownToggleArrow}>
+                          {showPaidOutHistory ? "Ocultar" : "Ver historial"}
+                        </Text>
+                        {showPaidOutHistory ? (
+                          <ChevronUp
+                            size={15}
+                            color={COLORS.textSecondary}
+                            strokeWidth={2}
+                          />
+                        ) : (
+                          <ChevronDown
+                            size={15}
+                            color={COLORS.textSecondary}
+                            strokeWidth={2}
+                          />
+                        )}
+                      </View>
                     </TouchableOpacity>
 
                     {showPaidOutHistory &&
@@ -3249,9 +3619,16 @@ export default function AdminDashboardScreen() {
                         return (
                           <View key={req.id} style={styles.paidOutHistoryCard}>
                             <View style={styles.payoutHeaderRow}>
-                              <Text style={styles.paidOutHistoryName}>
-                                ✅ {sitterName}
-                              </Text>
+                              <View style={styles.inlineHeaderRow}>
+                                <CheckCircle2
+                                  size={14}
+                                  color={COLORS.statusSuccess}
+                                  strokeWidth={2.1}
+                                />
+                                <Text style={styles.paidOutHistoryName}>
+                                  {sitterName}
+                                </Text>
+                              </View>
                               <Text style={styles.paidOutHistoryAmount}>
                                 {formatCLP(payout)}
                               </Text>
@@ -3259,7 +3636,10 @@ export default function AdminDashboardScreen() {
                             <Text style={styles.paidOutHistoryMeta}>
                               Turno: {req.job_date || "Sin fecha"} · Comp.:{" "}
                               <Text
-                                style={{ fontWeight: "700", color: "#22543d" }}
+                                style={{
+                                  fontFamily: FONTS.bold,
+                                  color: COLORS.statusSuccess,
+                                }}
                               >
                                 {req.payout_reference || "Sin referencia"}
                               </Text>
@@ -3280,15 +3660,6 @@ export default function AdminDashboardScreen() {
           </View>
         )}
       </ScrollView>
-
-      <View style={styles.footerContainer}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.replace("/")}
-        >
-          <Text style={styles.backButtonText}>Volver al Inicio</Text>
-        </TouchableOpacity>
-      </View>
 
       {/* MODAL DE CHAT DIRECTO DE SOPORTE CON NIÑERAS (ÍTEM #34 FASE 3) */}
       <DirectSupportChatModal
@@ -3313,7 +3684,12 @@ export default function AdminDashboardScreen() {
               <View style={styles.chatHeader}>
                 <View style={{ flex: 1, paddingRight: 8 }}>
                   <View style={styles.chatHeaderTitleRow}>
-                    <Text style={styles.chatModalName}>🛡️ Chat Operativo</Text>
+                    <ShieldCheck
+                      size={16}
+                      color={COLORS.brandPeachDark}
+                      strokeWidth={2.1}
+                    />
+                    <Text style={styles.chatModalName}>Chat Operativo</Text>
                     <View
                       style={[
                         styles.chatStatusPill,
@@ -3326,12 +3702,12 @@ export default function AdminDashboardScreen() {
                         style={[
                           styles.chatStatusPillText,
                           activeChatReq.payment_status === "held"
-                            ? { color: "#22543d" }
-                            : { color: "#9c4221" },
+                            ? { color: COLORS.statusSuccess }
+                            : { color: COLORS.brandPeachDark },
                         ]}
                       >
                         {activeChatReq.payment_status === "held"
-                          ? "🔒 Escrow"
+                          ? "Escrow"
                           : activeChatReq.status === "accepted"
                             ? "Aceptada"
                             : "Pendiente"}
@@ -3339,28 +3715,39 @@ export default function AdminDashboardScreen() {
                     </View>
                     {isOvernightTimeRange(activeChatReq.job_time) && (
                       <View style={styles.overnightPill}>
-                        <Text style={styles.overnightPillText}>
-                          🌙 Trasnoche
-                        </Text>
+                        <Moon
+                          size={10}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.overnightPillText}>Trasnoche</Text>
                       </View>
                     )}
                   </View>
 
                   <Text style={styles.chatContextActors}>
-                    👨‍👩‍👧 {activeChatReq.parent?.parent_name || "Familia"} ↔ 👩‍🍼{" "}
+                    {activeChatReq.parent?.parent_name || "Familia"} ↔{" "}
                     {activeChatReq.babysitter?.first_name || "Niñera"}
                   </Text>
                   <Text style={styles.chatContextShift}>
-                    📅 {activeChatReq.job_date || "Sin fecha"} • ⏰{" "}
-                    {activeChatReq.job_time || "Sin hora"} •{" "}
-                    <Text style={{ color: "#38a169", fontWeight: "600" }}>
-                      ● En vivo
+                    {activeChatReq.job_date || "Sin fecha"} ·{" "}
+                    {activeChatReq.job_time || "Sin hora"} ·{" "}
+                    <Text
+                      style={{
+                        color: COLORS.statusSuccess,
+                        fontFamily: FONTS.semiBold,
+                      }}
+                    >
+                      En vivo
                     </Text>
                   </Text>
                 </View>
 
-                <TouchableOpacity onPress={() => setIsChatOpen(false)}>
-                  <Text style={{ fontSize: 26, color: "#718096" }}>×</Text>
+                <TouchableOpacity
+                  style={styles.modalClosePill}
+                  onPress={() => setIsChatOpen(false)}
+                >
+                  <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
 
@@ -3374,8 +3761,13 @@ export default function AdminDashboardScreen() {
               >
                 {messages.length === 0 ? (
                   <View style={styles.chatEmptyBox}>
+                    <Eye
+                      size={22}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={1.9}
+                    />
                     <Text style={styles.chatEmptyTitle}>
-                      👀 Modo Observación Activo
+                      Modo observación activo
                     </Text>
                     <Text style={styles.chatEmptySub}>
                       Aún no hay mensajes entre familia y niñera en este turno.
@@ -3393,10 +3785,10 @@ export default function AdminDashboardScreen() {
                       msg.sender_id === activeChatReq.babysitter_id;
 
                     const senderLabel = isSupport
-                      ? "🛡️ Soporte MiBabysitter"
+                      ? "Soporte MiBabysitter"
                       : isBabysitter
-                        ? `👩‍🍼 ${activeChatReq.babysitter?.first_name || "Niñera"}`
-                        : `👨‍👩‍👧 ${activeChatReq.parent?.parent_name || "Familia"}`;
+                        ? `Niñera · ${activeChatReq.babysitter?.first_name || "Niñera"}`
+                        : `Familia · ${activeChatReq.parent?.parent_name || "Familia"}`;
 
                     const displayContent = isSupport
                       ? stripSupportPrefix(msg.content)
@@ -3435,10 +3827,10 @@ export default function AdminDashboardScreen() {
                             style={[
                               styles.senderTag,
                               isSupport
-                                ? { color: "#9c4221" }
+                                ? { color: COLORS.brandPeachDark }
                                 : isBabysitter
-                                  ? { color: "#553c9a" }
-                                  : { color: "#2b6cb0" },
+                                  ? { color: COLORS.statusSuccess }
+                                  : { color: COLORS.brandIndigo },
                             ]}
                           >
                             {senderLabel}
@@ -3456,33 +3848,22 @@ export default function AdminDashboardScreen() {
                                 }
                               >
                                 {msg._optimistic
-                                  ? "🕒"
-                                  : readByParent && readBySitter
+                                  ? "..."
+                                  : readByParent || readBySitter
                                     ? "✓✓"
-                                    : readByParent || readBySitter
-                                      ? "✓✓"
-                                      : "✓"}
+                                    : "✓"}
                               </Text>
                             )}
                           </View>
                         </View>
-                        <Text
-                          style={[
-                            styles.messageText,
-                            isSupport
-                              ? { color: "#744210" }
-                              : { color: "#1a202c" },
-                          ]}
-                        >
-                          {displayContent}
-                        </Text>
+                        <Text style={styles.messageText}>{displayContent}</Text>
                       </View>
                     );
                   })
                 )}
               </ScrollView>
 
-              {/* ESTADO DE LECTURA POR ACTOR + INDICADOR ESCRIBIENDO (#24 FASE 2) */}
+              {/* ESTADO DE LECTURA POR ACTOR + INDICADOR ESCRIBIENDO */}
               <View style={styles.readReceiptsStatusBar}>
                 <Text
                   style={[
@@ -3490,12 +3871,12 @@ export default function AdminDashboardScreen() {
                     participantReceipts.parent && styles.readReceiptItemRead,
                   ]}
                 >
-                  👨‍👩‍👧 Familia:{" "}
+                  Familia:{" "}
                   {participantReceipts.parent
-                    ? `✓✓ Visto ${formatMsgTime(participantReceipts.parent)}`
+                    ? `✓✓ ${formatMsgTime(participantReceipts.parent)}`
                     : "Sin leer"}
                 </Text>
-                <Text style={styles.readReceiptDivider}>•</Text>
+                <Text style={styles.readReceiptDivider}>·</Text>
                 <Text
                   style={[
                     styles.readReceiptItem,
@@ -3503,9 +3884,9 @@ export default function AdminDashboardScreen() {
                       styles.readReceiptItemRead,
                   ]}
                 >
-                  👩‍🍼 Niñera:{" "}
+                  Niñera:{" "}
                   {participantReceipts.babysitter
-                    ? `✓✓ Visto ${formatMsgTime(participantReceipts.babysitter)}`
+                    ? `✓✓ ${formatMsgTime(participantReceipts.babysitter)}`
                     : "Sin leer"}
                 </Text>
               </View>
@@ -3513,7 +3894,7 @@ export default function AdminDashboardScreen() {
               {Boolean(typingIndicatorText) && (
                 <View style={styles.typingIndicatorBar}>
                   <Text style={styles.typingIndicatorText}>
-                    ✍️ {typingIndicatorText}
+                    {typingIndicatorText}
                   </Text>
                 </View>
               )}
@@ -3537,12 +3918,13 @@ export default function AdminDashboardScreen() {
                 </ScrollView>
 
                 <View style={styles.notifyTargetRow}>
-                  <Text style={styles.notifyTargetLabel}>🔔 Notificar:</Text>
+                  <Bell size={12} color={COLORS.textMuted} strokeWidth={2} />
+                  <Text style={styles.notifyTargetLabel}>Notificar:</Text>
                   {(
                     [
-                      { key: "both", label: "👥 Ambos" },
-                      { key: "parent", label: "👨‍👩‍👧 Familia" },
-                      { key: "babysitter", label: "👩‍🍼 Niñera" },
+                      { key: "both", label: "Ambos" },
+                      { key: "parent", label: "Familia" },
+                      { key: "babysitter", label: "Niñera" },
                     ] as const
                   ).map((opt) => {
                     const selected = notifyTarget === opt.key;
@@ -3573,6 +3955,7 @@ export default function AdminDashboardScreen() {
                 <TextInput
                   style={styles.chatInput}
                   placeholder="Escribir como Soporte MiBabysitter..."
+                  placeholderTextColor={COLORS.textMuted}
                   value={newMessage}
                   onChangeText={handleAdminTextChange}
                   onSubmitEditing={sendAdminMessage}
@@ -3583,11 +3966,19 @@ export default function AdminDashboardScreen() {
                   style={styles.chatSendButton}
                   onPress={sendAdminMessage}
                   disabled={sendingMessage}
+                  activeOpacity={0.85}
                 >
                   {sendingMessage ? (
-                    <ActivityIndicator color="#fff" size="small" />
+                    <ActivityIndicator
+                      color={COLORS.textInverse}
+                      size="small"
+                    />
                   ) : (
-                    <Text style={styles.chatSendButtonText}>Enviar</Text>
+                    <Send
+                      size={17}
+                      color={COLORS.textInverse}
+                      strokeWidth={2}
+                    />
                   )}
                 </TouchableOpacity>
               </View>
@@ -3600,65 +3991,110 @@ export default function AdminDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  mainWrapper: { flex: 1, backgroundColor: "#f7fafc" },
+  mainWrapper: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
   container: {
     flexGrow: 1,
     alignItems: "center",
-    paddingTop: 24,
-    paddingBottom: 40,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 44,
   },
-  headerContainer: {
-    width: "100%",
-    maxWidth: 600,
-    paddingHorizontal: 24,
-    marginBottom: 20,
+  boldText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
   },
-  headerTitleRow: {
+  inlineHeaderRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 12,
+    alignItems: "center",
+    gap: 6,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#1a202c",
-    marginBottom: 4,
+  btnContentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
   },
-  subtitle: { fontSize: 15, color: "#718096" },
-  refreshBtn: {
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1,
-    borderColor: "#bee3f8",
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    marginTop: 4,
-  },
-  refreshBtnText: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#2b6cb0",
+  twoColRow: {
+    flexDirection: "row",
+    gap: 8,
   },
 
+  // CABECERA
+  headerContainer: {
+    flexDirection: "row",
+    width: "100%",
+    maxWidth: 620,
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 14,
+    gap: 8,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  refreshBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: RADII.pill,
+    ...SHADOWS.subtle,
+  },
+  refreshBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+  },
+  iconActionButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOWS.subtle,
+  },
+
+  // TABS PEGAJOSAS
+  stickyTabsWrapper: {
+    width: "100%",
+    alignItems: "center",
+    backgroundColor: COLORS.bgCanvas,
+    paddingVertical: 6,
+    marginBottom: 14,
+  },
   tabContainer: {
     flexDirection: "row",
-    backgroundColor: "#e2e8f0",
-    borderRadius: 8,
+    backgroundColor: COLORS.bgSubtle,
+    borderRadius: RADII.md,
     padding: 4,
-    marginBottom: 24,
     width: "100%",
-    maxWidth: 600,
-    alignSelf: "center",
+    maxWidth: 620,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
   },
   tab: {
     flex: 1,
     paddingVertical: 10,
     paddingHorizontal: 4,
     alignItems: "center",
-    borderRadius: 6,
+    borderRadius: RADII.sm,
   },
-  activeTab: { backgroundColor: "#fff", elevation: 2 },
+  activeTab: {
+    backgroundColor: COLORS.bgSurface,
+    ...SHADOWS.subtle,
+  },
   tabLabelRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -3667,7 +4103,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   tabUnreadDot: {
-    backgroundColor: "#e53e3e",
+    backgroundColor: COLORS.statusDanger,
     borderRadius: 10,
     minWidth: 18,
     paddingHorizontal: 5,
@@ -3676,26 +4112,172 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   tabUnreadDotText: {
-    color: "#ffffff",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
     fontSize: 10,
-    fontWeight: "bold",
   },
   tabText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#718096",
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
     textAlign: "center",
   },
-  activeTabText: { color: "#2b6cb0" },
+  activeTabText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandIndigo,
+  },
   contentArea: {
     width: "100%",
-    maxWidth: 600,
+    maxWidth: 620,
     alignItems: "center",
-    paddingHorizontal: 24,
   },
-  listContainer: { width: "100%", marginBottom: 32 },
+  listContainer: {
+    width: "100%",
+    marginBottom: 24,
+  },
 
-  // ESTILOS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #34)
+  // EMPTY STATE
+  emptyState: {
+    width: "100%",
+    alignItems: "center",
+    padding: 24,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    gap: 6,
+    marginBottom: 14,
+    ...SHADOWS.subtle,
+  },
+  emptyTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 15.5,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+  },
+  emptySub: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 19,
+  },
+
+  // ALERTAS
+  alertCard: {
+    width: "100%",
+    backgroundColor: COLORS.bgSurface,
+    padding: 18,
+    borderRadius: RADII.lg,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderLeftWidth: 4,
+    ...SHADOWS.card,
+  },
+  cardHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 10,
+  },
+  alertBadgeGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  statusPill: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  statusPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11,
+  },
+  overnightPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: RADII.pill,
+  },
+  overnightPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11,
+    color: COLORS.brandIndigo,
+  },
+  alertShiftTime: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+  },
+  alertMessage: {
+    fontFamily: FONTS.medium,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  participantsMiniBox: {
+    backgroundColor: COLORS.bgCanvas,
+    padding: 11,
+    borderRadius: RADII.md,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    gap: 3,
+  },
+  participantLine: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  chatBtnContentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    flexWrap: "wrap",
+  },
+  adminUnreadPill: {
+    backgroundColor: COLORS.statusDanger,
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  adminUnreadPillText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 10.5,
+  },
+  actionBtnDisabled: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.bgSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 11,
+    borderRadius: RADII.md,
+  },
+  actionBtnTextDisabled: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textMuted,
+    fontSize: 13,
+  },
+
+  // DIRECTORIO DE NIÑERAS (#30 + #34)
   supplyKpiRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -3704,145 +4286,158 @@ const styles = StyleSheet.create({
   },
   supplyKpiCard: {
     flex: 1,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1.5,
+    borderRadius: RADII.md,
+    padding: 13,
+    borderWidth: 1.25,
     alignItems: "center",
+    ...SHADOWS.subtle,
   },
   supplyKpiOperational: {
-    backgroundColor: "#f0fff4",
-    borderColor: "#c6f6d5",
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
   },
   supplyKpiIncomplete: {
-    backgroundColor: "#fffaf0",
-    borderColor: "#fbd38d",
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
   },
   supplyKpiTotal: {
-    backgroundColor: "#ebf8ff",
-    borderColor: "#bee3f8",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   supplyKpiSelected: {
-    borderColor: "#2b6cb0",
+    borderColor: COLORS.brandIndigo,
     borderWidth: 2,
   },
   supplyKpiLabel: {
+    fontFamily: FONTS.semiBold,
     fontSize: 12,
-    fontWeight: "700",
-    color: "#4a5568",
+    color: COLORS.textSecondary,
     marginBottom: 4,
   },
   supplyKpiValue: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
     fontSize: 22,
-    fontWeight: "bold",
   },
   supplyKpiMicro: {
+    fontFamily: FONTS.regular,
     fontSize: 10.5,
-    color: "#718096",
+    color: COLORS.textMuted,
     marginTop: 2,
     textAlign: "center",
   },
   testFilterBar: {
-    backgroundColor: "#edf2f7",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 8,
-    paddingVertical: 8,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingVertical: 9,
     paddingHorizontal: 12,
     marginBottom: 12,
   },
   testFilterBarActive: {
-    backgroundColor: "#ebf8ff",
-    borderColor: "#90cdf4",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   testFilterText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 12,
-    color: "#4a5568",
-    fontWeight: "600",
+    color: COLORS.textSecondary,
     textAlign: "center",
   },
   testFilterTextActive: {
-    color: "#2b6cb0",
+    color: COLORS.brandIndigo,
   },
   coverageCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 12,
-    padding: 14,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.lg,
+    padding: 15,
     marginBottom: 14,
+    ...SHADOWS.subtle,
   },
   coverageTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 8,
+    color: COLORS.textPrimary,
   },
   coverageChipsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
+    marginTop: 8,
   },
   coverageChip: {
     paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 16,
-    backgroundColor: "#ebf8ff",
+    paddingHorizontal: 11,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#bee3f8",
+    borderColor: COLORS.borderSubtle,
   },
   coverageChipEmpty: {
-    backgroundColor: "#fff5f5",
-    borderColor: "#fed7d7",
+    backgroundColor: COLORS.statusDangerSoft,
+    borderColor: COLORS.statusDangerBorder,
   },
   coverageChipActive: {
-    backgroundColor: "#3182ce",
-    borderColor: "#2b6cb0",
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
   },
   coverageChipText: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
     fontSize: 12,
-    fontWeight: "600",
-    color: "#2b6cb0",
+    color: COLORS.textPrimary,
   },
   coverageChipTextEmpty: {
-    color: "#c53030",
+    color: COLORS.statusDanger,
   },
   coverageChipTextActive: {
-    color: "#ffffff",
+    color: COLORS.textInverse,
   },
   shiftPill: {
     paddingVertical: 4,
     paddingHorizontal: 10,
-    borderRadius: 12,
-    backgroundColor: "#edf2f7",
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSubtle,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderColor: COLORS.borderSubtle,
   },
   shiftPillNight: {
-    backgroundColor: "#ebf8ff",
-    borderColor: "#90cdf4",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   shiftPillText: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
     fontSize: 11.5,
-    fontWeight: "600",
-    color: "#4a5568",
+    color: COLORS.textSecondary,
   },
   shiftPillTextNight: {
-    color: "#2b6cb0",
-    fontWeight: "700",
+    color: COLORS.brandIndigo,
+    fontFamily: FONTS.bold,
   },
   directoryFiltersBox: {
     marginBottom: 14,
-    gap: 8,
+    gap: 9,
+  },
+  searchWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 13,
   },
   searchInput: {
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    flex: 1,
+    fontFamily: FONTS.regular,
+    paddingVertical: 11,
     fontSize: 14,
-    color: "#2d3748",
+    color: COLORS.textPrimary,
   },
   filterPillsRow: {
     flexDirection: "row",
@@ -3852,45 +4447,46 @@ const styles = StyleSheet.create({
   filterPill: {
     paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 16,
-    backgroundColor: "#edf2f7",
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderColor: COLORS.borderSubtle,
   },
   filterPillAlert: {
-    backgroundColor: "#fff5f5",
-    borderColor: "#feb2b2",
+    backgroundColor: COLORS.statusDangerSoft,
+    borderColor: COLORS.statusDangerBorder,
   },
   filterPillActive: {
-    backgroundColor: "#2b6cb0",
-    borderColor: "#2b6cb0",
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
   },
   filterPillText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 12,
-    fontWeight: "600",
-    color: "#4a5568",
+    color: COLORS.textSecondary,
   },
   filterPillTextAlert: {
-    color: "#c53030",
-    fontWeight: "700",
+    color: COLORS.statusDanger,
+    fontFamily: FONTS.bold,
   },
   filterPillTextActive: {
-    color: "#ffffff",
+    color: COLORS.textInverse,
   },
   sitterCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 12,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
     padding: 16,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
     borderLeftWidth: 4,
+    ...SHADOWS.card,
   },
   sitterCardOperational: {
-    borderLeftColor: "#38a169",
+    borderLeftColor: COLORS.brandSage,
   },
   sitterCardIncomplete: {
-    borderLeftColor: "#d69e2e",
+    borderLeftColor: COLORS.brandPeach,
   },
   sitterHeaderRow: {
     flexDirection: "row",
@@ -3906,68 +4502,74 @@ const styles = StyleSheet.create({
     marginBottom: 3,
   },
   sitterName: {
+    fontFamily: FONTS.bold,
     fontSize: 16,
-    fontWeight: "bold",
-    color: "#1a202c",
+    color: COLORS.textPrimary,
   },
   adminTagPill: {
-    backgroundColor: "#edf2f7",
+    backgroundColor: COLORS.bgSubtle,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderColor: COLORS.borderSubtle,
     paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 8,
+    paddingHorizontal: 7,
+    borderRadius: RADII.pill,
   },
   adminTagText: {
+    fontFamily: FONTS.bold,
     fontSize: 10,
-    fontWeight: "bold",
-    color: "#4a5568",
+    color: COLORS.textSecondary,
+  },
+  sitterMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 5,
   },
   sitterSubMeta: {
+    fontFamily: FONTS.medium,
+    fontVariant: ["tabular-nums"],
     fontSize: 12.5,
-    color: "#4a5568",
-    fontWeight: "500",
+    color: COLORS.textSecondary,
   },
-  sitterStatusBadge: {
-    paddingVertical: 4,
-    paddingHorizontal: 9,
-    borderRadius: 12,
+  sitterMetaDot: {
+    color: COLORS.textMuted,
+    fontSize: 12,
   },
   sitterStatusOk: {
-    backgroundColor: "#c6f6d5",
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
   },
   sitterStatusWarn: {
-    backgroundColor: "#feebc8",
-  },
-  sitterStatusText: {
-    fontSize: 11.5,
-    fontWeight: "bold",
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
   },
   sitterDetailsBox: {
-    backgroundColor: "#f8fafc",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#edf2f7",
-    borderRadius: 8,
-    padding: 10,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 11,
     marginBottom: 10,
     gap: 3,
   },
   sitterDetailLine: {
+    fontFamily: FONTS.regular,
     fontSize: 12.5,
-    color: "#4a5568",
+    color: COLORS.textSecondary,
+    lineHeight: 18,
   },
   missingFieldsBox: {
-    backgroundColor: "#fffaf0",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#fbd38d",
-    borderRadius: 8,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
     padding: 10,
     marginBottom: 10,
   },
   missingFieldsTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#9c4221",
+    color: COLORS.brandPeachDark,
     marginBottom: 6,
   },
   missingChipsRow: {
@@ -3976,27 +4578,29 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   missingChip: {
-    backgroundColor: "#feebc8",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandPeachBorder,
     paddingVertical: 3,
     paddingHorizontal: 8,
-    borderRadius: 10,
+    borderRadius: RADII.pill,
   },
   missingChipText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 11.5,
-    fontWeight: "600",
-    color: "#744210",
+    color: COLORS.brandPeachDark,
   },
   supportPreviewBox: {
-    backgroundColor: "#fffaf0",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#f6e05e",
-    borderRadius: 8,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
     padding: 10,
     marginBottom: 10,
   },
   supportPreviewBoxUnread: {
-    backgroundColor: "#fff5f5",
-    borderColor: "#fc8181",
+    borderColor: COLORS.statusDanger,
+    backgroundColor: COLORS.statusDangerSoft,
   },
   supportPreviewHeaderRow: {
     flexDirection: "row",
@@ -4006,230 +4610,68 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   supportPreviewSender: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#975a16",
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.brandPeachDark,
   },
   supportPreviewTime: {
+    fontFamily: FONTS.regular,
     fontSize: 10.5,
-    color: "#718096",
+    color: COLORS.textMuted,
   },
   supportPreviewText: {
+    fontFamily: FONTS.regular,
     fontSize: 12.5,
-    color: "#2d3748",
+    color: COLORS.textPrimary,
     lineHeight: 17,
   },
   sitterActionsWrap: {
     gap: 8,
   },
-  actionBtnSupportChat: {
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1.5,
-    borderColor: "#3182ce",
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  actionBtnSupportChatText: {
-    color: "#2b6cb0",
-    fontWeight: "bold",
-    fontSize: 14,
-  },
 
-  alertCard: {
-    width: "100%",
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 16,
-    borderWidth: 2,
-  },
-  cardHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
-    marginBottom: 12,
-  },
-  alertBadgeGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  overnightPill: {
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1,
-    borderColor: "#90cdf4",
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-  },
-  overnightPillText: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#2b6cb0",
-  },
-  payoutHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  payoutAuditText: {
-    fontSize: 12,
-    color: "#4a5568",
-    marginBottom: 10,
-  },
-  badge: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-    fontSize: 12,
-    fontWeight: "bold",
-    overflow: "hidden",
-  },
-  participantsMiniBox: {
-    backgroundColor: "rgba(255,255,255,0.6)",
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-  },
-
-  actionBtnRed: {
-    backgroundColor: "#e53e3e",
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  actionBtnGreen: {
-    backgroundColor: "#38a169",
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  actionBtnYellow: {
-    backgroundColor: "#d69e2e",
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  actionBtnTeal: {
-    backgroundColor: "#319795",
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  actionBtnPurple: {
-    backgroundColor: "#805ad5",
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  chatBtnContentRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  adminUnreadPill: {
-    backgroundColor: "#e53e3e",
-    borderRadius: 10,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  adminUnreadPillText: {
-    color: "#ffffff",
-    fontSize: 11,
-    fontWeight: "bold",
-  },
-  actionBtnDisabled: {
-    backgroundColor: "#cbd5e0",
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  actionBtnText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-  actionBtnTextDark: { color: "#1a202c", fontWeight: "bold", fontSize: 14 },
-  actionBtnTextDisabled: { color: "#718096", fontWeight: "bold", fontSize: 13 },
-
-  breakdownToggleBtn: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    width: "100%",
-    backgroundColor: "#edf2f7",
-    borderWidth: 1,
-    borderColor: "#cbd5e0",
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    marginBottom: 12,
-  },
-  breakdownToggleText: { fontSize: 13, fontWeight: "bold", color: "#2b6cb0" },
-  breakdownToggleArrow: { fontSize: 12, fontWeight: "600", color: "#4a5568" },
-  breakdownCard: {
-    width: "100%",
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 12,
-  },
-  breakdownRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginVertical: 3,
-  },
-  breakdownLabel: { fontSize: 13, color: "#4a5568" },
-  breakdownValue: { fontSize: 13, fontWeight: "600", color: "#2d3748" },
-
+  // TESORERÍA Y ESCROW (#27 + #17)
   financeGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    marginBottom: 16,
+    marginBottom: 8,
   },
   financeBox: {
-    width: "48%",
-    backgroundColor: "#fff",
+    width: "48.5%",
+    backgroundColor: COLORS.bgSurface,
     padding: 14,
-    borderRadius: 12,
+    borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    marginBottom: 14,
+    borderColor: COLORS.borderSubtle,
+    marginBottom: 12,
+    ...SHADOWS.subtle,
   },
   financeLabel: {
-    fontSize: 13,
-    color: "#718096",
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
     marginBottom: 6,
-    fontWeight: "600",
   },
-  financeValue: { fontSize: 19, fontWeight: "bold", color: "#2d3748" },
+  financeValue: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 19,
+    color: COLORS.textPrimary,
+  },
   financeMicroNote: {
+    fontFamily: FONTS.regular,
     fontSize: 11,
-    color: "#718096",
-    marginTop: 6,
+    color: COLORS.textMuted,
+    marginTop: 5,
   },
-
-  // ESTILOS DE ESCROW INTERACTIVO Y DETALLE (#27)
   escrowKpiBox: {
-    backgroundColor: "#fffaf0",
-    borderColor: "#fbd38d",
-    borderWidth: 1.5,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+    borderWidth: 1.25,
   },
   escrowKpiBoxExpanded: {
-    borderColor: "#d69e2e",
+    borderColor: COLORS.brandPeach,
     borderWidth: 2,
-    backgroundColor: "#fffff0",
   },
   escrowKpiHeaderRow: {
     flexDirection: "row",
@@ -4237,31 +4679,38 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
-  escrowToggleHint: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#c05621",
+  escrowToggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
     marginBottom: 6,
   },
-  escrowCountNote: {
+  escrowToggleHint: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "600",
-    color: "#9c4221",
-    marginTop: 6,
+    color: COLORS.brandPeachDark,
+  },
+  escrowCountNote: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 11,
+    color: COLORS.brandPeachDark,
+    marginTop: 5,
   },
   escrowSplitNote: {
+    fontFamily: FONTS.regular,
+    fontVariant: ["tabular-nums"],
     fontSize: 10.5,
-    color: "#744210",
+    color: COLORS.textSecondary,
     marginTop: 3,
   },
   escrowSectionContainer: {
     width: "100%",
-    backgroundColor: "#fffaf0",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#fbd38d",
-    borderRadius: 12,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.lg,
     padding: 14,
-    marginBottom: 24,
+    marginBottom: 20,
   },
   escrowSectionHeader: {
     flexDirection: "row",
@@ -4270,35 +4719,37 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   escrowSectionTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#9c4221",
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.brandPeachDark,
   },
   escrowCloseLink: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#c05621",
+    color: COLORS.brandPeachDark,
   },
   escrowSummaryBar: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#feebc8",
-    borderRadius: 8,
-    padding: 10,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
+    padding: 11,
     marginBottom: 12,
     gap: 4,
   },
   escrowSummaryText: {
+    fontFamily: FONTS.regular,
+    fontVariant: ["tabular-nums"],
     fontSize: 12.5,
-    color: "#4a5568",
+    color: COLORS.textSecondary,
   },
   escrowCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 10,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.md,
     padding: 14,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
     borderLeftWidth: 4,
   },
   escrowCardTopRow: {
@@ -4312,35 +4763,38 @@ const styles = StyleSheet.create({
   escrowStatePill: {
     paddingVertical: 3,
     paddingHorizontal: 9,
-    borderRadius: 10,
+    borderRadius: RADII.pill,
   },
   escrowStatePillText: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "bold",
   },
   escrowShiftText: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
     fontSize: 12,
-    fontWeight: "600",
-    color: "#4a5568",
+    color: COLORS.textSecondary,
   },
   escrowActorsText: {
+    fontFamily: FONTS.regular,
     fontSize: 14,
-    color: "#2d3748",
-    marginBottom: 3,
+    color: COLORS.textPrimary,
+    marginBottom: 2,
   },
   escrowAddressText: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#718096",
+    color: COLORS.textMuted,
     marginBottom: 10,
   },
   escrowMoneyGrid: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f8fafc",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    paddingVertical: 8,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingVertical: 9,
     paddingHorizontal: 6,
     marginBottom: 10,
   },
@@ -4351,17 +4805,18 @@ const styles = StyleSheet.create({
   escrowMoneyDivider: {
     width: 1,
     height: 26,
-    backgroundColor: "#e2e8f0",
+    backgroundColor: COLORS.borderSubtle,
   },
   escrowMoneyLabel: {
+    fontFamily: FONTS.semiBold,
     fontSize: 10.5,
-    color: "#718096",
+    color: COLORS.textMuted,
     marginBottom: 2,
-    fontWeight: "600",
   },
   escrowMoneyValue: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
     fontSize: 13.5,
-    fontWeight: "bold",
   },
   escrowActionsWrap: {
     gap: 8,
@@ -4371,42 +4826,78 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   refundBtnOutline: {
-    backgroundColor: "#fff5f5",
-    borderWidth: 1,
-    borderColor: "#feb2b2",
-    paddingVertical: 10,
-    borderRadius: 8,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.statusDangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusDangerBorder,
+    paddingVertical: 11,
+    borderRadius: RADII.md,
   },
   refundBtnOutlineText: {
-    color: "#c53030",
-    fontWeight: "bold",
+    fontFamily: FONTS.bold,
+    color: COLORS.statusDanger,
     fontSize: 13,
   },
 
   sectionTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 17,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 14,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
+    marginBottom: 12,
+    marginTop: 4,
   },
   payoutCard: {
-    backgroundColor: "#fff",
-    padding: 16,
-    borderRadius: 12,
+    backgroundColor: COLORS.bgSurface,
+    padding: 18,
+    borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    marginBottom: 16,
+    borderColor: COLORS.borderSubtle,
+    marginBottom: 14,
+    ...SHADOWS.card,
+  },
+  payoutHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  payoutSitterName: {
+    fontFamily: FONTS.bold,
+    fontSize: 16,
+    color: COLORS.textPrimary,
+  },
+  payoutAmountHero: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 21,
+    color: COLORS.brandIndigo,
+    marginVertical: 6,
+  },
+  payoutMetaLine: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    marginBottom: 3,
+  },
+  payoutAuditText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginBottom: 12,
   },
 
-  // FICHA BANCARIA Y COMPROBANTE (#17 FASE 1)
+  // FICHA BANCARIA Y COMPROBANTE
   bankBox: {
-    backgroundColor: "#f0fff4",
+    backgroundColor: COLORS.brandSageSoft,
     borderWidth: 1,
-    borderColor: "#9ae6b4",
-    borderRadius: 10,
-    padding: 12,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    padding: 13,
     marginBottom: 12,
   },
   bankTitleRow: {
@@ -4417,179 +4908,215 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   bankBoxTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#22543d",
-    flex: 1,
+    color: COLORS.statusSuccess,
   },
   bankCopyBtn: {
-    backgroundColor: "#ffffff",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#68d391",
-    borderRadius: 8,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.sm,
     paddingVertical: 5,
     paddingHorizontal: 10,
   },
   bankCopyBtnCopied: {
-    backgroundColor: "#2f855a",
-    borderColor: "#2f855a",
+    backgroundColor: COLORS.brandSage,
+    borderColor: COLORS.brandSage,
   },
   bankCopyBtnText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#22543d",
+    color: COLORS.statusSuccess,
   },
   bankCopyBtnTextCopied: {
-    color: "#ffffff",
+    color: COLORS.textInverse,
   },
   bankDetailLine: {
+    fontFamily: FONTS.regular,
     fontSize: 12.5,
-    color: "#2d3748",
+    color: COLORS.textSecondary,
     marginBottom: 2,
   },
   bankDetailBold: {
-    fontWeight: "700",
-    color: "#1a202c",
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
+  },
+  bankDetailBoldTabular: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    color: COLORS.textPrimary,
   },
   bankBoxMissing: {
-    backgroundColor: "#fff5f5",
+    backgroundColor: COLORS.statusDangerSoft,
     borderWidth: 1,
-    borderColor: "#feb2b2",
-    borderRadius: 10,
-    padding: 12,
+    borderColor: COLORS.statusDangerBorder,
+    borderRadius: RADII.md,
+    padding: 13,
     marginBottom: 12,
   },
   bankBoxMissingTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#c53030",
-    marginBottom: 4,
+    color: COLORS.statusDanger,
   },
   bankBoxMissingSub: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#9b2c2c",
+    color: COLORS.textSecondary,
     lineHeight: 17,
+    marginTop: 4,
     marginBottom: 10,
   },
   missingBankActionsRow: {
     flexDirection: "row",
     gap: 8,
   },
+  breakdownToggleBtn: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    width: "100%",
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: RADII.md,
+    marginBottom: 12,
+  },
+  breakdownToggleText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.brandIndigo,
+  },
+  breakdownToggleArrow: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  breakdownCard: {
+    width: "100%",
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 12,
+    marginBottom: 12,
+  },
+  breakdownRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginVertical: 3,
+  },
+  breakdownLabel: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  breakdownValue: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
   payoutRefLabel: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: "#2d3748",
+    fontFamily: FONTS.semiBold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
     marginBottom: 6,
   },
   payoutRefInput: {
-    backgroundColor: "#f8fafc",
+    fontFamily: FONTS.regular,
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
     fontSize: 14,
-    color: "#1a202c",
-    marginBottom: 10,
-  },
-  payoutButton: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: "center",
+    color: COLORS.textPrimary,
+    marginBottom: 12,
   },
   payoutButtonDisabled: {
-    backgroundColor: "#a0aec0",
+    opacity: 0.5,
   },
-  payoutButtonText: { color: "#fff", fontWeight: "bold", fontSize: 15 },
 
   paidOutHistoryToggle: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#edf2f7",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 10,
-    paddingVertical: 10,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingVertical: 11,
     paddingHorizontal: 14,
     marginBottom: 10,
   },
   paidOutHistoryToggleText: {
+    fontFamily: FONTS.bold,
     fontSize: 13.5,
-    fontWeight: "bold",
-    color: "#2d3748",
+    color: COLORS.textPrimary,
   },
   paidOutHistoryCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#c6f6d5",
+    borderColor: COLORS.brandSageBorder,
     borderLeftWidth: 4,
-    borderLeftColor: "#38a169",
-    borderRadius: 10,
-    padding: 12,
+    borderLeftColor: COLORS.brandSage,
+    borderRadius: RADII.md,
+    padding: 13,
     marginBottom: 10,
   },
   paidOutHistoryName: {
+    fontFamily: FONTS.bold,
     fontSize: 14,
-    fontWeight: "bold",
-    color: "#1a202c",
+    color: COLORS.textPrimary,
   },
   paidOutHistoryAmount: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
     fontSize: 14,
-    fontWeight: "bold",
-    color: "#22543d",
+    color: COLORS.statusSuccess,
   },
   paidOutHistoryMeta: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#4a5568",
+    color: COLORS.textSecondary,
     marginTop: 3,
   },
 
-  emptyText: {
-    fontSize: 16,
-    color: "#a0aec0",
-    fontStyle: "italic",
-    textAlign: "center",
-    marginVertical: 20,
-  },
-
-  footerContainer: {
-    padding: 16,
-    backgroundColor: "#ffffff",
-    borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
-    alignItems: "center",
-    width: "100%",
-  },
-  backButton: {
-    backgroundColor: "#718096",
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    width: "100%",
-    maxWidth: 500,
-    alignItems: "center",
-  },
-  backButtonText: { color: "#ffffff", fontSize: 16, fontWeight: "bold" },
-
-  // ESTILOS DEL CHAT OPERATIVO ADMIN (3 ACTORES + CONCIERGE + RECIBOS)
+  // CHAT OPERATIVO ADMIN (3 ACTORES + CONCIERGE + RECIBOS)
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 12,
   },
-  chatModalContent: {
-    backgroundColor: "#ffffff",
+  modalClosePill: {
+    width: 32,
+    height: 32,
     borderRadius: 16,
+    backgroundColor: COLORS.bgSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatModalContent: {
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     width: "100%",
     maxWidth: 520,
     height: "88%",
-    display: "flex",
-    flexDirection: "column",
     overflow: "hidden",
+    ...SHADOWS.modal,
   },
   chatHeader: {
     flexDirection: "row",
@@ -4597,80 +5124,96 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     padding: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
-    backgroundColor: "#ffffff",
+    borderBottomColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
   },
   chatHeaderTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 7,
     flexWrap: "wrap",
   },
-  chatModalName: { fontSize: 17, fontWeight: "bold", color: "#1a202c" },
+  chatModalName: {
+    fontFamily: FONTS.bold,
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+  },
   chatStatusPill: {
     paddingVertical: 2,
     paddingHorizontal: 8,
-    borderRadius: 10,
+    borderRadius: RADII.pill,
   },
-  chatStatusEscrow: { backgroundColor: "#c6f6d5" },
-  chatStatusPending: { backgroundColor: "#feebc8" },
-  chatStatusPillText: { fontSize: 11, fontWeight: "bold" },
+  chatStatusEscrow: {
+    backgroundColor: COLORS.brandSageSoft,
+  },
+  chatStatusPending: {
+    backgroundColor: COLORS.brandPeachSoft,
+  },
+  chatStatusPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11,
+  },
   chatContextActors: {
+    fontFamily: FONTS.semiBold,
     fontSize: 13,
-    fontWeight: "600",
-    color: "#2d3748",
+    color: COLORS.textPrimary,
     marginTop: 4,
   },
   chatContextShift: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#718096",
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
-  chatScroll: { flex: 1, backgroundColor: "#f7fafc" },
+  chatScroll: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
   chatEmptyBox: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 12,
-    padding: 16,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 18,
     marginTop: 12,
     alignItems: "center",
+    gap: 6,
   },
   chatEmptyTitle: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 4,
+    fontFamily: FONTS.bold,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
   },
   chatEmptySub: {
+    fontFamily: FONTS.regular,
     fontSize: 13,
-    color: "#718096",
+    color: COLORS.textSecondary,
     textAlign: "center",
-    lineHeight: 18,
+    lineHeight: 19,
   },
   messageBubble: {
     maxWidth: "85%",
-    padding: 11,
-    borderRadius: 12,
+    padding: 12,
+    borderRadius: RADII.lg,
     marginBottom: 10,
     borderWidth: 1,
   },
   messageSupport: {
     alignSelf: "flex-end",
-    backgroundColor: "#fffaf0",
-    borderColor: "#d69e2e",
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeach,
     borderBottomRightRadius: 4,
   },
   messageParent: {
     alignSelf: "flex-start",
-    backgroundColor: "#ebf8ff",
-    borderColor: "#bee3f8",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
     borderBottomLeftRadius: 4,
   },
   messageSitter: {
     alignSelf: "flex-start",
-    backgroundColor: "#faf5ff",
-    borderColor: "#d6bcfa",
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
     borderBottomLeftRadius: 4,
   },
   msgHeaderRow: {
@@ -4686,24 +5229,30 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   senderTag: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "bold",
   },
   msgTimeText: {
+    fontFamily: FONTS.regular,
     fontSize: 10,
-    color: "#718096",
+    color: COLORS.textMuted,
   },
   adminCheckSent: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    color: "#975a16",
-    fontWeight: "bold",
+    color: COLORS.brandPeachDark,
   },
   adminCheckRead: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    color: "#2b6cb0",
-    fontWeight: "bold",
+    color: COLORS.statusSuccess,
   },
-  messageText: { fontSize: 14, lineHeight: 20 },
+  messageText: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: COLORS.textPrimary,
+  },
 
   readReceiptsStatusBar: {
     flexDirection: "row",
@@ -4711,62 +5260,62 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     flexWrap: "wrap",
     gap: 8,
-    paddingVertical: 6,
+    paddingVertical: 7,
     paddingHorizontal: 12,
-    backgroundColor: "#edf2f7",
+    backgroundColor: COLORS.bgSubtle,
     borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
+    borderTopColor: COLORS.borderSubtle,
   },
   readReceiptItem: {
+    fontFamily: FONTS.semiBold,
     fontSize: 11,
-    color: "#718096",
-    fontWeight: "600",
+    color: COLORS.textMuted,
   },
   readReceiptItemRead: {
-    color: "#2b6cb0",
+    color: COLORS.brandIndigo,
   },
   readReceiptDivider: {
     fontSize: 11,
-    color: "#a0aec0",
+    color: COLORS.textMuted,
   },
   typingIndicatorBar: {
     paddingHorizontal: 14,
-    paddingVertical: 5,
-    backgroundColor: "#f7fafc",
+    paddingVertical: 6,
+    backgroundColor: COLORS.bgCanvas,
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
+    borderTopColor: COLORS.borderSubtle,
   },
   typingIndicatorText: {
+    fontFamily: FONTS.medium,
     fontSize: 12,
     fontStyle: "italic",
-    color: "#805ad5",
-    fontWeight: "600",
+    color: COLORS.brandIndigo,
   },
 
   conciergeBar: {
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
-    backgroundColor: "#f8fafc",
-    paddingTop: 8,
-    paddingBottom: 6,
+    borderTopColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgCanvas,
+    paddingTop: 9,
+    paddingBottom: 7,
     paddingHorizontal: 12,
   },
   conciergeScroll: {
-    gap: 8,
+    gap: 7,
     paddingBottom: 8,
   },
   conciergeChip: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 16,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.pill,
     paddingVertical: 5,
     paddingHorizontal: 11,
   },
   conciergeChipText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 12,
-    fontWeight: "600",
-    color: "#2d3748",
+    color: COLORS.textPrimary,
   },
   notifyTargetRow: {
     flexDirection: "row",
@@ -4775,58 +5324,60 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   notifyTargetLabel: {
+    fontFamily: FONTS.semiBold,
     fontSize: 11,
-    fontWeight: "600",
-    color: "#718096",
+    color: COLORS.textMuted,
   },
   notifyPill: {
     paddingVertical: 3,
     paddingHorizontal: 9,
-    borderRadius: 12,
-    backgroundColor: "#edf2f7",
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderColor: COLORS.borderSubtle,
   },
   notifyPillActive: {
-    backgroundColor: "#fefcbf",
-    borderColor: "#d69e2e",
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeach,
   },
   notifyPillText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 11,
-    fontWeight: "600",
-    color: "#4a5568",
+    color: COLORS.textSecondary,
   },
   notifyPillTextActive: {
-    color: "#975a16",
-    fontWeight: "bold",
+    color: COLORS.brandPeachDark,
+    fontFamily: FONTS.bold,
   },
 
   chatInputRow: {
     flexDirection: "row",
     alignItems: "flex-end",
-    padding: 10,
+    padding: 11,
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
-    backgroundColor: "#ffffff",
+    borderTopColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
+    gap: 8,
   },
   chatInput: {
     flex: 1,
+    fontFamily: FONTS.regular,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 18,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.lg,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 10,
     fontSize: 14,
     maxHeight: 96,
-    backgroundColor: "#f8fafc",
-    marginRight: 8,
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.bgCanvas,
   },
   chatSendButton: {
-    backgroundColor: "#d69e2e",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.brandIndigo,
     justifyContent: "center",
-    borderRadius: 18,
+    alignItems: "center",
   },
-  chatSendButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
 });
