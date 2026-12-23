@@ -1,9 +1,22 @@
+import BrandLogo from "@/components/BrandLogo";
 import GoogleSignInButton, {
   consumeGoogleRawNonce,
   consumePendingGoogleRole,
 } from "@/components/GoogleSignInButton";
+import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { supabase } from "@/utils/supabase";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Heart,
+  Home,
+  LogOut,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -486,7 +499,7 @@ export default function LoginScreen() {
 
       setRescueCooldown(60);
       showAlert(
-        "Código reenviado 📩",
+        "Código reenviado",
         `Enviamos un nuevo código de 6 dígitos a ${rescueEmail}.`,
       );
     } catch (err: any) {
@@ -518,11 +531,14 @@ export default function LoginScreen() {
 
   if (checkingSession) {
     return (
-      <View style={[styles.container, { alignItems: "center" }]}>
-        <ActivityIndicator size="large" color="#3182ce" />
-        <Text style={{ marginTop: 12, color: "#718096", fontSize: 15 }}>
-          Verificando tu sesión...
-        </Text>
+      <View style={styles.checkingContainer}>
+        <BrandLogo variant="stacked" size={52} />
+        <ActivityIndicator
+          size="large"
+          color={COLORS.brandIndigo}
+          style={{ marginTop: 20 }}
+        />
+        <Text style={styles.checkingText}>Verificando tu sesión...</Text>
       </View>
     );
   }
@@ -535,21 +551,29 @@ export default function LoginScreen() {
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
-      style={{ flex: 1, backgroundColor: "#fff" }}
+      style={styles.pageBg}
       keyboardShouldPersistTaps="handled"
     >
-      <View style={styles.container}>
+      <View style={styles.card}>
+        <View style={styles.brandHeader}>
+          <BrandLogo
+            variant="stacked"
+            size={48}
+            subtitle="Confianza y cuidado en casa"
+          />
+        </View>
+
         {needsRoleSelection ? (
           <View style={styles.roleSelectionBox}>
-            <Text style={styles.title}>
+            <Text style={styles.sectionTitle}>
               ¡Hola
               {googleUserDisplayName
                 ? `, ${googleUserDisplayName.split(" ")[0]}`
                 : ""}
-              ! 👋
+              !
             </Text>
-            <Text style={styles.subtitle}>
-              Para terminar de crear tu cuenta, dinos cómo quieres usar
+            <Text style={styles.sectionSubtitle}>
+              Para terminar de crear tu cuenta, elige cómo quieres usar
               MiBabysitter.cl:
             </Text>
 
@@ -557,38 +581,46 @@ export default function LoginScreen() {
               style={[styles.roleCard, styles.roleCardParent]}
               onPress={() => handleSelectRole("parent")}
               disabled={savingRole}
+              activeOpacity={0.85}
             >
-              <Text style={styles.roleCardEmoji}>👨‍👩‍👧</Text>
+              <View style={[styles.roleIconCircle, styles.roleIconParent]}>
+                <Home size={22} color={COLORS.brandIndigo} strokeWidth={1.8} />
+              </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.roleCardTitle}>Busco una Niñera</Text>
                 <Text style={styles.roleCardDesc}>
-                  Quiero encontrar y reservar niñeras de confianza para mi
-                  familia.
+                  Encuentra y reserva niñeras verificadas con pago protegido
+                  para tu familia.
                 </Text>
               </View>
+              <ChevronRight size={18} color={COLORS.textMuted} />
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.roleCard, styles.roleCardSitter]}
               onPress={() => handleSelectRole("babysitter")}
               disabled={savingRole}
+              activeOpacity={0.85}
             >
-              <Text style={styles.roleCardEmoji}>👩‍🍼</Text>
+              <View style={[styles.roleIconCircle, styles.roleIconSitter]}>
+                <Heart size={22} color={COLORS.brandSage} strokeWidth={1.8} />
+              </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.roleCardTitle}>
                   Quiero trabajar como Niñera
                 </Text>
                 <Text style={styles.roleCardDesc}>
-                  Quiero publicar mi disponibilidad, tarifa por hora y recibir
-                  turnos.
+                  Publica tu disponibilidad, define tu tarifa por hora y recibe
+                  turnos seguros.
                 </Text>
               </View>
+              <ChevronRight size={18} color={COLORS.textMuted} />
             </TouchableOpacity>
 
             {savingRole && (
               <ActivityIndicator
                 size="small"
-                color="#3182ce"
+                color={COLORS.brandIndigo}
                 style={{ marginTop: 12 }}
               />
             )}
@@ -603,140 +635,189 @@ export default function LoginScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        ) : (
-          <>
-            <Text style={styles.title}>¡Bienvenido! 👋</Text>
-            <Text style={styles.subtitle}>Inicia sesión para continuar</Text>
+        ) : isAdminTester ? (
+          <View style={styles.adminFastSwitchContainer}>
+            <View style={styles.adminPill}>
+              <ShieldCheck
+                size={14}
+                color={COLORS.brandPeachDark}
+                strokeWidth={2}
+              />
+              <Text style={styles.adminPillText}>
+                Modo Operaciones · Super Admin
+              </Text>
+            </View>
 
-            {isAdminTester ? (
-              <View style={styles.adminFastSwitchContainer}>
-                <Text style={styles.adminFastSwitchTitle}>
-                  Modo Pruebas Activado
-                </Text>
-                <Text style={styles.adminFastSwitchSub}>
-                  Elige la vista a la que quieres entrar:
-                </Text>
+            <Text style={styles.sectionTitle}>Elige tu panel</Text>
+            <Text style={styles.sectionSubtitle}>
+              Accede directamente a cualquiera de las vistas de la plataforma:
+            </Text>
 
-                <TouchableOpacity
-                  style={[
-                    styles.button,
-                    { backgroundColor: "#38a169", marginBottom: 12 },
-                  ]}
-                  onPress={() => navigateWithPendingRequest("/parent")}
-                >
-                  <Text style={styles.buttonText}>👨‍👩‍👧 Entrar como PADRE</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.button,
-                    { backgroundColor: "#805ad5", marginBottom: 12 },
-                  ]}
-                  onPress={() => navigateWithPendingRequest("/babysitter")}
-                >
-                  <Text style={styles.buttonText}>👩‍🍼 Entrar como NIÑERA</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.button,
-                    { backgroundColor: "#dd6b20", marginBottom: 16 },
-                  ]}
-                  onPress={() => navigateWithPendingRequest("/admin")}
-                >
-                  <Text style={styles.buttonText}>
-                    🗼 Entrar a TORRE DE CONTROL
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.switchAccountBtn}
-                  onPress={handleSignOut}
-                >
-                  <Text style={styles.switchAccountText}>Cerrar Sesión</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <>
-                <GoogleSignInButton
-                  mode="signin"
-                  disabled={loading}
-                  onError={(msg: string) => showAlert("Error con Google", msg)}
+            <TouchableOpacity
+              style={[BUTTON_STYLES.primary, styles.adminPrimaryBtn]}
+              onPress={() => navigateWithPendingRequest("/admin")}
+              activeOpacity={0.85}
+            >
+              <View style={styles.btnContentRow}>
+                <ShieldCheck
+                  size={18}
+                  color={COLORS.textInverse}
+                  strokeWidth={1.8}
                 />
+                <Text style={BUTTON_STYLES.primaryText}>
+                  Entrar a Torre de Control
+                </Text>
+              </View>
+            </TouchableOpacity>
 
-                <View style={styles.dividerRow}>
-                  <View style={styles.dividerLine} />
-                  <Text style={styles.dividerText}>
-                    o ingresa con tu correo
-                  </Text>
-                  <View style={styles.dividerLine} />
-                </View>
-
-                <View style={styles.inputContainer}>
-                  <Text style={styles.label}>Correo electrónico</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="ejemplo@correo.com"
-                    value={email}
-                    onChangeText={setEmail}
-                    autoCapitalize="none"
-                    keyboardType="email-address"
+            <TouchableOpacity
+              style={[BUTTON_STYLES.secondary, styles.adminSecondaryBtn]}
+              onPress={() => navigateWithPendingRequest("/parent")}
+              activeOpacity={0.85}
+            >
+              <View style={styles.adminSecondaryInner}>
+                <View style={[styles.miniIconBadge, styles.roleIconParent]}>
+                  <Home
+                    size={16}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={1.8}
                   />
-
-                  <Text style={styles.label}>Contraseña</Text>
-                  <View style={styles.passwordWrapper}>
-                    <TextInput
-                      style={styles.passwordInput}
-                      placeholder="••••••••"
-                      value={password}
-                      onChangeText={setPassword}
-                      secureTextEntry={!showPassword}
-                    />
-                    <TouchableOpacity
-                      style={styles.eyeButton}
-                      onPress={() => setShowPassword(!showPassword)}
-                    >
-                      <Text style={styles.eyeIcon}>
-                        {showPassword ? "🙈" : "👁️"}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={() => router.push("/forgot-password" as any)}
-                    style={styles.forgotPasswordButton}
-                  >
-                    <Text style={styles.forgotPasswordText}>
-                      ¿Olvidaste tu contraseña?
-                    </Text>
-                  </TouchableOpacity>
                 </View>
+                <Text style={BUTTON_STYLES.secondaryText}>
+                  Entrar como Familia
+                </Text>
+              </View>
+              <ChevronRight size={17} color={COLORS.textMuted} />
+            </TouchableOpacity>
 
+            <TouchableOpacity
+              style={[BUTTON_STYLES.secondary, styles.adminSecondaryBtn]}
+              onPress={() => navigateWithPendingRequest("/babysitter")}
+              activeOpacity={0.85}
+            >
+              <View style={styles.adminSecondaryInner}>
+                <View style={[styles.miniIconBadge, styles.roleIconSitter]}>
+                  <Heart size={16} color={COLORS.brandSage} strokeWidth={1.8} />
+                </View>
+                <Text style={BUTTON_STYLES.secondaryText}>
+                  Entrar como Niñera
+                </Text>
+              </View>
+              <ChevronRight size={17} color={COLORS.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.signOutLinkBtn}
+              onPress={handleSignOut}
+            >
+              <LogOut
+                size={15}
+                color={COLORS.textSecondary}
+                strokeWidth={1.8}
+              />
+              <Text style={styles.switchAccountText}>Cerrar sesión</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.formSection}>
+            <Text style={styles.sectionTitle}>Te damos la bienvenida</Text>
+            <Text style={styles.sectionSubtitle}>
+              Inicia sesión para gestionar tus reservas o turnos.
+            </Text>
+
+            <GoogleSignInButton
+              mode="signin"
+              disabled={loading}
+              onError={(msg: string) => showAlert("Error con Google", msg)}
+            />
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>o ingresa con tu correo</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Correo electrónico</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="ejemplo@correo.com"
+                placeholderTextColor={COLORS.textMuted}
+                value={email}
+                onChangeText={setEmail}
+                autoCapitalize="none"
+                keyboardType="email-address"
+              />
+
+              <Text style={styles.label}>Contraseña</Text>
+              <View style={styles.passwordWrapper}>
+                <TextInput
+                  style={styles.passwordInput}
+                  placeholder="••••••••"
+                  placeholderTextColor={COLORS.textMuted}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                />
                 <TouchableOpacity
-                  style={styles.button}
-                  onPress={handleLogin}
-                  disabled={loading}
+                  style={styles.eyeButton}
+                  onPress={() => setShowPassword(!showPassword)}
+                  accessibilityLabel={
+                    showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
+                  }
                 >
-                  {loading ? (
-                    <ActivityIndicator color="#fff" />
+                  {showPassword ? (
+                    <EyeOff
+                      size={19}
+                      color={COLORS.textSecondary}
+                      strokeWidth={1.8}
+                    />
                   ) : (
-                    <Text style={styles.buttonText}>Iniciar Sesión</Text>
+                    <Eye
+                      size={19}
+                      color={COLORS.textSecondary}
+                      strokeWidth={1.8}
+                    />
                   )}
                 </TouchableOpacity>
+              </View>
 
-                <View style={styles.registerContainer}>
-                  <Text style={styles.registerText}>
-                    ¿No tienes una cuenta?{" "}
-                  </Text>
-                  <TouchableOpacity onPress={() => router.push("/register")}>
-                    <Text style={styles.registerLink}>Regístrate</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
-          </>
+              <TouchableOpacity
+                onPress={() => router.push("/forgot-password" as any)}
+                style={styles.forgotPasswordButton}
+              >
+                <Text style={styles.forgotPasswordText}>
+                  ¿Olvidaste tu contraseña?
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={[BUTTON_STYLES.primary, loading && { opacity: 0.7 }]}
+              onPress={handleLogin}
+              disabled={loading}
+              activeOpacity={0.85}
+            >
+              {loading ? (
+                <ActivityIndicator color={COLORS.textInverse} />
+              ) : (
+                <Text style={BUTTON_STYLES.primaryText}>Iniciar sesión</Text>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.registerContainer}>
+              <Text style={styles.registerText}>¿Aún no tienes cuenta? </Text>
+              <TouchableOpacity onPress={() => router.push("/register")}>
+                <Text style={styles.registerLink}>Crear cuenta</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         )}
       </View>
+
+      <Text style={styles.footerBrandNote}>
+        MiBabysitter.cl · Privacidad escalonada y pago en custodia
+      </Text>
 
       {/* Modal rescate de verificación OTP cuando el usuario cerró el registro antes de confirmar */}
       <Modal
@@ -747,19 +828,21 @@ export default function LoginScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalEmoji}>📩</Text>
+            <View style={styles.modalIconCircle}>
+              <Mail size={26} color={COLORS.brandIndigo} strokeWidth={1.8} />
+            </View>
             <Text style={styles.modalTitle}>Verifica tu correo</Text>
             <Text style={styles.modalDesc}>
               Tu cuenta con{" "}
-              <Text style={{ fontWeight: "700" }}>{rescueEmail}</Text> aún no
+              <Text style={styles.modalDescBold}>{rescueEmail}</Text> aún no
               está verificada. Ingresa el código de 6 dígitos que enviamos a tu
-              correo o solicita uno nuevo:
+              bandeja o solicita uno nuevo:
             </Text>
 
             <TextInput
               style={styles.otpInput}
               placeholder="000000"
-              placeholderTextColor="#cbd5e0"
+              placeholderTextColor={COLORS.borderStrong}
               value={rescueOtpCode}
               onChangeText={(txt) =>
                 setRescueOtpCode(txt.replace(/\D/g, "").slice(0, 6))
@@ -772,19 +855,21 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={[
-                styles.button,
+                BUTTON_STYLES.primary,
                 { width: "100%" },
                 (verifyingRescueOtp || rescueOtpCode.length < 6) && {
-                  opacity: 0.65,
+                  opacity: 0.6,
                 },
               ]}
               onPress={handleVerifyRescueOtp}
               disabled={verifyingRescueOtp || rescueOtpCode.length < 6}
             >
               {verifyingRescueOtp ? (
-                <ActivityIndicator color="#fff" />
+                <ActivityIndicator color={COLORS.textInverse} />
               ) : (
-                <Text style={styles.buttonText}>Confirmar y entrar</Text>
+                <Text style={BUTTON_STYLES.primaryText}>
+                  Confirmar y entrar
+                </Text>
               )}
             </TouchableOpacity>
 
@@ -794,13 +879,20 @@ export default function LoginScreen() {
               disabled={rescueCooldown > 0 || resendingRescueOtp}
             >
               {resendingRescueOtp ? (
-                <ActivityIndicator size="small" color="#3182ce" />
+                <ActivityIndicator size="small" color={COLORS.brandIndigo} />
               ) : (
-                <Text style={styles.modalSecondaryText}>
-                  {rescueCooldown > 0
-                    ? `Reenviar código en ${rescueCooldown}s`
-                    : "🔄 Reenviar código de 6 dígitos"}
-                </Text>
+                <View style={styles.resendRow}>
+                  <RefreshCw
+                    size={14}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={2}
+                  />
+                  <Text style={styles.modalSecondaryText}>
+                    {rescueCooldown > 0
+                      ? `Reenviar código en ${rescueCooldown}s`
+                      : "Reenviar código de 6 dígitos"}
+                  </Text>
+                </View>
               )}
             </TouchableOpacity>
 
@@ -818,149 +910,284 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
+  pageBg: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 18,
+    paddingVertical: 32,
   },
-  container: {
+  checkingContainer: {
     flex: 1,
     justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: COLORS.bgCanvas,
     padding: 24,
-    backgroundColor: "#fff",
-    maxWidth: 500,
-    alignSelf: "center",
+  },
+  checkingText: {
+    marginTop: 12,
+    fontFamily: FONTS.medium,
+    color: COLORS.textSecondary,
+    fontSize: 14.5,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 440,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    ...SHADOWS.card,
+  },
+  brandHeader: {
+    alignItems: "center",
+    marginBottom: 22,
+    paddingBottom: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.bgSubtle,
+  },
+  formSection: {
     width: "100%",
   },
-  title: {
-    fontSize: 32,
-    fontWeight: "bold",
-    color: "#1a202c",
-    marginBottom: 8,
+  sectionTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 22,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+    letterSpacing: -0.3,
+    marginBottom: 6,
   },
-  subtitle: { fontSize: 16, color: "#718096", marginBottom: 28 },
+  sectionSubtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    marginBottom: 22,
+  },
   dividerRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 20,
+    marginBottom: 18,
     gap: 12,
   },
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: "#e2e8f0",
+    backgroundColor: COLORS.borderSubtle,
   },
   dividerText: {
-    fontSize: 13,
-    color: "#a0aec0",
-    fontWeight: "500",
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: COLORS.textMuted,
   },
-  inputContainer: { marginBottom: 24 },
-  label: { fontSize: 14, fontWeight: "600", color: "#4a5568", marginBottom: 8 },
+  inputContainer: {
+    marginBottom: 20,
+  },
+  label: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginBottom: 7,
+  },
   input: {
+    fontFamily: FONTS.regular,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-    marginBottom: 16,
-    backgroundColor: "#f7fafc",
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+    marginBottom: 14,
+    backgroundColor: COLORS.bgCanvas,
   },
   passwordWrapper: {
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    backgroundColor: "#f7fafc",
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgCanvas,
     marginBottom: 8,
   },
-  passwordInput: { flex: 1, padding: 12, fontSize: 16 },
-  eyeButton: { padding: 12 },
-  eyeIcon: { fontSize: 20 },
-  forgotPasswordButton: { alignSelf: "flex-end", marginBottom: 8 },
-  forgotPasswordText: { color: "#3182ce", fontSize: 14, fontWeight: "600" },
-  button: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 14,
-    borderRadius: 8,
-    alignItems: "center",
+  passwordInput: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
-  buttonText: { color: "#ffffff", fontSize: 16, fontWeight: "600" },
+  eyeButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  forgotPasswordButton: {
+    alignSelf: "flex-end",
+    marginTop: 2,
+  },
+  forgotPasswordText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.brandIndigo,
+    fontSize: 13,
+  },
   registerContainer: {
     flexDirection: "row",
     justifyContent: "center",
-    marginTop: 24,
+    alignItems: "center",
+    marginTop: 20,
   },
-  registerText: { color: "#4a5568", fontSize: 15 },
-  registerLink: { color: "#3182ce", fontSize: 15, fontWeight: "bold" },
-  adminFastSwitchContainer: {
-    backgroundColor: "#f8fafc",
-    padding: 24,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-  },
-  adminFastSwitchTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 8,
-    textAlign: "center",
-  },
-  adminFastSwitchSub: {
+  registerText: {
+    fontFamily: FONTS.regular,
+    color: COLORS.textSecondary,
     fontSize: 14,
-    color: "#718096",
-    marginBottom: 24,
+  },
+  registerLink: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandIndigo,
+    fontSize: 14,
+  },
+  footerBrandNote: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginTop: 18,
     textAlign: "center",
   },
+
+  // Fast-Switch Admin
+  adminFastSwitchContainer: {
+    width: "100%",
+    alignItems: "center",
+  },
+  adminPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginBottom: 14,
+  },
+  adminPillText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.brandPeachDark,
+  },
+  adminPrimaryBtn: {
+    width: "100%",
+    marginBottom: 10,
+  },
+  btnContentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  adminSecondaryBtn: {
+    width: "100%",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
+    paddingVertical: 12,
+  },
+  adminSecondaryInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  miniIconBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  signOutLinkBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 12,
+    paddingVertical: 8,
+  },
+
+  // Selección de rol Google
   roleSelectionBox: {
     width: "100%",
   },
   roleCard: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 18,
-    borderRadius: 12,
+    padding: 16,
+    borderRadius: RADII.lg,
     borderWidth: 1.5,
-    marginBottom: 14,
+    marginBottom: 12,
     gap: 14,
   },
   roleCardParent: {
-    backgroundColor: "#f0fff4",
-    borderColor: "#9ae6b4",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   roleCardSitter: {
-    backgroundColor: "#faf5ff",
-    borderColor: "#d6bcfa",
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
   },
-  roleCardEmoji: {
-    fontSize: 32,
+  roleIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  roleIconParent: {
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+  },
+  roleIconSitter: {
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
   },
   roleCardTitle: {
-    fontSize: 17,
-    fontWeight: "bold",
-    color: "#1a202c",
-    marginBottom: 4,
+    fontFamily: FONTS.bold,
+    fontSize: 16,
+    color: COLORS.textPrimary,
+    marginBottom: 3,
   },
   roleCardDesc: {
+    fontFamily: FONTS.regular,
     fontSize: 13,
-    color: "#4a5568",
+    color: COLORS.textSecondary,
     lineHeight: 18,
   },
   switchAccountBtn: {
-    marginTop: 12,
+    marginTop: 10,
     alignItems: "center",
     paddingVertical: 8,
   },
   switchAccountText: {
-    color: "#718096",
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textSecondary,
+    fontSize: 13.5,
     textDecorationLine: "underline",
   },
+
+  // Modal rescate OTP
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -968,57 +1195,79 @@ const styles = StyleSheet.create({
   modalCard: {
     width: "100%",
     maxWidth: 400,
-    backgroundColor: "#fff",
-    borderRadius: 14,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     padding: 24,
     alignItems: "center",
+    ...SHADOWS.modal,
   },
-  modalEmoji: {
-    fontSize: 36,
-    marginBottom: 8,
+  modalIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
   },
   modalTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 20,
-    fontWeight: "bold",
-    color: "#1a202c",
+    color: COLORS.textPrimary,
     marginBottom: 8,
   },
   modalDesc: {
+    fontFamily: FONTS.regular,
     fontSize: 14,
-    color: "#4a5568",
+    color: COLORS.textSecondary,
     textAlign: "center",
     lineHeight: 20,
     marginBottom: 16,
   },
+  modalDescBold: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
+  },
   otpInput: {
     width: "100%",
-    height: 54,
-    backgroundColor: "#f7fafc",
+    height: 56,
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1.5,
-    borderColor: "#3182ce",
-    borderRadius: 10,
+    borderColor: COLORS.brandIndigo,
+    borderRadius: RADII.md,
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
     fontSize: 26,
-    fontWeight: "bold",
     letterSpacing: 10,
     textAlign: "center",
-    color: "#1a202c",
+    color: COLORS.textPrimary,
     marginBottom: 16,
   },
   modalSecondaryBtn: {
     marginTop: 14,
     paddingVertical: 6,
   },
+  resendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   modalSecondaryText: {
-    color: "#3182ce",
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: FONTS.semiBold,
+    color: COLORS.brandIndigo,
+    fontSize: 13.5,
   },
   modalCancelBtn: {
     marginTop: 8,
     paddingVertical: 6,
   },
   modalCancelText: {
-    color: "#718096",
+    fontFamily: FONTS.medium,
+    color: COLORS.textMuted,
     fontSize: 13,
     textDecorationLine: "underline",
   },

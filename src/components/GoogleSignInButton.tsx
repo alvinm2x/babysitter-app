@@ -1,3 +1,4 @@
+import { COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import React, { useState } from "react";
 import {
   ActivityIndicator,
@@ -158,10 +159,11 @@ export default function GoogleSignInButton({
         ]}
         onPress={handlePress}
         disabled={disabled || redirecting}
+        activeOpacity={0.85}
       >
         {redirecting ? (
           <View style={styles.inner}>
-            <ActivityIndicator size="small" color="#3182ce" />
+            <ActivityIndicator size="small" color={COLORS.brandIndigo} />
             <Text style={styles.buttonText}>Abriendo Google...</Text>
           </View>
         ) : (
@@ -178,25 +180,20 @@ export default function GoogleSignInButton({
 const styles = StyleSheet.create({
   wrapper: {
     width: "100%",
-    maxWidth: 400,
     alignSelf: "center",
     marginBottom: 16,
   },
   button: {
     width: "100%",
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#dadce0",
-    borderRadius: 8,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
     paddingVertical: 12,
     paddingHorizontal: 16,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
+    ...SHADOWS.subtle,
   },
   buttonDisabled: {
     opacity: 0.6,
@@ -208,8 +205,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   buttonText: {
-    color: "#3c4043",
-    fontSize: 15,
-    fontWeight: "600",
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textPrimary,
+    fontSize: 14.5,
   },
 });

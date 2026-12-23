@@ -1,10 +1,14 @@
+import BrandLogo from "@/components/BrandLogo";
+import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { supabase } from "@/utils/supabase";
 import { useRouter } from "expo-router";
+import { Eye, EyeOff, KeyRound } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -100,103 +104,180 @@ export default function UpdatePasswordScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Nueva Contraseña 🔑</Text>
-      <Text style={styles.subtitle}>
-        Ingresa tu nueva contraseña para tu cuenta de Babysitter.
-      </Text>
+    <ScrollView
+      contentContainerStyle={styles.scrollContent}
+      style={styles.pageBg}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.card}>
+        <View style={styles.brandHeader}>
+          <BrandLogo variant="horizontal" size={32} />
+        </View>
 
-      <Text style={styles.label}>Nueva contraseña</Text>
-      <View style={styles.passwordWrapper}>
+        <View style={styles.iconCircle}>
+          <KeyRound size={24} color={COLORS.brandIndigo} strokeWidth={1.8} />
+        </View>
+
+        <Text style={styles.title}>Nueva contraseña</Text>
+        <Text style={styles.subtitle}>
+          Ingresa una nueva contraseña para tu cuenta de MiBabysitter.cl.
+        </Text>
+
+        <Text style={styles.label}>Nueva contraseña</Text>
+        <View style={styles.passwordWrapper}>
+          <TextInput
+            style={styles.passwordInput}
+            placeholder="Mínimo 6 caracteres"
+            placeholderTextColor={COLORS.textMuted}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+          />
+          <TouchableOpacity
+            style={styles.eyeButton}
+            onPress={() => setShowPassword(!showPassword)}
+            accessibilityLabel={
+              showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
+            }
+          >
+            {showPassword ? (
+              <EyeOff
+                size={19}
+                color={COLORS.textSecondary}
+                strokeWidth={1.8}
+              />
+            ) : (
+              <Eye size={19} color={COLORS.textSecondary} strokeWidth={1.8} />
+            )}
+          </TouchableOpacity>
+        </View>
+
+        <Text style={styles.label}>Confirma la contraseña</Text>
         <TextInput
-          style={styles.passwordInput}
-          placeholder="••••••••"
-          value={password}
-          onChangeText={setPassword}
+          style={styles.input}
+          placeholder="Repite tu contraseña"
+          placeholderTextColor={COLORS.textMuted}
+          value={confirmPassword}
+          onChangeText={setConfirmPassword}
           secureTextEntry={!showPassword}
         />
+
         <TouchableOpacity
-          style={styles.eyeButton}
-          onPress={() => setShowPassword(!showPassword)}
+          style={[
+            BUTTON_STYLES.primary,
+            { width: "100%", marginTop: 6 },
+            loading && { opacity: 0.7 },
+          ]}
+          onPress={handleUpdatePassword}
+          disabled={loading}
+          activeOpacity={0.85}
         >
-          <Text style={styles.eyeIcon}>{showPassword ? "🙈" : "👁️"}</Text>
+          {loading ? (
+            <ActivityIndicator color={COLORS.textInverse} />
+          ) : (
+            <Text style={BUTTON_STYLES.primaryText}>Actualizar contraseña</Text>
+          )}
         </TouchableOpacity>
       </View>
-
-      <Text style={styles.label}>Confirma la contraseña</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="••••••••"
-        value={confirmPassword}
-        onChangeText={setConfirmPassword}
-        secureTextEntry={!showPassword}
-      />
-
-      <TouchableOpacity
-        style={styles.button}
-        onPress={handleUpdatePassword}
-        disabled={loading}
-      >
-        {loading ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.buttonText}>Actualizar Contraseña</Text>
-        )}
-      </TouchableOpacity>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  pageBg: {
     flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: "center",
-    padding: 24,
-    backgroundColor: "#fff",
-    maxWidth: 500,
-    alignSelf: "center",
+    alignItems: "center",
+    paddingHorizontal: 18,
+    paddingVertical: 32,
+  },
+  card: {
     width: "100%",
+    maxWidth: 440,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    ...SHADOWS.card,
+  },
+  brandHeader: {
+    alignItems: "center",
+    marginBottom: 20,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.bgSubtle,
+  },
+  iconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+    marginBottom: 14,
   },
   title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#1a202c",
+    fontFamily: FONTS.bold,
+    fontSize: 22,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+    letterSpacing: -0.3,
     marginBottom: 8,
   },
   subtitle: {
-    fontSize: 15,
-    color: "#718096",
-    marginBottom: 24,
-    lineHeight: 22,
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    marginBottom: 22,
+    lineHeight: 20,
   },
-  label: { fontSize: 14, fontWeight: "600", color: "#4a5568", marginBottom: 8 },
+  label: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginBottom: 7,
+  },
   input: {
+    fontFamily: FONTS.regular,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-    marginBottom: 20,
-    backgroundColor: "#f7fafc",
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+    marginBottom: 16,
+    backgroundColor: COLORS.bgCanvas,
   },
   passwordWrapper: {
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    backgroundColor: "#f7fafc",
-    marginBottom: 16,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgCanvas,
+    marginBottom: 14,
   },
-  passwordInput: { flex: 1, padding: 12, fontSize: 16 },
-  eyeButton: { padding: 12 },
-  eyeIcon: { fontSize: 20 },
-  button: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 10,
+  passwordInput: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
-  buttonText: { color: "#ffffff", fontSize: 16, fontWeight: "600" },
+  eyeButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
 });

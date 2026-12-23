@@ -1,6 +1,9 @@
+import BrandLogo from "@/components/BrandLogo";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
+import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { supabase } from "@/utils/supabase";
 import { Link, useRouter } from "expo-router";
+import { Eye, EyeOff, Heart, Home, ShieldCheck } from "lucide-react-native";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -111,7 +114,7 @@ export default function RegisterScreen() {
 
       showAlert(
         "¡Cuenta creada!",
-        `Registrado como ${role === "babysitter" ? "Babysitter" : "Familia"}`,
+        `Registrado como ${role === "babysitter" ? "Niñera" : "Familia"}`,
       );
 
       if (role === "babysitter") {
@@ -129,49 +132,65 @@ export default function RegisterScreen() {
     }
   };
 
+  const isParent = role === "parent";
+
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
-      style={{ flex: 1, backgroundColor: "#F7F9FC" }}
+      style={styles.pageBg}
+      keyboardShouldPersistTaps="handled"
     >
-      <View style={styles.container}>
-        <Text style={styles.title}>Crear Cuenta 👶</Text>
+      <View style={styles.card}>
+        <View style={styles.brandHeader}>
+          <BrandLogo variant="horizontal" size={34} />
+        </View>
+
+        <Text style={styles.title}>Crear cuenta</Text>
         <Text style={styles.subtitle}>
-          Selecciona tu perfil e ingresa tus datos
+          Selecciona tu perfil e ingresa tus datos para comenzar.
         </Text>
 
         <View style={styles.roleContainer}>
           <TouchableOpacity
             style={[
               styles.roleButton,
-              role === "parent" && styles.roleButtonActive,
+              isParent && styles.roleButtonParentActive,
             ]}
             onPress={() => setRole("parent")}
+            activeOpacity={0.85}
           >
+            <Home
+              size={18}
+              color={isParent ? COLORS.brandIndigo : COLORS.textSecondary}
+              strokeWidth={1.9}
+            />
             <Text
-              style={[
-                styles.roleText,
-                role === "parent" && styles.roleTextActive,
-              ]}
+              style={[styles.roleText, isParent && styles.roleTextParentActive]}
             >
-              🏡 Familia
+              Familia
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[
               styles.roleButton,
-              role === "babysitter" && styles.roleButtonActive,
+              !isParent && styles.roleButtonSitterActive,
             ]}
             onPress={() => setRole("babysitter")}
+            activeOpacity={0.85}
           >
+            <Heart
+              size={18}
+              color={!isParent ? COLORS.brandSageDark : COLORS.textSecondary}
+              strokeWidth={1.9}
+            />
             <Text
               style={[
                 styles.roleText,
-                role === "babysitter" && styles.roleTextActive,
+                !isParent && styles.roleTextSitterActive,
               ]}
             >
-              🍼 Babysitter
+              Niñera
             </Text>
           </TouchableOpacity>
         </View>
@@ -189,173 +208,299 @@ export default function RegisterScreen() {
           <View style={styles.dividerLine} />
         </View>
 
-        <TextInput
-          style={styles.input}
-          placeholder="Nombre completo"
-          value={fullName}
-          onChangeText={setFullName}
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder="Correo electrónico"
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-        />
-
-        <View style={styles.passwordWrapper}>
+        <View style={styles.fieldsWrap}>
+          <Text style={styles.label}>Nombre completo</Text>
           <TextInput
-            style={styles.passwordInput}
-            placeholder="Contraseña"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
+            style={styles.input}
+            placeholder="Ej: Camila Pérez"
+            placeholderTextColor={COLORS.textMuted}
+            value={fullName}
+            onChangeText={setFullName}
           />
-          <TouchableOpacity
-            style={styles.eyeButton}
-            onPress={() => setShowPassword(!showPassword)}
-          >
-            <Text style={styles.eyeIcon}>{showPassword ? "🙈" : "👁️"}</Text>
-          </TouchableOpacity>
-        </View>
 
-        <View style={styles.passwordWrapper}>
+          <Text style={styles.label}>Correo electrónico</Text>
           <TextInput
-            style={styles.passwordInput}
-            placeholder="Confirmar Contraseña"
-            value={confirmPassword}
-            onChangeText={setConfirmPassword}
-            secureTextEntry={!showConfirmPassword}
+            style={styles.input}
+            placeholder="ejemplo@correo.com"
+            placeholderTextColor={COLORS.textMuted}
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            keyboardType="email-address"
           />
-          <TouchableOpacity
-            style={styles.eyeButton}
-            onPress={() => setShowConfirmPassword(!showConfirmPassword)}
-          >
-            <Text style={styles.eyeIcon}>
-              {showConfirmPassword ? "🙈" : "👁️"}
-            </Text>
-          </TouchableOpacity>
+
+          <Text style={styles.label}>Contraseña</Text>
+          <View style={styles.passwordWrapper}>
+            <TextInput
+              style={styles.passwordInput}
+              placeholder="Mínimo 6 caracteres"
+              placeholderTextColor={COLORS.textMuted}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+            />
+            <TouchableOpacity
+              style={styles.eyeButton}
+              onPress={() => setShowPassword(!showPassword)}
+              accessibilityLabel={
+                showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
+              }
+            >
+              {showPassword ? (
+                <EyeOff
+                  size={19}
+                  color={COLORS.textSecondary}
+                  strokeWidth={1.8}
+                />
+              ) : (
+                <Eye size={19} color={COLORS.textSecondary} strokeWidth={1.8} />
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <Text style={styles.label}>Confirmar contraseña</Text>
+          <View style={styles.passwordWrapper}>
+            <TextInput
+              style={styles.passwordInput}
+              placeholder="Repite tu contraseña"
+              placeholderTextColor={COLORS.textMuted}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry={!showConfirmPassword}
+            />
+            <TouchableOpacity
+              style={styles.eyeButton}
+              onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+              accessibilityLabel={
+                showConfirmPassword
+                  ? "Ocultar confirmación"
+                  : "Mostrar confirmación"
+              }
+            >
+              {showConfirmPassword ? (
+                <EyeOff
+                  size={19}
+                  color={COLORS.textSecondary}
+                  strokeWidth={1.8}
+                />
+              ) : (
+                <Eye size={19} color={COLORS.textSecondary} strokeWidth={1.8} />
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
 
         <TouchableOpacity
-          style={styles.button}
+          style={[
+            BUTTON_STYLES.primary,
+            { width: "100%", marginTop: 6 },
+            loading && { opacity: 0.7 },
+          ]}
           onPress={handleRegister}
           disabled={loading}
+          activeOpacity={0.85}
         >
           {loading ? (
-            <ActivityIndicator color="#FFF" />
+            <ActivityIndicator color={COLORS.textInverse} />
           ) : (
-            <Text style={styles.buttonText}>Registrarse</Text>
+            <Text style={BUTTON_STYLES.primaryText}>Crear cuenta</Text>
           )}
         </TouchableOpacity>
 
-        <Link href="/" style={styles.link}>
-          ¿Ya tienes cuenta? Inicia sesión aquí
-        </Link>
+        <View style={styles.trustRow}>
+          <ShieldCheck size={15} color={COLORS.brandSage} strokeWidth={2} />
+          <Text style={styles.trustText}>
+            Privacidad escalonada y pago protegido en cada reserva.
+          </Text>
+        </View>
+
+        <View style={styles.loginLinkRow}>
+          <Text style={styles.loginLinkMuted}>¿Ya tienes cuenta? </Text>
+          <Link href="/" style={styles.link}>
+            Inicia sesión aquí
+          </Link>
+        </View>
       </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  pageBg: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
-  },
-  container: {
-    flex: 1,
-    justifyContent: "center",
     alignItems: "center",
-    padding: 24,
-    backgroundColor: "#F7F9FC",
+    paddingHorizontal: 18,
+    paddingVertical: 32,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 440,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingHorizontal: 24,
+    paddingVertical: 26,
+    ...SHADOWS.card,
+  },
+  brandHeader: {
+    alignItems: "center",
+    marginBottom: 18,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.bgSubtle,
   },
   title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#1A202C",
-    marginBottom: 8,
+    fontFamily: FONTS.bold,
+    fontSize: 22,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+    letterSpacing: -0.3,
+    marginBottom: 6,
   },
-  subtitle: { fontSize: 16, color: "#718096", marginBottom: 24 },
+  subtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    marginBottom: 20,
+  },
   roleContainer: {
     flexDirection: "row",
-    gap: 12,
-    marginBottom: 20,
+    gap: 10,
+    marginBottom: 18,
     width: "100%",
-    maxWidth: 400,
   },
   roleButton: {
     flex: 1,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: "#CBD5E0",
-    borderRadius: 8,
+    flexDirection: "row",
+    justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#FFF",
+    gap: 8,
+    paddingVertical: 12,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgCanvas,
   },
-  roleButtonActive: { backgroundColor: "#3182CE", borderColor: "#3182CE" },
-  roleText: { color: "#4A5568", fontWeight: "600" },
-  roleTextActive: { color: "#FFF" },
+  roleButtonParentActive: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigo,
+  },
+  roleButtonSitterActive: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSage,
+  },
+  roleText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 14.5,
+    color: COLORS.textSecondary,
+  },
+  roleTextParentActive: {
+    color: COLORS.brandIndigo,
+  },
+  roleTextSitterActive: {
+    color: COLORS.brandSageDark,
+  },
   dividerRow: {
     flexDirection: "row",
     alignItems: "center",
     width: "100%",
-    maxWidth: 400,
     marginBottom: 16,
     gap: 12,
   },
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: "#CBD5E0",
+    backgroundColor: COLORS.borderSubtle,
   },
   dividerText: {
-    fontSize: 13,
-    color: "#718096",
-    fontWeight: "500",
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: COLORS.textMuted,
+  },
+  fieldsWrap: {
+    width: "100%",
+    marginBottom: 10,
+  },
+  label: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginBottom: 6,
   },
   input: {
     width: "100%",
-    maxWidth: 400,
-    height: 48,
-    backgroundColor: "#FFF",
+    height: 46,
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 8,
-    paddingHorizontal: 16,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
     marginBottom: 12,
-    fontSize: 16,
+    fontFamily: FONTS.regular,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
   passwordWrapper: {
     width: "100%",
-    maxWidth: 400,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFF",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 8,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
     marginBottom: 12,
   },
-  passwordInput: { flex: 1, height: 48, paddingHorizontal: 16, fontSize: 16 },
-  eyeButton: { padding: 12 },
-  eyeIcon: { fontSize: 18 },
-  button: {
-    width: "100%",
-    maxWidth: 400,
-    height: 48,
-    backgroundColor: "#3182CE",
+  passwordInput: {
+    flex: 1,
+    height: 46,
+    paddingHorizontal: 14,
+    fontFamily: FONTS.regular,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+  },
+  eyeButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  trustRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    backgroundColor: COLORS.brandSageSoft,
+    borderRadius: RADII.sm,
+  },
+  trustText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: COLORS.statusSuccess,
+    flexShrink: 1,
+  },
+  loginLinkRow: {
+    flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    borderRadius: 8,
-    marginTop: 8,
+    marginTop: 18,
   },
-  buttonText: { color: "#FFF", fontSize: 16, fontWeight: "bold" },
-  link: {
-    marginTop: 20,
-    color: "#3182CE",
+  loginLinkMuted: {
+    fontFamily: FONTS.regular,
     fontSize: 14,
-    textDecorationLine: "underline",
+    color: COLORS.textSecondary,
+  },
+  link: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandIndigo,
+    fontSize: 14,
   },
 });

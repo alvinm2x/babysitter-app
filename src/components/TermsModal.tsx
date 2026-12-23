@@ -1,4 +1,7 @@
+import BrandLogo from "@/components/BrandLogo";
+import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
+import { X } from "lucide-react-native";
 import {
   Modal,
   ScrollView,
@@ -29,14 +32,23 @@ export default function TermsModal({
       <View style={styles.overlay}>
         <View style={styles.card}>
           <View style={styles.header}>
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <Text style={styles.title}>Términos, Pagos y Privacidad</Text>
-              <Text style={styles.version}>
-                MiBabysitter.cl · Versión {TERMS_VERSION} (Chile)
-              </Text>
+            <View style={styles.headerLeft}>
+              <View style={styles.logoBadge}>
+                <BrandLogo variant="icon" tone="onDark" size={22} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.title}>Términos, Pagos y Privacidad</Text>
+                <Text style={styles.version}>
+                  MiBabysitter.cl · Versión {TERMS_VERSION} (Chile)
+                </Text>
+              </View>
             </View>
-            <TouchableOpacity style={styles.closeIconBtn} onPress={onClose}>
-              <Text style={styles.closeIconText}>×</Text>
+            <TouchableOpacity
+              style={styles.closeIconBtn}
+              onPress={onClose}
+              accessibilityLabel="Cerrar términos"
+            >
+              <X size={18} color={COLORS.textInverse} strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
 
@@ -194,8 +206,12 @@ export default function TermsModal({
           </ScrollView>
 
           <View style={styles.footer}>
-            <TouchableOpacity style={styles.acceptBtn} onPress={onClose}>
-              <Text style={styles.acceptBtnText}>Entendido</Text>
+            <TouchableOpacity
+              style={BUTTON_STYLES.primary}
+              onPress={onClose}
+              activeOpacity={0.85}
+            >
+              <Text style={BUTTON_STYLES.primaryText}>Entendido</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -207,7 +223,7 @@ export default function TermsModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 16,
@@ -216,94 +232,96 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 520,
     maxHeight: "86%",
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.modal,
   },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#1A365D",
-    paddingHorizontal: 20,
-    paddingVertical: 16,
+    backgroundColor: COLORS.brandIndigoDark,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    gap: 12,
+  },
+  headerLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  logoBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   title: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#ffffff",
+    fontFamily: FONTS.bold,
+    fontSize: 17,
+    color: COLORS.textInverse,
+    letterSpacing: -0.2,
   },
   version: {
+    fontFamily: FONTS.medium,
     fontSize: 12,
-    color: "#CBD5E0",
+    color: "#CFD5EB",
     marginTop: 2,
   },
   closeIconBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "rgba(255,255,255,0.16)",
+    backgroundColor: "rgba(255,255,255,0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
-  closeIconText: {
-    color: "#ffffff",
-    fontSize: 22,
-    lineHeight: 24,
-    fontWeight: "bold",
-  },
   scroll: {
-    backgroundColor: "#F7FAF6",
+    backgroundColor: COLORS.bgCanvas,
   },
   scrollContent: {
-    padding: 18,
-    gap: 14,
+    padding: 16,
+    gap: 12,
   },
   section: {
-    backgroundColor: "#ffffff",
-    borderRadius: 10,
-    padding: 14,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.md,
+    padding: 15,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
   },
   sectionHighlight: {
-    borderColor: "#D69E2E",
+    borderColor: COLORS.brandPeach,
     borderWidth: 1.5,
-    backgroundColor: "#FFFAF0",
+    backgroundColor: COLORS.brandPeachSoft,
   },
   sectionTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 14.5,
-    fontWeight: "bold",
-    color: "#1A365D",
+    color: COLORS.brandIndigo,
     marginBottom: 8,
   },
   paragraph: {
-    fontSize: 13,
-    color: "#4A5568",
-    lineHeight: 19,
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 20,
     marginBottom: 6,
   },
   bold: {
-    fontWeight: "bold",
-    color: "#1A202C",
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
   },
   footer: {
     padding: 14,
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgSurface,
     borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
-  },
-  acceptBtn: {
-    backgroundColor: "#3182CE",
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: "center",
-  },
-  acceptBtnText: {
-    color: "#ffffff",
-    fontSize: 15,
-    fontWeight: "bold",
+    borderTopColor: COLORS.borderSubtle,
   },
 });
