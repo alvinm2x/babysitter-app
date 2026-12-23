@@ -1,5 +1,14 @@
+import BrandLogo from "@/components/BrandLogo";
+import { COLORS } from "@/theme/tokens";
+import { supabase } from "@/utils/supabase";
 import {
-  DarkTheme,
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  useFonts,
+} from "@expo-google-fonts/plus-jakarta-sans";
+import {
   DefaultTheme,
   Slot,
   ThemeProvider,
@@ -8,20 +17,31 @@ import {
 } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  StyleSheet,
-  View,
-  useColorScheme,
-} from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 
-import { supabase } from "@/utils/supabase";
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
-SplashScreen.preventAutoHideAsync();
+const BRAND_THEME = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: COLORS.brandIndigo,
+    background: COLORS.bgCanvas,
+    card: COLORS.bgSurface,
+    text: COLORS.textPrimary,
+    border: COLORS.borderSubtle,
+    notification: COLORS.brandPeach,
+  },
+};
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+  });
+
   const [session, setSession] = useState<any>(null);
 
   // ESTADO ATÓMICO: Garantiza que el rol y el admin se evalúen exactamente al mismo tiempo
@@ -112,11 +132,13 @@ export default function RootLayout() {
     return () => subscription.unsubscribe();
   }, []);
 
+  const isAppReady = authData.isLoaded && (fontsLoaded || Boolean(fontError));
+
   useEffect(() => {
-    if (authData.isLoaded) {
-      SplashScreen.hideAsync();
+    if (isAppReady) {
+      SplashScreen.hideAsync().catch(() => {});
     }
-  }, [authData.isLoaded]);
+  }, [isAppReady]);
 
   // Protección de rutas y redirecciones automáticas por rol
   useEffect(() => {
@@ -173,10 +195,15 @@ export default function RootLayout() {
   }, [session, authData, segments]);
 
   return (
-    <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-      {!authData.isLoaded ? (
+    <ThemeProvider value={BRAND_THEME}>
+      {!isAppReady ? (
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#3182CE" />
+          <BrandLogo variant="stacked" size={56} />
+          <ActivityIndicator
+            size="large"
+            color={COLORS.brandIndigo}
+            style={{ marginTop: 20 }}
+          />
         </View>
       ) : (
         <Slot />
@@ -190,5 +217,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    backgroundColor: COLORS.bgCanvas,
   },
 });
