@@ -1,4 +1,13 @@
+import { COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { supabase } from "@/utils/supabase";
+import {
+  MapPin,
+  MessageCircle,
+  Phone,
+  Send,
+  ShieldCheck,
+  X,
+} from "lucide-react-native";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -348,7 +357,6 @@ export default function DirectSupportChatModal({
       .single();
 
     if (createErr) {
-      // Fallback por si el otro actor creó el hilo en el mismo milisegundo
       const { data: raceRow, error: raceErr } = await supabase
         .from("support_threads")
         .select("id")
@@ -451,15 +459,15 @@ export default function DirectSupportChatModal({
 
   const adminTemplates = [
     {
-      label: "👋 Bienvenida",
+      label: "Bienvenida",
       text: `¡Hola ${firstName}! 👋 Te escribimos del equipo de Soporte MiBabysitter.cl. Bienvenida a la plataforma; si tienes cualquier duda sobre cómo funcionan los turnos o pagos, puedes respondernos por este mismo chat.`,
     },
     {
-      label: "📝 Completar perfil",
+      label: "Completar perfil",
       text: `¡Hola ${firstName}! 👋 Revisamos tu cuenta en MiBabysitter.cl y notamos que aún te falta completar: ${missingList}. Apenas lo guardes en tu pestaña Perfil quedarás visible para las familias de tu comuna.`,
     },
     {
-      label: "📅 Disponibilidad",
+      label: "Disponibilidad",
       text: `¡Hola ${firstName}! 👋 Tenemos familias buscando apoyo esta semana en tu zona. ¿Cómo estás de disponibilidad para recibir solicitudes?`,
     },
   ];
@@ -484,17 +492,26 @@ export default function DirectSupportChatModal({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <View style={styles.sheet}>
-          {/* Header institucional */}
+          {/* Header institucional Ruta C */}
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <View style={styles.headerBadgeRow}>
-                <Text style={styles.headerShieldBadge}>
-                  🛡️ Soporte MiBabysitter
-                </Text>
-                {target.statusLabel ? (
-                  <Text style={styles.headerStatusPill}>
-                    {target.statusLabel}
+                <View style={styles.headerShieldBadge}>
+                  <ShieldCheck
+                    size={12}
+                    color={COLORS.brandPeachDark}
+                    strokeWidth={2.1}
+                  />
+                  <Text style={styles.headerShieldBadgeText}>
+                    Soporte MiBabysitter
                   </Text>
+                </View>
+                {target.statusLabel ? (
+                  <View style={styles.headerStatusPill}>
+                    <Text style={styles.headerStatusPillText}>
+                      {target.statusLabel}
+                    </Text>
+                  </View>
                 ) : null}
               </View>
               <Text style={styles.headerTitle} numberOfLines={1}>
@@ -503,27 +520,52 @@ export default function DirectSupportChatModal({
                   : "Canal directo con el equipo"}
               </Text>
               {isAdminViewer ? (
-                <Text style={styles.headerSubtitle} numberOfLines={2}>
-                  {target.contactLabel ? `📞 ${target.contactLabel}` : ""}
-                  {target.contactLabel && target.communesLabel ? "  •  " : ""}
-                  {target.communesLabel ? `📍 ${target.communesLabel}` : ""}
-                </Text>
+                <View style={styles.headerMetaRow}>
+                  {target.contactLabel ? (
+                    <View style={styles.headerMetaItem}>
+                      <Phone
+                        size={11}
+                        color={COLORS.textMuted}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.headerSubtitle} numberOfLines={1}>
+                        {target.contactLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {target.communesLabel ? (
+                    <View style={styles.headerMetaItem}>
+                      <MapPin
+                        size={11}
+                        color={COLORS.textMuted}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.headerSubtitle} numberOfLines={1}>
+                        {target.communesLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
               ) : (
                 <Text style={styles.headerSubtitle}>
-                  Canal directo con el equipo de MiBabysitter.cl
+                  Atención directa del equipo de MiBabysitter.cl
                 </Text>
               )}
             </View>
 
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Text style={styles.closeBtnText}>✕</Text>
+            <TouchableOpacity
+              style={styles.closeBtn}
+              onPress={onClose}
+              accessibilityLabel="Cerrar chat de soporte"
+            >
+              <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
 
           {/* Plantillas rápidas editables (solo Admin) */}
           {isAdminViewer && (
             <View style={styles.templatesBar}>
-              <Text style={styles.templatesLabel}>Plantillas rápidas:</Text>
+              <Text style={styles.templatesLabel}>Plantillas rápidas</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -534,6 +576,7 @@ export default function DirectSupportChatModal({
                     key={tpl.label}
                     style={styles.templateChip}
                     onPress={() => setDraft(tpl.text)}
+                    activeOpacity={0.8}
                   >
                     <Text style={styles.templateChipText}>{tpl.label}</Text>
                   </TouchableOpacity>
@@ -551,12 +594,20 @@ export default function DirectSupportChatModal({
           >
             {loading ? (
               <View style={styles.centerBox}>
-                <ActivityIndicator size="large" color="#3182CE" />
-                <Text style={styles.emptySub}>Cargando conversación...</Text>
+                <ActivityIndicator size="large" color={COLORS.brandIndigo} />
+                <Text style={[styles.emptySub, { marginTop: 10 }]}>
+                  Cargando conversación...
+                </Text>
               </View>
             ) : messages.length === 0 ? (
               <View style={styles.centerBox}>
-                <Text style={{ fontSize: 34, marginBottom: 8 }}>💬</Text>
+                <View style={styles.emptyIconCircle}>
+                  <MessageCircle
+                    size={26}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={1.8}
+                  />
+                </View>
                 <Text style={styles.emptyTitle}>
                   {isAdminViewer
                     ? `Aún no hay mensajes con ${firstName}`
@@ -606,13 +657,20 @@ export default function DirectSupportChatModal({
                             : isMine
                               ? styles.userMineBubble
                               : styles.userPeerBubble,
-                          msg.optimistic && { opacity: 0.7 },
+                          msg.optimistic && { opacity: 0.72 },
                         ]}
                       >
                         {isSupportMsg && (
-                          <Text style={styles.supportSenderTag}>
-                            🛡️ Soporte MiBabysitter
-                          </Text>
+                          <View style={styles.supportSenderTagRow}>
+                            <ShieldCheck
+                              size={12}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2.1}
+                            />
+                            <Text style={styles.supportSenderTag}>
+                              Soporte MiBabysitter
+                            </Text>
+                          </View>
                         )}
 
                         <Text
@@ -630,6 +688,7 @@ export default function DirectSupportChatModal({
                           <Text
                             style={[
                               styles.bubbleTime,
+                              isSupportMsg && styles.supportBubbleTime,
                               !isSupportMsg &&
                                 isMine &&
                                 styles.userMineBubbleTime,
@@ -642,10 +701,13 @@ export default function DirectSupportChatModal({
                               style={[
                                 styles.readTick,
                                 !isSupportMsg && styles.userMineReadTick,
-                                readByPeer && styles.readTickSeen,
+                                readByPeer &&
+                                  (isSupportMsg
+                                    ? styles.readTickSeenOnLight
+                                    : styles.readTickSeenOnDark),
                               ]}
                             >
-                              {msg.optimistic ? "⏳" : readByPeer ? "✓✓" : "✓"}
+                              {msg.optimistic ? "..." : readByPeer ? "✓✓" : "✓"}
                             </Text>
                           )}
                         </View>
@@ -666,6 +728,7 @@ export default function DirectSupportChatModal({
                   ? `Escribir mensaje oficial a ${firstName}...`
                   : "Escribe tu mensaje para Soporte..."
               }
+              placeholderTextColor={COLORS.textMuted}
               value={draft}
               onChangeText={setDraft}
               multiline
@@ -679,11 +742,13 @@ export default function DirectSupportChatModal({
               ]}
               onPress={handleSend}
               disabled={!draft.trim() || sending || !currentUserId}
+              activeOpacity={0.85}
+              accessibilityLabel="Enviar mensaje"
             >
               {sending ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={COLORS.textInverse} size="small" />
               ) : (
-                <Text style={styles.sendBtnText}>Enviar</Text>
+                <Send size={17} color={COLORS.textInverse} strokeWidth={2} />
               )}
             </TouchableOpacity>
           </View>
@@ -696,107 +761,129 @@ export default function DirectSupportChatModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#F7FAF6",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    backgroundColor: COLORS.bgCanvas,
+    borderTopLeftRadius: RADII.xl,
+    borderTopRightRadius: RADII.xl,
     height: "84%",
     maxWidth: 640,
     width: "100%",
     alignSelf: "center",
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.modal,
   },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.bgSurface,
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
+    borderBottomColor: COLORS.borderSubtle,
     gap: 12,
   },
   headerBadgeRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    marginBottom: 4,
+    gap: 7,
+    marginBottom: 5,
     flexWrap: "wrap",
   },
   headerShieldBadge: {
-    backgroundColor: "#FFFAF0",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#D69E2E",
-    color: "#975A16",
+    borderColor: COLORS.brandPeachBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+  },
+  headerShieldBadgeText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandPeachDark,
     fontSize: 11,
-    fontWeight: "700",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
   },
   headerStatusPill: {
-    backgroundColor: "#EBF8FF",
-    color: "#2B6CB0",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+  },
+  headerStatusPillText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.brandIndigo,
     fontSize: 11,
-    fontWeight: "600",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: "bold",
-    color: "#1A202C",
+    fontFamily: FONTS.bold,
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
+  },
+  headerMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+    marginTop: 3,
+  },
+  headerMetaItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    maxWidth: "100%",
   },
   headerSubtitle: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#718096",
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   closeBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#EDF2F7",
+    backgroundColor: COLORS.bgSubtle,
     justifyContent: "center",
     alignItems: "center",
   },
-  closeBtnText: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#4A5568",
-  },
+
   templatesBar: {
-    backgroundColor: "#FFFAF0",
+    backgroundColor: COLORS.brandPeachSoft,
     borderBottomWidth: 1,
-    borderBottomColor: "#FBD38D",
+    borderBottomColor: COLORS.brandPeachBorder,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
   },
   templatesLabel: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "700",
-    color: "#975A16",
+    color: COLORS.brandPeachDark,
     marginBottom: 6,
   },
   templateChip: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#D69E2E",
-    borderRadius: 999,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.pill,
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
   templateChipText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 12,
-    fontWeight: "600",
-    color: "#744210",
+    color: COLORS.brandPeachDark,
   },
+
   messagesArea: {
     flex: 1,
   },
@@ -811,31 +898,45 @@ const styles = StyleSheet.create({
     paddingVertical: 40,
     paddingHorizontal: 24,
   },
+  emptyIconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
   emptyTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 16,
-    fontWeight: "700",
-    color: "#2D3748",
+    color: COLORS.textPrimary,
     textAlign: "center",
     marginBottom: 6,
   },
   emptySub: {
-    fontSize: 13,
-    color: "#718096",
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
     textAlign: "center",
     lineHeight: 19,
   },
   dateSeparator: {
     alignSelf: "center",
-    backgroundColor: "#E2E8F0",
-    paddingHorizontal: 10,
+    backgroundColor: COLORS.bgSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingHorizontal: 11,
     paddingVertical: 3,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     marginVertical: 8,
   },
   dateSeparatorText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 11,
-    fontWeight: "600",
-    color: "#4A5568",
+    color: COLORS.textSecondary,
   },
   bubbleRow: {
     flexDirection: "row",
@@ -849,36 +950,44 @@ const styles = StyleSheet.create({
   },
   bubble: {
     maxWidth: "82%",
-    borderRadius: 14,
+    borderRadius: RADII.lg,
     paddingHorizontal: 13,
-    paddingVertical: 9,
+    paddingVertical: 10,
   },
   supportBubble: {
-    backgroundColor: "#FFFAF0",
-    borderWidth: 1.5,
-    borderColor: "#D69E2E",
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1.25,
+    borderColor: COLORS.brandPeach,
   },
   userMineBubble: {
-    backgroundColor: "#3182CE",
+    backgroundColor: COLORS.brandIndigo,
+    borderBottomRightRadius: 4,
   },
   userPeerBubble: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: COLORS.borderSubtle,
+    borderBottomLeftRadius: 4,
   },
-  supportSenderTag: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#975A16",
+  supportSenderTagRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     marginBottom: 4,
   },
+  supportSenderTag: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.brandPeachDark,
+  },
   bubbleText: {
+    fontFamily: FONTS.regular,
     fontSize: 14,
-    color: "#1A202C",
+    color: COLORS.textPrimary,
     lineHeight: 20,
   },
   userMineBubbleText: {
-    color: "#FFFFFF",
+    color: COLORS.textInverse,
   },
   bubbleMetaRow: {
     flexDirection: "row",
@@ -888,59 +997,63 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   bubbleTime: {
-    fontSize: 11,
-    color: "#718096",
+    fontFamily: FONTS.regular,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+  },
+  supportBubbleTime: {
+    color: COLORS.brandPeachDark,
   },
   userMineBubbleTime: {
-    color: "#EBF8FF",
+    color: "#CFD5EB",
   },
   readTick: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "700",
-    color: "#718096",
+    color: COLORS.brandPeachDark,
   },
   userMineReadTick: {
-    color: "#BEE3F8",
+    color: "#CFD5EB",
   },
-  readTickSeen: {
-    color: "#2B6CB0",
+  readTickSeenOnLight: {
+    color: COLORS.brandSageDark,
   },
+  readTickSeenOnDark: {
+    color: "#7AC1AE",
+  },
+
   composerRow: {
     flexDirection: "row",
     alignItems: "flex-end",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.bgSurface,
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
+    borderTopColor: COLORS.borderSubtle,
     padding: 12,
-    gap: 10,
+    gap: 9,
   },
   input: {
     flex: 1,
     minHeight: 42,
     maxHeight: 110,
-    backgroundColor: "#F7FAFC",
+    fontFamily: FONTS.regular,
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#CBD5E0",
-    borderRadius: 12,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.lg,
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 14,
-    color: "#1A202C",
+    color: COLORS.textPrimary,
   },
   sendBtn: {
-    backgroundColor: "#3182CE",
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.brandIndigo,
     justifyContent: "center",
     alignItems: "center",
   },
   sendBtnDisabled: {
-    opacity: 0.5,
-  },
-  sendBtnText: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-    fontSize: 14,
+    opacity: 0.48,
   },
 });

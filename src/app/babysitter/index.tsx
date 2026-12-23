@@ -1,8 +1,17 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
+import BrandLogo from "@/components/BrandLogo";
 import DirectSupportChatModal from "@/components/DirectSupportChatModal";
 import PayoutAccountForm from "@/components/PayoutAccountForm";
 import TermsModal from "@/components/TermsModal";
+import {
+  BADGE_TONES,
+  BUTTON_STYLES,
+  COLORS,
+  FONTS,
+  RADII,
+  SHADOWS,
+} from "@/theme/tokens";
 import { PayoutAccountData } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
@@ -16,6 +25,33 @@ import {
   resolveJobWindowDates,
 } from "@/utils/timeUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  AlertTriangle,
+  Bell,
+  Calendar,
+  CalendarPlus,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  FileText,
+  Landmark,
+  Lock,
+  LogOut,
+  MapPin,
+  MessageCircle,
+  Moon,
+  Navigation,
+  Phone,
+  Send,
+  ShieldCheck,
+  Unlock,
+  Users,
+  Wallet,
+  X
+} from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -52,10 +88,10 @@ const DAYS = [
 ];
 const SHIFTS = ["Mañana", "Tarde", "Noche", "Trasnoche"];
 const SHIFT_OPTIONS = [
-  { label: "🌅 Mañana (07–12)", value: "Mañana" },
-  { label: "☀️ Tarde (12–19)", value: "Tarde" },
-  { label: "🌆 Noche (19–00)", value: "Noche" },
-  { label: "🌙 Trasnoche (00–06)", value: "Trasnoche" },
+  { label: "Mañana (07–12)", value: "Mañana" },
+  { label: "Tarde (12–19)", value: "Tarde" },
+  { label: "Noche (19–00)", value: "Noche" },
+  { label: "Trasnoche (00–06)", value: "Trasnoche" },
 ];
 const PLATFORM_COMMISSION_RATE = 0.3;
 
@@ -212,6 +248,16 @@ const formatCurrencyInput = (value: string) => {
   const cleanValue = value.replace(/\D/g, "");
   if (!cleanValue) return "";
   return new Intl.NumberFormat("es-CL").format(Number(cleanValue));
+};
+
+const getInitials = (name?: string) => {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "F";
+  if (parts.length === 1) return parts[0][0].toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
 };
 
 export default function BabysitterHomeScreen() {
@@ -874,7 +920,6 @@ export default function BabysitterHomeScreen() {
             (payload) => {
               const incoming: any = payload.new;
 
-              // Mensaje de hilo directo de soporte (#34): actualizar resumen y no tocar turnos
               if (incoming?.support_thread_id) {
                 if (!isSupportChatOpenRef.current) {
                   fetchSupportSummary();
@@ -882,7 +927,6 @@ export default function BabysitterHomeScreen() {
                 return;
               }
 
-              // Blindaje estricto: solo procesar mensajes de turnos con request_id
               const rId = incoming?.request_id
                 ? String(incoming.request_id)
                 : "";
@@ -1019,7 +1063,7 @@ export default function BabysitterHomeScreen() {
 
           const label =
             payload.role === "admin"
-              ? "🛡️ Soporte MiBabysitter está escribiendo..."
+              ? "Soporte MiBabysitter está escribiendo..."
               : `${activeChatParent?.parent_name || payload.name || "La familia"} está escribiendo...`;
           setTypingIndicatorText(label);
 
@@ -1429,7 +1473,7 @@ export default function BabysitterHomeScreen() {
     const textMsg =
       "¡Hola! Soy " +
       firstName +
-      ", acepté tu solicitud de niñera y me gustaría coordinar los detalles.";
+      ", acepté tu solicitud en MiBabysitter y me gustaría coordinar los detalles.";
     const msg = encodeURIComponent(textMsg);
     Linking.openURL(
       "https://api.whatsapp.com/send?phone=" + cleanPhone + "&text=" + msg,
@@ -1529,7 +1573,7 @@ export default function BabysitterHomeScreen() {
 
       setPhone(quickPhoneInput.trim());
       showAlert(
-        "¡Teléfono guardado! ✅",
+        "¡Teléfono guardado!",
         "Tu número de WhatsApp quedó registrado para tus turnos y alertas.",
       );
     } catch (err: any) {
@@ -1704,45 +1748,38 @@ export default function BabysitterHomeScreen() {
     switch (paymentStatus) {
       case "held":
         return {
-          label: "🔒 Fondos retenidos seguros",
-          color: "#c05621",
-          bg: "#feebc8",
+          label: "Fondos protegidos en custodia (Escrow)",
+          ...BADGE_TONES.escrow,
         };
       case "ready_for_payout":
         return {
-          label: "⏳ En proceso de transferencia (24–48h hábiles)",
-          color: "#2b6cb0",
-          bg: "#ebf8ff",
+          label: "En proceso de transferencia (24–48h hábiles)",
+          ...BADGE_TONES.overnight,
         };
       case "paid_out":
         return {
-          label: "✅ Pago transferido",
-          color: "#22543d",
-          bg: "#c6f6d5",
+          label: "Pago transferido",
+          ...BADGE_TONES.verified,
         };
       case "refund_pending":
         return {
-          label: "⏳ Reembolso en proceso",
-          color: "#9c4221",
-          bg: "#feebc8",
+          label: "Reembolso en proceso",
+          ...BADGE_TONES.warning,
         };
       case "refunded":
         return {
-          label: "↩️ Reembolsado a la familia",
-          color: "#718096",
-          bg: "#edf2f7",
+          label: "Reembolsado a la familia",
+          ...BADGE_TONES.neutral,
         };
       case "expired":
         return {
-          label: "⌛ Plazo de pago expirado",
-          color: "#718096",
-          bg: "#edf2f7",
+          label: "Plazo de pago expirado",
+          ...BADGE_TONES.neutral,
         };
       default:
         return {
-          label: "💳 Esperando confirmación",
-          color: "#744210",
-          bg: "#fefcbf",
+          label: "Esperando confirmación",
+          ...BADGE_TONES.warning,
         };
     }
   };
@@ -1753,14 +1790,16 @@ export default function BabysitterHomeScreen() {
         ref={mainScrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={styles.container}
+        stickyHeaderIndices={[1]}
+        keyboardShouldPersistTaps="handled"
       >
+        {/* CABECERA EDITORIAL RUTA C */}
         <View style={styles.headerContainer}>
-          <View style={{ flex: 1, paddingRight: 8 }}>
-            <Text style={styles.title}>Panel de Niñera 👩‍🍼</Text>
-            <Text style={styles.subtitle}>
-              Gestiona tus solicitudes y ganancias.
-            </Text>
-          </View>
+          <BrandLogo
+            variant="horizontal"
+            size={28}
+            subtitle="Panel de Niñeras"
+          />
 
           <View style={styles.headerActionsRow}>
             <TouchableOpacity
@@ -1769,46 +1808,132 @@ export default function BabysitterHomeScreen() {
                 supportUnreadCount > 0 && styles.supportHeaderBtnActive,
               ]}
               onPress={() => setIsSupportChatOpen(true)}
+              activeOpacity={0.82}
             >
-              <Text style={styles.supportHeaderBtnText}>🛡️ Soporte</Text>
+              <ShieldCheck
+                size={15}
+                color={COLORS.brandPeachDark}
+                strokeWidth={2}
+              />
+              <Text style={styles.supportHeaderBtnText}>Soporte</Text>
               {supportUnreadCount > 0 && (
                 <View style={styles.supportHeaderBadge}>
                   <Text style={styles.supportHeaderBadgeText}>
-                    {supportUnreadCount}
+                    {supportUnreadCount > 9 ? "9+" : supportUnreadCount}
                   </Text>
                 </View>
               )}
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.bellButton}
+              style={styles.iconActionButton}
               onPress={() => setShowNotifications(true)}
+              accessibilityLabel="Ver notificaciones"
+              activeOpacity={0.8}
             >
-              <Text style={styles.bellIcon}>🔔</Text>
+              <Bell size={18} color={COLORS.textPrimary} strokeWidth={1.9} />
               {unreadNotificationsCount > 0 && (
                 <View style={styles.badgeCount}>
                   <Text style={styles.badgeCountText}>
-                    {unreadNotificationsCount}
+                    {unreadNotificationsCount > 9
+                      ? "9+"
+                      : unreadNotificationsCount}
                   </Text>
                 </View>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.iconActionButton}
+              onPress={handleSignOut}
+              disabled={loadingAuth}
+              accessibilityLabel="Cerrar sesión"
+              activeOpacity={0.8}
+            >
+              {loadingAuth ? (
+                <ActivityIndicator size="small" color={COLORS.brandIndigo} />
+              ) : (
+                <LogOut
+                  size={17}
+                  color={COLORS.textSecondary}
+                  strokeWidth={1.9}
+                />
               )}
             </TouchableOpacity>
           </View>
         </View>
 
+        {/* TABS PEGAJOSAS */}
+        <View style={styles.stickyTabsWrapper}>
+          <View style={styles.tabContainer}>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "requests" && styles.activeTab]}
+              onPress={() => setActiveTab("requests")}
+              activeOpacity={0.85}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "requests" && styles.activeTabText,
+                ]}
+              >
+                Solicitudes
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "history" && styles.activeTab]}
+              onPress={() => {
+                setActiveTab("history");
+                fetchRequests();
+              }}
+              activeOpacity={0.85}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "history" && styles.activeTabText,
+                ]}
+              >
+                Historial
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "profile" && styles.activeTab]}
+              onPress={() => setActiveTab("profile")}
+              activeOpacity={0.85}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "profile" && styles.activeTabText,
+                ]}
+              >
+                Mi Perfil
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* BANNERS DE ACTIVACIÓN JUST-IN-TIME */}
         {!loadingProfile && !hasValidPhone && (
           <View style={styles.phoneGateBanner}>
-            <Text style={styles.phoneGateTitle}>
-              📱 Registra tu WhatsApp para operar
-            </Text>
+            <View style={styles.bannerHeaderRow}>
+              <Phone size={15} color={COLORS.brandPeachDark} strokeWidth={2} />
+              <Text style={styles.phoneGateTitle}>
+                Registra tu WhatsApp para operar
+              </Text>
+            </View>
             <Text style={styles.phoneGateSub}>
-              Necesitamos tu número para coordinar tus turnos confirmados con
-              las familias y enviarte avisos urgentes.
+              Necesitamos tu número para coordinar turnos confirmados con las
+              familias y enviarte avisos urgentes.
             </Text>
             <View style={styles.phoneGateRow}>
               <TextInput
                 style={styles.phoneGateInput}
                 placeholder="+56 9 1234 5678"
+                placeholderTextColor={COLORS.textMuted}
                 value={quickPhoneInput}
                 onChangeText={setQuickPhoneInput}
                 keyboardType="phone-pad"
@@ -1817,9 +1942,10 @@ export default function BabysitterHomeScreen() {
                 style={styles.phoneGateBtn}
                 onPress={handleQuickSavePhone}
                 disabled={savingQuickPhone}
+                activeOpacity={0.85}
               >
                 {savingQuickPhone ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
                   <Text style={styles.phoneGateBtnText}>Guardar</Text>
                 )}
@@ -1828,7 +1954,6 @@ export default function BabysitterHomeScreen() {
           </View>
         )}
 
-        {/* BANNER JUST-IN-TIME PARA DATOS BANCARIOS (#17 FASE 1) */}
         {showBankJitBanner && (
           <View
             style={[
@@ -1837,16 +1962,31 @@ export default function BabysitterHomeScreen() {
             ]}
           >
             <View style={{ flex: 1 }}>
-              <Text
-                style={[
-                  styles.bankJitTitle,
-                  readyForPayoutTotal > 0 && styles.bankJitTitleUrgent,
-                ]}
-              >
-                {readyForPayoutTotal > 0
-                  ? `💰 Tienes ${formatCLP(readyForPayoutTotal)} listos para transferir`
-                  : "🏦 Registra tu cuenta para recibir tus pagos"}
-              </Text>
+              <View style={styles.bannerHeaderRow}>
+                {readyForPayoutTotal > 0 ? (
+                  <Wallet
+                    size={15}
+                    color={COLORS.statusSuccess}
+                    strokeWidth={2}
+                  />
+                ) : (
+                  <Landmark
+                    size={15}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={2}
+                  />
+                )}
+                <Text
+                  style={[
+                    styles.bankJitTitle,
+                    readyForPayoutTotal > 0 && styles.bankJitTitleUrgent,
+                  ]}
+                >
+                  {readyForPayoutTotal > 0
+                    ? `Tienes ${formatCLP(readyForPayoutTotal)} listos para transferir`
+                    : "Registra tu cuenta para recibir pagos"}
+                </Text>
+              </View>
               <Text style={styles.bankJitSub}>
                 {readyForPayoutTotal > 0
                   ? "Ingresa tu cuenta bancaria (CuentaRUT, Vista o Corriente) para transferirte en 24–48h hábiles."
@@ -1856,58 +1996,12 @@ export default function BabysitterHomeScreen() {
             <TouchableOpacity
               style={styles.bankJitBtn}
               onPress={() => setShowBankModal(true)}
+              activeOpacity={0.85}
             >
-              <Text style={styles.bankJitBtnText}>Ingresar cuenta</Text>
+              <Text style={styles.bankJitBtnText}>Ingresar</Text>
             </TouchableOpacity>
           </View>
         )}
-
-        <View style={styles.tabContainer}>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "requests" && styles.activeTab]}
-            onPress={() => setActiveTab("requests")}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "requests" && styles.activeTabText,
-              ]}
-            >
-              Solicitudes
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "history" && styles.activeTab]}
-            onPress={() => {
-              setActiveTab("history");
-              fetchRequests();
-            }}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "history" && styles.activeTabText,
-              ]}
-            >
-              Historial
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "profile" && styles.activeTab]}
-            onPress={() => setActiveTab("profile")}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "profile" && styles.activeTabText,
-              ]}
-            >
-              Mi Perfil
-            </Text>
-          </TouchableOpacity>
-        </View>
 
         {activeTab === "requests" && (
           <View style={styles.contentArea}>
@@ -1919,13 +2013,20 @@ export default function BabysitterHomeScreen() {
                 onPress={() => setIsSupportChatOpen(true)}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.supportUnreadBannerTitle}>
-                    🛡️ Tienes {supportUnreadCount}{" "}
-                    {supportUnreadCount === 1
-                      ? "mensaje nuevo"
-                      : "mensajes nuevos"}{" "}
-                    de Soporte MiBabysitter
-                  </Text>
+                  <View style={styles.bannerHeaderRow}>
+                    <ShieldCheck
+                      size={15}
+                      color={COLORS.brandPeachDark}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.supportUnreadBannerTitle}>
+                      {supportUnreadCount}{" "}
+                      {supportUnreadCount === 1
+                        ? "mensaje nuevo"
+                        : "mensajes nuevos"}{" "}
+                      de Soporte
+                    </Text>
+                  </View>
                   {supportLastPreview ? (
                     <Text
                       style={styles.supportUnreadBannerPreview}
@@ -1936,9 +2037,7 @@ export default function BabysitterHomeScreen() {
                   ) : null}
                 </View>
                 <View style={styles.supportUnreadBannerCta}>
-                  <Text style={styles.supportUnreadBannerCtaText}>
-                    Ver chat
-                  </Text>
+                  <Text style={styles.supportUnreadBannerCtaText}>Abrir</Text>
                 </View>
               </TouchableOpacity>
             )}
@@ -1946,13 +2045,19 @@ export default function BabysitterHomeScreen() {
             {loadingRequests ? (
               <ActivityIndicator
                 size="large"
-                color="#3182ce"
+                color={COLORS.brandIndigo}
                 style={{ marginVertical: 32 }}
               />
             ) : activeRequests.length === 0 ? (
-              <Text style={styles.emptyText}>
-                No tienes solicitudes activas por ahora.
-              </Text>
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyTitle}>
+                  No tienes solicitudes activas por ahora
+                </Text>
+                <Text style={styles.emptySub}>
+                  Mantén actualizada tu disponibilidad en “Mi Perfil” para
+                  aparecer en las búsquedas de familias.
+                </Text>
+              </View>
             ) : (
               <View style={styles.listContainer}>
                 {activeRequests.map((req) => {
@@ -2023,59 +2128,101 @@ export default function BabysitterHomeScreen() {
                       {isHighlighted && (
                         <View style={styles.highlightBanner}>
                           <Text style={styles.highlightBannerText}>
-                            ✨ Turno seleccionado desde tu correo
+                            Turno seleccionado desde tu correo
                           </Text>
                           <TouchableOpacity
                             onPress={() => setHighlightedRequestId(null)}
                           >
-                            <Text style={styles.highlightDismissText}>✕</Text>
+                            <X
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2.2}
+                            />
                           </TouchableOpacity>
                         </View>
                       )}
 
                       <View style={styles.cardHeader}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.requestId}>
-                            Solicitud de Trabajo
-                          </Text>
-                          <Text style={styles.parentNameSubtitle}>
-                            👨‍👩‍👧 Familia de:{" "}
-                            <Text
-                              style={{ fontWeight: "bold", color: "#2b6cb0" }}
-                            >
-                              {parentDisplayName}
-                            </Text>
+                        <View style={styles.familyAvatarSmall}>
+                          <Text style={styles.familyAvatarSmallText}>
+                            {getInitials(parentDisplayName)}
                           </Text>
                         </View>
-                        <Text
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.requestId}>
+                            Familia {parentDisplayName}
+                          </Text>
+                          <Text style={styles.parentNameSubtitle}>
+                            {isAccepted
+                              ? "Turno confirmado"
+                              : "Nueva solicitud de cuidado"}
+                          </Text>
+                        </View>
+                        <View
                           style={[
-                            styles.badge,
+                            styles.statusPillBadge,
                             isAccepted
-                              ? styles.badgeAccepted
-                              : styles.badgePending,
+                              ? styles.statusPillAccepted
+                              : styles.statusPillPending,
                           ]}
                         >
-                          {isAccepted ? "Aceptada" : "Pendiente"}
-                        </Text>
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              isAccepted
+                                ? styles.statusPillTextAccepted
+                                : styles.statusPillTextPending,
+                            ]}
+                          >
+                            {isAccepted ? "Confirmada" : "Pendiente"}
+                          </Text>
+                        </View>
                       </View>
 
                       {(req.job_date || req.job_time || parentInfo.address) && (
                         <View style={styles.jobDetailsBox}>
-                          <Text style={styles.jobDetailsText}>
-                            📅 Fecha: {req.job_date || "No especificado"}
-                          </Text>
-                          <Text style={styles.jobDetailsText}>
-                            ⏰ Horario: {req.job_time || "No especificado"} (
-                            {reqHoursLabel})
-                          </Text>
-                          <Text style={styles.jobDetailsText}>
-                            📍 Comuna aproximada: {approximateZone}
-                          </Text>
+                          <View style={styles.detailLineRow}>
+                            <Calendar
+                              size={14}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.jobDetailsText}>
+                              {req.job_date || "Fecha no especificada"}
+                            </Text>
+                          </View>
+                          <View style={styles.detailLineRow}>
+                            <Clock
+                              size={14}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.jobDetailsText}>
+                              {req.job_time || "Horario no especificado"} (
+                              {reqHoursLabel})
+                            </Text>
+                          </View>
+                          <View style={styles.detailLineRow}>
+                            <MapPin
+                              size={14}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.jobDetailsText}>
+                              Comuna: {approximateZone}
+                            </Text>
+                          </View>
+
                           {reqIsOvernight && (
                             <View style={styles.overnightBadgeRow}>
                               <View style={styles.overnightBadge}>
+                                <Moon
+                                  size={11}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={2}
+                                />
                                 <Text style={styles.overnightBadgeText}>
-                                  🌙 Turno Trasnoche (+1 día)
+                                  Turno Trasnoche (+1 día)
                                 </Text>
                               </View>
                               {!isAccepted && (
@@ -2091,27 +2238,47 @@ export default function BabysitterHomeScreen() {
 
                       {!exactLocationUnlocked && (
                         <View style={styles.privacyLockBanner}>
-                          <Text style={styles.privacyLockTitle}>
-                            🔒 Dirección exacta y teléfono protegidos
-                          </Text>
+                          <View style={styles.bannerHeaderRow}>
+                            <Lock
+                              size={13}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.privacyLockTitle}>
+                              Dirección exacta y teléfono protegidos
+                            </Text>
+                          </View>
                           <Text style={styles.privacyLockDesc}>
                             Por seguridad de las familias, la dirección exacta y
-                            el WhatsApp se desbloquean automáticamente al
-                            confirmar la reserva con pago protegido.
+                            el WhatsApp se desbloquean al confirmarse la reserva
+                            con pago protegido.
                           </Text>
 
-                          {/* MAPA RADIO APROXIMADO BAJO DEMANDA (#28 PASO 5) */}
                           {canShowApproxMap && (
                             <View style={styles.approxMapSection}>
                               <TouchableOpacity
                                 style={styles.approxMapToggleBtn}
                                 onPress={() => toggleApproxMap(String(req.id))}
+                                activeOpacity={0.8}
                               >
                                 <Text style={styles.approxMapToggleText}>
                                   {isApproxMapOpen
-                                    ? "🗺️ Ocultar sector aproximado ▲"
-                                    : "🗺️ Ver sector aproximado (~600 m) ▼"}
+                                    ? "Ocultar sector aproximado"
+                                    : "Ver sector aproximado (~600 m)"}
                                 </Text>
+                                {isApproxMapOpen ? (
+                                  <ChevronUp
+                                    size={14}
+                                    color={COLORS.brandIndigo}
+                                    strokeWidth={2}
+                                  />
+                                ) : (
+                                  <ChevronDown
+                                    size={14}
+                                    color={COLORS.brandIndigo}
+                                    strokeWidth={2}
+                                  />
+                                )}
                               </TouchableOpacity>
 
                               {isApproxMapOpen && (
@@ -2127,23 +2294,47 @@ export default function BabysitterHomeScreen() {
                         </View>
                       )}
 
+                      {/* ACORDEÓN GANANCIA LÍQUIDA (SALVIA) */}
                       <TouchableOpacity
                         style={styles.breakdownToggleBtn}
                         onPress={() => toggleBreakdown(req.id)}
+                        activeOpacity={0.8}
                       >
-                        <Text style={styles.breakdownToggleText}>
-                          💳 Ganancia Líquida: {formatCLP(reqNet)}
-                        </Text>
-                        <Text style={styles.breakdownToggleArrow}>
-                          {isExpanded ? "Ocultar desglose ▲" : "Ver detalle ▼"}
-                        </Text>
+                        <View style={styles.breakdownToggleLeft}>
+                          <Wallet
+                            size={15}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.breakdownToggleText}>
+                            Ganancia líquida: {formatCLP(reqNet)}
+                          </Text>
+                        </View>
+                        <View style={styles.breakdownToggleRight}>
+                          <Text style={styles.breakdownToggleArrow}>
+                            {isExpanded ? "Ocultar" : "Detalle"}
+                          </Text>
+                          {isExpanded ? (
+                            <ChevronUp
+                              size={15}
+                              color={COLORS.statusSuccess}
+                              strokeWidth={2}
+                            />
+                          ) : (
+                            <ChevronDown
+                              size={15}
+                              color={COLORS.statusSuccess}
+                              strokeWidth={2}
+                            />
+                          )}
+                        </View>
                       </TouchableOpacity>
 
                       {isExpanded && (
                         <View style={styles.breakdownCard}>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Duración ({reqHoursLabel}):
+                              Duración ({reqHoursLabel})
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {req.job_time || "No especificado"}
@@ -2151,7 +2342,7 @@ export default function BabysitterHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Valor total del servicio:
+                              Valor total del servicio
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(reqTotal)}
@@ -2159,12 +2350,12 @@ export default function BabysitterHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Comisión Uso de Plataforma (30%):
+                              Comisión plataforma (30%)
                             </Text>
                             <Text
                               style={[
                                 styles.breakdownValue,
-                                { color: "#e53e3e" },
+                                { color: COLORS.statusDanger },
                               ]}
                             >
                               -{formatCLP(reqFee)}
@@ -2173,7 +2364,7 @@ export default function BabysitterHomeScreen() {
                           <View style={styles.breakdownDivider} />
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownTotalLabel}>
-                              Monto a transferir (24–48h hábiles):
+                              A transferir (24–48h hábiles)
                             </Text>
                             <Text style={styles.breakdownTotalValue}>
                               {formatCLP(reqNet)}
@@ -2182,14 +2373,12 @@ export default function BabysitterHomeScreen() {
 
                           <View style={styles.legalDisclaimerBox}>
                             <Text style={styles.legalDisclaimerText}>
-                              📝{" "}
-                              <Text style={{ fontWeight: "bold" }}>
+                              <Text style={styles.boldText}>
                                 Transparencia:
                               </Text>{" "}
                               La aplicación actúa como intermediario. La
-                              comisión del 30% cubre gastos de procesamiento de
-                              pagos, retención segura (Escrow), soporte y uso
-                              tecnológico de la plataforma.
+                              comisión del 30% cubre procesamiento de pagos,
+                              custodia segura (Escrow), soporte y tecnología.
                             </Text>
                             <TouchableOpacity
                               onPress={() => setShowTermsModal(true)}
@@ -2205,13 +2394,16 @@ export default function BabysitterHomeScreen() {
                             <View
                               style={[
                                 styles.paymentStatusPill,
-                                { backgroundColor: payBadge.bg },
+                                {
+                                  backgroundColor: payBadge.bg,
+                                  borderColor: payBadge.border,
+                                },
                               ]}
                             >
                               <Text
                                 style={[
                                   styles.paymentStatusPillText,
-                                  { color: payBadge.color },
+                                  { color: payBadge.text },
                                 ]}
                               >
                                 {payBadge.label}
@@ -2241,15 +2433,19 @@ export default function BabysitterHomeScreen() {
                               {phaseInfo.badgeLabel}
                             </Text>
                           </View>
-                          <Text style={styles.acceptedBannerTitle}>
-                            🎉 ¡Servicio Confirmado!
-                          </Text>
+                          <View style={styles.acceptedTitleRow}>
+                            <CheckCircle2
+                              size={16}
+                              color={COLORS.statusSuccess}
+                              strokeWidth={2.1}
+                            />
+                            <Text style={styles.acceptedBannerTitle}>
+                              Servicio confirmado
+                            </Text>
+                          </View>
                           <Text style={styles.acceptedBannerSub}>
                             Agendado para el{" "}
-                            <Text style={{ fontWeight: "bold" }}>
-                              {req.job_date}
-                            </Text>
-                            .
+                            <Text style={styles.boldText}>{req.job_date}</Text>
                           </Text>
                         </View>
                       )}
@@ -2258,12 +2454,17 @@ export default function BabysitterHomeScreen() {
                         <View style={styles.parentContactBox}>
                           <View style={styles.contactBoxHeaderRow}>
                             <Text style={styles.contactBoxTitle}>
-                              📍 Datos de la Familia ({parentDisplayName})
+                              Datos de la Familia ({parentDisplayName})
                             </Text>
                             {exactLocationUnlocked && (
                               <View style={styles.unlockedPill}>
+                                <Unlock
+                                  size={11}
+                                  color={COLORS.statusSuccess}
+                                  strokeWidth={2.2}
+                                />
                                 <Text style={styles.unlockedPillText}>
-                                  🔓 Desbloqueado
+                                  Desbloqueado
                                 </Text>
                               </View>
                             )}
@@ -2272,34 +2473,36 @@ export default function BabysitterHomeScreen() {
                           {exactLocationUnlocked ? (
                             <>
                               <Text style={styles.contactText}>
-                                🏠 Dirección exacta:{" "}
-                                <Text style={{ fontWeight: "600" }}>
-                                  {parentInfo.address || "No especificada"}
+                                <Text style={styles.boldText}>
+                                  Dirección exacta:{" "}
                                 </Text>
+                                {parentInfo.address || "No especificada"}
                               </Text>
                               {Boolean(parentInfo.address_detail) && (
                                 <Text style={styles.contactText}>
-                                  🏢 Depto / Ref.:{" "}
-                                  <Text style={{ fontWeight: "600" }}>
-                                    {parentInfo.address_detail}
+                                  <Text style={styles.boldText}>
+                                    Depto / Ref.:{" "}
                                   </Text>
+                                  {parentInfo.address_detail}
                                 </Text>
                               )}
                               <Text style={styles.contactText}>
-                                👶 Niños:{" "}
+                                <Text style={styles.boldText}>Niños: </Text>
                                 {parentInfo.children_info || "No especificado"}
                               </Text>
                               <Text style={styles.contactText}>
-                                📞 Teléfono:{" "}
+                                <Text style={styles.boldText}>Teléfono: </Text>
                                 {parentInfo.phone || "No especificado"}
                               </Text>
                               {parentInfo.emergency_contact ? (
                                 <Text style={styles.contactText}>
-                                  🚨 Emergencia: {parentInfo.emergency_contact}
+                                  <Text style={styles.boldText}>
+                                    Emergencia:{" "}
+                                  </Text>
+                                  {parentInfo.emergency_contact}
                                 </Text>
                               ) : null}
 
-                              {/* MAPA INTERACTIVO/ESTÁTICO EXACTO CON PIN AL ACEPTAR (#28) */}
                               {hasValidCoords(parentInfo) && (
                                 <ApproxLocationMap
                                   mode="exact"
@@ -2312,46 +2515,60 @@ export default function BabysitterHomeScreen() {
                                 />
                               )}
 
-                              {/* BARRA DE TRASLADO RÁPIDO EN 1 TOQUE (#28 FASE 1) */}
+                              {/* BARRA DE TRASLADO RÁPIDO (SECUNDARIOS LIMPIOS) */}
                               {hasAddressOrCoords && (
                                 <View style={styles.navActionsRow}>
                                   <TouchableOpacity
-                                    style={[styles.navBtn, styles.navBtnMaps]}
+                                    style={styles.navBtn}
                                     onPress={() =>
                                       handleOpenGoogleMaps(parentInfo)
                                     }
+                                    activeOpacity={0.8}
                                   >
-                                    <Text style={styles.navBtnMapsText}>
-                                      🗺️ Maps
-                                    </Text>
+                                    <Text style={styles.navBtnText}>Maps</Text>
                                   </TouchableOpacity>
                                   <TouchableOpacity
-                                    style={[styles.navBtn, styles.navBtnWaze]}
+                                    style={styles.navBtn}
                                     onPress={() => handleOpenWaze(parentInfo)}
+                                    activeOpacity={0.8}
                                   >
-                                    <Text style={styles.navBtnWazeText}>
-                                      🚗 Waze
-                                    </Text>
+                                    <Navigation
+                                      size={14}
+                                      color={COLORS.brandIndigo}
+                                      strokeWidth={2}
+                                    />
+                                    <Text style={styles.navBtnText}>Waze</Text>
                                   </TouchableOpacity>
                                   <TouchableOpacity
                                     style={[
                                       styles.navBtn,
-                                      isCopied
-                                        ? styles.navBtnCopied
-                                        : styles.navBtnCopy,
+                                      isCopied && styles.navBtnCopied,
                                     ]}
                                     onPress={() =>
                                       handleCopyAddress(req.id, parentInfo)
                                     }
+                                    activeOpacity={0.8}
                                   >
+                                    {isCopied ? (
+                                      <Check
+                                        size={14}
+                                        color={COLORS.statusSuccess}
+                                        strokeWidth={2.4}
+                                      />
+                                    ) : (
+                                      <Copy
+                                        size={14}
+                                        color={COLORS.textSecondary}
+                                        strokeWidth={2}
+                                      />
+                                    )}
                                     <Text
-                                      style={
-                                        isCopied
-                                          ? styles.navBtnCopiedText
-                                          : styles.navBtnCopyText
-                                      }
+                                      style={[
+                                        styles.navBtnText,
+                                        isCopied && styles.navBtnCopiedText,
+                                      ]}
                                     >
-                                      {isCopied ? "✅ Copiado" : "📋 Copiar"}
+                                      {isCopied ? "Copiado" : "Copiar"}
                                     </Text>
                                   </TouchableOpacity>
                                 </View>
@@ -2360,87 +2577,134 @@ export default function BabysitterHomeScreen() {
                           ) : (
                             <>
                               <Text style={styles.contactText}>
-                                📍 Comuna: {approximateZone}
+                                <Text style={styles.boldText}>Comuna: </Text>
+                                {approximateZone}
                               </Text>
                               <Text style={styles.contactTextMuted}>
-                                🔒 Dirección exacta y teléfono disponibles al
+                                Dirección exacta y teléfono disponibles al
                                 acreditarse el pago.
                               </Text>
                               <Text style={styles.contactText}>
-                                👶 Niños:{" "}
+                                <Text style={styles.boldText}>Niños: </Text>
                                 {parentInfo.children_info || "No especificado"}
                               </Text>
                             </>
                           )}
 
-                          <TouchableOpacity
-                            style={styles.chatAppButton}
-                            onPress={() =>
-                              openChatForRequest(
-                                req,
-                                parentDisplayName,
-                                parentInfo,
-                              )
-                            }
-                          >
-                            <View style={styles.chatBtnContentRow}>
-                              <Text style={styles.chatAppButtonText}>
-                                💬 Chat con {parentDisplayName}
-                              </Text>
-                              {unreadInfo.count > 0 && (
-                                <View style={styles.chatUnreadPill}>
-                                  <Text style={styles.chatUnreadPillText}>
-                                    {unreadInfo.count}
-                                  </Text>
-                                </View>
-                              )}
-                              {unreadInfo.hasSupport && (
-                                <View style={styles.chatSupportAlertPill}>
-                                  <Text style={styles.chatSupportAlertText}>
-                                    🛡️ Soporte
-                                  </Text>
-                                </View>
-                              )}
-                            </View>
-                          </TouchableOpacity>
+                          {/* ACCIONES SECUNDARIAS CONTORNEADAS */}
+                          <View style={styles.secondaryActionsRow}>
+                            <TouchableOpacity
+                              style={[
+                                BUTTON_STYLES.secondary,
+                                styles.secondaryActionFlex,
+                              ]}
+                              onPress={() =>
+                                openChatForRequest(
+                                  req,
+                                  parentDisplayName,
+                                  parentInfo,
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.chatBtnContentRow}>
+                                <MessageCircle
+                                  size={15}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={1.9}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  Chat
+                                </Text>
+                                {unreadInfo.count > 0 && (
+                                  <View style={styles.chatUnreadPill}>
+                                    <Text style={styles.chatUnreadPillText}>
+                                      {unreadInfo.count}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                            </TouchableOpacity>
 
-                          <TouchableOpacity
-                            style={styles.calendarButton}
-                            onPress={() =>
-                              handleAddToCalendar(
-                                "Trabajo con Familia " + parentDisplayName,
-                                req.job_date,
-                                req.job_time,
-                                exactLocationUnlocked
-                                  ? [
-                                      parentInfo.address,
-                                      parentInfo.address_detail,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(", ")
-                                  : approximateZone,
-                              )
-                            }
-                          >
-                            <Text style={styles.calendarButtonText}>
-                              📅 Agregar a Google Calendar
-                            </Text>
-                          </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[
+                                BUTTON_STYLES.secondary,
+                                styles.secondaryActionFlex,
+                              ]}
+                              onPress={() =>
+                                handleAddToCalendar(
+                                  "Trabajo con Familia " + parentDisplayName,
+                                  req.job_date,
+                                  req.job_time,
+                                  exactLocationUnlocked
+                                    ? [
+                                        parentInfo.address,
+                                        parentInfo.address_detail,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(", ")
+                                    : approximateZone,
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.chatBtnContentRow}>
+                                <CalendarPlus
+                                  size={15}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={1.9}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  Calendario
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+
+                          {unreadInfo.hasSupport && (
+                            <TouchableOpacity
+                              style={styles.supportUnreadNotice}
+                              onPress={() =>
+                                openChatForRequest(
+                                  req,
+                                  parentDisplayName,
+                                  parentInfo,
+                                )
+                              }
+                            >
+                              <ShieldCheck
+                                size={14}
+                                color={COLORS.brandPeachDark}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.supportUnreadNoticeText}>
+                                Nuevo mensaje de Soporte MiBabysitter en el chat
+                              </Text>
+                            </TouchableOpacity>
+                          )}
 
                           {exactLocationUnlocked &&
                             Boolean(parentInfo.phone) && (
                               <TouchableOpacity
                                 style={[
-                                  styles.contactButton,
-                                  styles.whatsappButton,
+                                  BUTTON_STYLES.secondary,
+                                  { width: "100%", marginTop: 8 },
                                 ]}
                                 onPress={() =>
                                   handleOpenWhatsApp(parentInfo.phone)
                                 }
+                                activeOpacity={0.8}
                               >
-                                <Text style={styles.contactButtonText}>
-                                  📱 WhatsApp con {parentDisplayName}
-                                </Text>
+                                <View style={styles.chatBtnContentRow}>
+                                  <Phone
+                                    size={15}
+                                    color={COLORS.brandSage}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.secondaryText}>
+                                    WhatsApp con {parentDisplayName}
+                                  </Text>
+                                </View>
                               </TouchableOpacity>
                             )}
                         </View>
@@ -2449,8 +2713,8 @@ export default function BabysitterHomeScreen() {
                       {!isAccepted && unreadInfo.count > 0 && (
                         <TouchableOpacity
                           style={[
-                            styles.chatAppButton,
-                            { marginTop: 4, marginBottom: 10 },
+                            BUTTON_STYLES.secondary,
+                            { width: "100%", marginBottom: 10 },
                           ]}
                           onPress={() =>
                             openChatForRequest(
@@ -2461,8 +2725,13 @@ export default function BabysitterHomeScreen() {
                           }
                         >
                           <View style={styles.chatBtnContentRow}>
-                            <Text style={styles.chatAppButtonText}>
-                              💬 Ver mensajes del turno
+                            <MessageCircle
+                              size={15}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={2}
+                            />
+                            <Text style={BUTTON_STYLES.secondaryText}>
+                              Ver mensajes del turno
                             </Text>
                             <View style={styles.chatUnreadPill}>
                               <Text style={styles.chatUnreadPillText}>
@@ -2472,7 +2741,7 @@ export default function BabysitterHomeScreen() {
                             {unreadInfo.hasSupport && (
                               <View style={styles.chatSupportAlertPill}>
                                 <Text style={styles.chatSupportAlertText}>
-                                  🛡️ Soporte
+                                  Soporte
                                 </Text>
                               </View>
                             )}
@@ -2481,14 +2750,15 @@ export default function BabysitterHomeScreen() {
                       )}
 
                       <Text style={styles.dateText}>
-                        Recibida el:{" "}
-                        {new Date(req.created_at).toLocaleDateString()}
+                        Recibida el{" "}
+                        {new Date(req.created_at).toLocaleDateString("es-CL")}
                       </Text>
 
+                      {/* 1 SOLO CTA PRIMARIO SÓLIDO */}
                       {!isAccepted && (
-                        <View style={styles.actionRow}>
+                        <View style={styles.actionColumn}>
                           <TouchableOpacity
-                            style={[styles.actionButton, styles.acceptButton]}
+                            style={[BUTTON_STYLES.primary, { width: "100%" }]}
                             onPress={() =>
                               handleUpdateStatus(
                                 req.id,
@@ -2497,17 +2767,21 @@ export default function BabysitterHomeScreen() {
                               )
                             }
                             disabled={isUpdatingThis}
+                            activeOpacity={0.85}
                           >
                             {isUpdatingThis ? (
-                              <ActivityIndicator color="#fff" size="small" />
+                              <ActivityIndicator
+                                color={COLORS.textInverse}
+                                size="small"
+                              />
                             ) : (
-                              <Text style={styles.actionButtonText}>
-                                Aceptar Trabajo
+                              <Text style={BUTTON_STYLES.primaryText}>
+                                Aceptar trabajo
                               </Text>
                             )}
                           </TouchableOpacity>
                           <TouchableOpacity
-                            style={[styles.actionButton, styles.rejectButton]}
+                            style={BUTTON_STYLES.ghostDanger}
                             onPress={() =>
                               handleUpdateStatus(
                                 req.id,
@@ -2517,18 +2791,18 @@ export default function BabysitterHomeScreen() {
                             }
                             disabled={isUpdatingThis}
                           >
-                            <Text style={styles.actionButtonText}>
-                              Rechazar
+                            <Text style={BUTTON_STYLES.ghostDangerText}>
+                              Rechazar solicitud
                             </Text>
                           </TouchableOpacity>
                         </View>
                       )}
 
                       {isAccepted && (
-                        <>
+                        <View style={styles.actionColumn}>
                           {phaseInfo.canComplete ? (
                             <TouchableOpacity
-                              style={styles.completeButton}
+                              style={[BUTTON_STYLES.primary, { width: "100%" }]}
                               onPress={() =>
                                 setConfirmCompleteTarget({
                                   req,
@@ -2538,17 +2812,31 @@ export default function BabysitterHomeScreen() {
                                 })
                               }
                               disabled={isUpdatingThis}
+                              activeOpacity={0.85}
                             >
                               {isUpdatingThis ? (
-                                <ActivityIndicator color="#fff" size="small" />
+                                <ActivityIndicator
+                                  color={COLORS.textInverse}
+                                  size="small"
+                                />
                               ) : (
-                                <Text style={styles.completeButtonText}>
-                                  {phaseInfo.completeButtonLabel}
-                                </Text>
+                                <View style={styles.btnContentRow}>
+                                  <CheckCircle2
+                                    size={17}
+                                    color={COLORS.textInverse}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.primaryText}>
+                                    {phaseInfo.completeButtonLabel.replace(
+                                      /^[^\wÁÉÍÓÚÑáéíóúñ]+/,
+                                      "",
+                                    )}
+                                  </Text>
+                                </View>
                               )}
                             </TouchableOpacity>
                           ) : (
-                            <View>
+                            <View style={{ width: "100%" }}>
                               <TouchableOpacity
                                 activeOpacity={0.8}
                                 style={styles.completeButtonLocked}
@@ -2561,14 +2849,24 @@ export default function BabysitterHomeScreen() {
                                 }
                                 disabled={isUpdatingThis}
                               >
-                                <Text style={styles.completeButtonLockedText}>
-                                  {phaseInfo.completeButtonLabel}
-                                </Text>
+                                <View style={styles.btnContentRow}>
+                                  <Lock
+                                    size={14}
+                                    color={COLORS.textMuted}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={styles.completeButtonLockedText}>
+                                    {phaseInfo.completeButtonLabel.replace(
+                                      /^[^\wÁÉÍÓÚÑáéíóúñ]+/,
+                                      "",
+                                    )}
+                                  </Text>
+                                </View>
                               </TouchableOpacity>
                               {phaseInfo.hasStarted &&
                                 !phaseInfo.isPaymentLocked && (
                                   <Text style={styles.earlyCloseHint}>
-                                    💡 Si la familia regresó antes, pídele que
+                                    Si la familia regresó antes, pídele que
                                     finalice el servicio desde su panel.
                                   </Text>
                                 )}
@@ -2576,11 +2874,7 @@ export default function BabysitterHomeScreen() {
                           )}
 
                           <TouchableOpacity
-                            style={[
-                              styles.actionButton,
-                              styles.rejectButton,
-                              { marginTop: 8 },
-                            ]}
+                            style={BUTTON_STYLES.ghostDanger}
                             onPress={() =>
                               setConfirmCancelTarget({
                                 req,
@@ -2590,11 +2884,11 @@ export default function BabysitterHomeScreen() {
                             }
                             disabled={isUpdatingThis}
                           >
-                            <Text style={styles.actionButtonText}>
-                              Cancelar Trabajo
+                            <Text style={BUTTON_STYLES.ghostDangerText}>
+                              Cancelar trabajo
                             </Text>
                           </TouchableOpacity>
-                        </>
+                        </View>
                       )}
                     </View>
                   );
@@ -2606,20 +2900,30 @@ export default function BabysitterHomeScreen() {
 
         {activeTab === "history" && (
           <View style={styles.contentArea}>
-            <Text style={styles.historyTitle}>Historial de Ganancias</Text>
-            <Text style={styles.historySubtitle}>
-              Registro de servicios completados, comprobantes y cancelados.
-            </Text>
+            <View style={styles.sectionHeaderBlock}>
+              <Text style={styles.historyTitle}>Historial de ganancias</Text>
+              <Text style={styles.historySubtitle}>
+                Registro de servicios completados, comprobantes y turnos
+                cancelados.
+              </Text>
+            </View>
+
             {loadingRequests ? (
               <ActivityIndicator
                 size="large"
-                color="#3182ce"
+                color={COLORS.brandIndigo}
                 style={{ marginVertical: 32 }}
               />
             ) : historyRequests.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Aún no tienes trabajos en tu historial.
-              </Text>
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyTitle}>
+                  Aún no tienes trabajos en tu historial
+                </Text>
+                <Text style={styles.emptySub}>
+                  Aquí aparecerán tus turnos finalizados y los comprobantes de
+                  transferencia.
+                </Text>
+              </View>
             ) : (
               <View style={styles.listContainer}>
                 {historyRequests.map((req) => {
@@ -2669,83 +2973,140 @@ export default function BabysitterHomeScreen() {
                       {isHighlighted && (
                         <View style={styles.highlightBanner}>
                           <Text style={styles.highlightBannerText}>
-                            ✨ Turno seleccionado desde tu correo
+                            Turno seleccionado desde tu correo
                           </Text>
                           <TouchableOpacity
                             onPress={() => setHighlightedRequestId(null)}
                           >
-                            <Text style={styles.highlightDismissText}>✕</Text>
+                            <X
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2.2}
+                            />
                           </TouchableOpacity>
                         </View>
                       )}
 
                       <View style={styles.cardHeader}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.requestId}>
-                            Servicio registrado
-                          </Text>
-                          <Text style={styles.parentNameSubtitle}>
-                            👨‍👩‍👧 Familia de:{" "}
-                            <Text style={{ fontWeight: "bold" }}>
-                              {parentDisplayName}
-                            </Text>
+                        <View style={styles.familyAvatarSmall}>
+                          <Text style={styles.familyAvatarSmallText}>
+                            {getInitials(parentDisplayName)}
                           </Text>
                         </View>
-                        <Text
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.requestId}>
+                            Familia {parentDisplayName}
+                          </Text>
+                          <Text style={styles.parentNameSubtitle}>
+                            {approximateZone}
+                          </Text>
+                        </View>
+                        <View
                           style={[
-                            styles.badge,
+                            styles.statusPillBadge,
                             isCompleted
-                              ? styles.badgeAccepted
-                              : styles.badgeRejected,
+                              ? styles.statusPillAccepted
+                              : styles.statusPillMuted,
                           ]}
                         >
-                          {isCompleted
-                            ? "Completado"
-                            : isRejected
-                              ? "Rechazado"
-                              : "Cancelado"}
-                        </Text>
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              isCompleted
+                                ? styles.statusPillTextAccepted
+                                : styles.statusPillTextMuted,
+                            ]}
+                          >
+                            {isCompleted
+                              ? "Completado"
+                              : isRejected
+                                ? "Rechazado"
+                                : "Cancelado"}
+                          </Text>
+                        </View>
                       </View>
+
                       {(req.job_date || req.job_time) && (
                         <View style={styles.jobDetailsBox}>
-                          <Text style={styles.jobDetailsText}>
-                            📅 Fecha: {req.job_date || "No especificado"}
-                          </Text>
-                          <Text style={styles.jobDetailsText}>
-                            ⏰ Horario: {req.job_time || "No especificado"} (
-                            {histHoursLabel})
-                          </Text>
+                          <View style={styles.detailLineRow}>
+                            <Calendar
+                              size={14}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.jobDetailsText}>
+                              {req.job_date || "Fecha no especificada"}
+                            </Text>
+                          </View>
+                          <View style={styles.detailLineRow}>
+                            <Clock
+                              size={14}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.jobDetailsText}>
+                              {req.job_time || "Horario no especificado"} (
+                              {histHoursLabel})
+                            </Text>
+                          </View>
                           {histIsOvernight && (
                             <View style={styles.overnightBadgeRow}>
                               <View style={styles.overnightBadge}>
+                                <Moon
+                                  size={11}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={2}
+                                />
                                 <Text style={styles.overnightBadgeText}>
-                                  🌙 Turno Trasnoche (+1 día)
+                                  Turno Trasnoche (+1 día)
                                 </Text>
                               </View>
                             </View>
                           )}
                         </View>
                       )}
+
                       {isCompleted && (
                         <>
                           <TouchableOpacity
                             style={styles.breakdownToggleBtn}
                             onPress={() => toggleBreakdown("hist_" + req.id)}
                           >
-                            <Text style={styles.breakdownToggleText}>
-                              💳 Ganancia Líquida: {formatCLP(histNet)}
-                            </Text>
-                            <Text style={styles.breakdownToggleArrow}>
-                              {isHistExpanded
-                                ? "Ocultar desglose ▲"
-                                : "Ver detalle ▼"}
-                            </Text>
+                            <View style={styles.breakdownToggleLeft}>
+                              <Wallet
+                                size={15}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.breakdownToggleText}>
+                                Ganancia líquida: {formatCLP(histNet)}
+                              </Text>
+                            </View>
+                            <View style={styles.breakdownToggleRight}>
+                              <Text style={styles.breakdownToggleArrow}>
+                                {isHistExpanded ? "Ocultar" : "Detalle"}
+                              </Text>
+                              {isHistExpanded ? (
+                                <ChevronUp
+                                  size={15}
+                                  color={COLORS.statusSuccess}
+                                  strokeWidth={2}
+                                />
+                              ) : (
+                                <ChevronDown
+                                  size={15}
+                                  color={COLORS.statusSuccess}
+                                  strokeWidth={2}
+                                />
+                              )}
+                            </View>
                           </TouchableOpacity>
+
                           {isHistExpanded && (
                             <View style={styles.breakdownCard}>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Duración ({histHoursLabel}):
+                                  Duración ({histHoursLabel})
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {req.job_time || "No especificado"}
@@ -2753,7 +3114,7 @@ export default function BabysitterHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Valor total del servicio:
+                                  Valor total del servicio
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(histTotal)}
@@ -2761,12 +3122,12 @@ export default function BabysitterHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión Uso de Plataforma (30%):
+                                  Comisión plataforma (30%)
                                 </Text>
                                 <Text
                                   style={[
                                     styles.breakdownValue,
-                                    { color: "#e53e3e" },
+                                    { color: COLORS.statusDanger },
                                   ]}
                                 >
                                   -{formatCLP(histFee)}
@@ -2775,7 +3136,7 @@ export default function BabysitterHomeScreen() {
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownTotalLabel}>
-                                  Ganancia Neta:
+                                  Ganancia neta
                                 </Text>
                                 <Text style={styles.breakdownTotalValue}>
                                   {formatCLP(histNet)}
@@ -2784,27 +3145,28 @@ export default function BabysitterHomeScreen() {
 
                               <View style={styles.legalDisclaimerBox}>
                                 <Text style={styles.legalDisclaimerText}>
-                                  📝{" "}
-                                  <Text style={{ fontWeight: "bold" }}>
+                                  <Text style={styles.boldText}>
                                     Transparencia:
                                   </Text>{" "}
-                                  La aplicación actúa como intermediario. La
-                                  comisión del 30% cubre gastos de procesamiento
-                                  de pagos, retención segura (Escrow), soporte y
-                                  uso tecnológico de la plataforma.
+                                  La comisión del 30% cubre procesamiento de
+                                  pagos, custodia segura (Escrow), soporte y uso
+                                  de plataforma.
                                 </Text>
                               </View>
 
                               <View
                                 style={[
                                   styles.paymentStatusPill,
-                                  { backgroundColor: payBadge.bg },
+                                  {
+                                    backgroundColor: payBadge.bg,
+                                    borderColor: payBadge.border,
+                                  },
                                 ]}
                               >
                                 <Text
                                   style={[
                                     styles.paymentStatusPillText,
-                                    { color: payBadge.color },
+                                    { color: payBadge.text },
                                   ]}
                                 >
                                   {payBadge.label}
@@ -2816,8 +3178,13 @@ export default function BabysitterHomeScreen() {
                           {/* COMPROBANTE DE LIQUIDACIÓN TRANSFERIDA (#17 FASE 1) */}
                           {req.payment_status === "paid_out" && (
                             <View style={styles.payoutReceiptPill}>
+                              <CheckCircle2
+                                size={14}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2.1}
+                              />
                               <Text style={styles.payoutReceiptText}>
-                                💸 Transferido
+                                Transferido
                                 {req.paid_out_at
                                   ? ` el ${formatChileDateTime(req.paid_out_at)}`
                                   : ""}
@@ -2827,32 +3194,39 @@ export default function BabysitterHomeScreen() {
                               </Text>
                             </View>
                           )}
+
+                          <View style={styles.archivedPrivacyRow}>
+                            <Lock
+                              size={12}
+                              color={COLORS.textMuted}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.historyPrivacyNote}>
+                              Dirección exacta archivada al finalizar el turno
+                              por privacidad de la familia.
+                            </Text>
+                          </View>
                         </>
                       )}
-                      {isCompleted && (
-                        <View style={styles.parentContactBox}>
-                          <Text style={styles.contactBoxTitle}>
-                            📍 Familia atendida ({parentDisplayName})
-                          </Text>
-                          <Text style={styles.contactText}>
-                            🗺️ Comuna: {approximateZone}
-                          </Text>
-                          <Text style={styles.historyPrivacyNote}>
-                            🔒 Dirección exacta archivada al finalizar el turno
-                            por privacidad de la familia.
+
+                      {isCompleted && Boolean(req.completed_at) && (
+                        <View style={styles.auditMetaRow}>
+                          <CheckCircle2
+                            size={13}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.auditMetaText}>
+                            Finalizado por{" "}
+                            {formatCompletedByRole(req.completed_by_role)} ·{" "}
+                            {formatChileDateTime(req.completed_at)}
                           </Text>
                         </View>
                       )}
-                      {isCompleted && Boolean(req.completed_at) && (
-                        <Text style={styles.auditMetaText}>
-                          ✅ Finalizado por{" "}
-                          {formatCompletedByRole(req.completed_by_role)} ·{" "}
-                          {formatChileDateTime(req.completed_at)}
-                        </Text>
-                      )}
+
                       <Text style={styles.dateText}>
-                        Fecha de solicitud:{" "}
-                        {new Date(req.created_at).toLocaleDateString()}
+                        Solicitud del{" "}
+                        {new Date(req.created_at).toLocaleDateString("es-CL")}
                       </Text>
                     </View>
                   );
@@ -2865,15 +3239,16 @@ export default function BabysitterHomeScreen() {
         {activeTab === "profile" && (
           <View style={styles.contentArea}>
             <View style={styles.profileCard}>
-              <Text style={styles.profileCardTitle}>Tu Perfil Profesional</Text>
+              <Text style={styles.profileCardTitle}>Tu perfil profesional</Text>
               <Text style={styles.profileCardSubtitle}>
-                Esta información será pública para los padres.
+                Esta información será visible para las familias al buscar
+                niñeras.
               </Text>
 
               {loadingProfile ? (
                 <ActivityIndicator
                   size="large"
-                  color="#3182ce"
+                  color={COLORS.brandIndigo}
                   style={{ marginTop: 20 }}
                 />
               ) : (
@@ -2882,6 +3257,7 @@ export default function BabysitterHomeScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="Ej: Camila"
+                    placeholderTextColor={COLORS.textMuted}
                     value={firstName}
                     onChangeText={setFirstName}
                   />
@@ -2889,6 +3265,7 @@ export default function BabysitterHomeScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="Ej: Pérez"
+                    placeholderTextColor={COLORS.textMuted}
                     value={lastName}
                     onChangeText={setLastName}
                   />
@@ -2896,6 +3273,7 @@ export default function BabysitterHomeScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="+56 9 1234 5678"
+                    placeholderTextColor={COLORS.textMuted}
                     value={phone}
                     onChangeText={(val) => {
                       setPhone(val);
@@ -2903,10 +3281,11 @@ export default function BabysitterHomeScreen() {
                     }}
                     keyboardType="phone-pad"
                   />
-                  <Text style={styles.label}>Sobre ti (Biografía corta)</Text>
+                  <Text style={styles.label}>Sobre ti (biografía corta)</Text>
                   <TextInput
                     style={[styles.input, styles.textArea]}
-                    placeholder="Ej: Soy estudiante, muy responsable..."
+                    placeholder="Ej: Soy estudiante de Educación Parvularia, responsable y con experiencia..."
+                    placeholderTextColor={COLORS.textMuted}
                     value={bio}
                     onChangeText={setBio}
                     multiline
@@ -2918,6 +3297,7 @@ export default function BabysitterHomeScreen() {
                     <TextInput
                       style={styles.currencyInput}
                       placeholder="10.000"
+                      placeholderTextColor={COLORS.textMuted}
                       value={hourlyRate}
                       onChangeText={(val) =>
                         setHourlyRate(formatCurrencyInput(val))
@@ -2930,6 +3310,7 @@ export default function BabysitterHomeScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="Ej: 3"
+                    placeholderTextColor={COLORS.textMuted}
                     value={experience}
                     onChangeText={setExperience}
                     keyboardType="numeric"
@@ -2944,9 +3325,16 @@ export default function BabysitterHomeScreen() {
                   </Text>
 
                   <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      📍 Comunas de Trabajo
-                    </Text>
+                    <View style={styles.bannerHeaderRow}>
+                      <MapPin
+                        size={15}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.sectionTitle}>
+                        Comunas de trabajo
+                      </Text>
+                    </View>
                     <View style={styles.sectionHeaderActions}>
                       <View style={styles.selectionCountBadge}>
                         <Text style={styles.selectionCountText}>
@@ -2965,10 +3353,7 @@ export default function BabysitterHomeScreen() {
                   </View>
                   <View style={styles.gridBlock}>
                     <AdaptiveChipGrid
-                      options={AVAILABLE_ZONES.map((zone) => ({
-                        label: `📍 ${zone}`,
-                        value: zone,
-                      }))}
+                      options={AVAILABLE_ZONES}
                       mode="multi"
                       selected={selectedZones}
                       onSelect={toggleZone}
@@ -2977,7 +3362,14 @@ export default function BabysitterHomeScreen() {
                   </View>
 
                   <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionTitle}>📅 Días Disponibles</Text>
+                    <View style={styles.bannerHeaderRow}>
+                      <Calendar
+                        size={15}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.sectionTitle}>Días disponibles</Text>
+                    </View>
                     <View style={styles.sectionHeaderActions}>
                       <View style={styles.selectionCountBadge}>
                         <Text style={styles.selectionCountText}>
@@ -3008,9 +3400,16 @@ export default function BabysitterHomeScreen() {
                   </View>
 
                   <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.sectionTitle}>
-                      ⏰ Horarios Disponibles
-                    </Text>
+                    <View style={styles.bannerHeaderRow}>
+                      <Clock
+                        size={15}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.sectionTitle}>
+                        Horarios disponibles
+                      </Text>
+                    </View>
                     <View style={styles.sectionHeaderActions}>
                       <View style={styles.selectionCountBadge}>
                         <Text style={styles.selectionCountText}>
@@ -3037,31 +3436,47 @@ export default function BabysitterHomeScreen() {
                       equalWidth
                       minItemWidth={135}
                     />
-                    <Text style={styles.trasnocheOptInHint}>
-                      🌙 Activa{" "}
-                      <Text style={{ fontWeight: "700" }}>
-                        Trasnoche (00–06)
-                      </Text>{" "}
-                      solo si estás disponible para turnos nocturnos o eventos
-                      que terminan de madrugada (+1 día).
-                    </Text>
+                    <View style={styles.trasnocheOptInBox}>
+                      <Moon
+                        size={13}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.trasnocheOptInHint}>
+                        Activa{" "}
+                        <Text style={styles.boldText}>Trasnoche (00–06)</Text>{" "}
+                        solo si estás disponible para turnos nocturnos o eventos
+                        que terminan de madrugada (+1 día).
+                      </Text>
+                    </View>
                   </View>
 
                   <TouchableOpacity
                     style={[
-                      styles.saveButton,
+                      BUTTON_STYLES.primary,
+                      { marginTop: 6 },
                       isSaved && styles.saveButtonSuccess,
                     ]}
                     onPress={saveProfile}
                     disabled={savingProfile || isSaved}
+                    activeOpacity={0.85}
                   >
                     {savingProfile ? (
-                      <ActivityIndicator color="#fff" />
+                      <ActivityIndicator color={COLORS.textInverse} />
                     ) : isSaved ? (
-                      <Text style={styles.saveButtonText}>¡Guardado! ✅</Text>
+                      <View style={styles.btnContentRow}>
+                        <Check
+                          size={17}
+                          color={COLORS.textInverse}
+                          strokeWidth={2.4}
+                        />
+                        <Text style={BUTTON_STYLES.primaryText}>
+                          Perfil guardado
+                        </Text>
+                      </View>
                     ) : (
-                      <Text style={styles.saveButtonText}>
-                        Guardar Perfil y Disponibilidad
+                      <Text style={BUTTON_STYLES.primaryText}>
+                        Guardar perfil y disponibilidad
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -3071,9 +3486,16 @@ export default function BabysitterHomeScreen() {
 
             {/* TARJETA PRIVADA DE DATOS BANCARIOS PARA PAGOS (#17 FASE 1) */}
             <View style={styles.profileCard}>
-              <Text style={styles.profileCardTitle}>
-                🏦 Datos Bancarios para Pagos (Privado)
-              </Text>
+              <View style={styles.bannerHeaderRow}>
+                <Landmark
+                  size={17}
+                  color={COLORS.brandIndigo}
+                  strokeWidth={2}
+                />
+                <Text style={styles.profileCardTitle}>
+                  Datos bancarios para pagos (Privado)
+                </Text>
+              </View>
               <Text style={styles.profileCardSubtitle}>
                 Solo visible para ti y Administración. Nunca se muestra a las
                 familias.
@@ -3082,7 +3504,7 @@ export default function BabysitterHomeScreen() {
               {loadingPayoutAccount ? (
                 <ActivityIndicator
                   size="small"
-                  color="#3182ce"
+                  color={COLORS.brandIndigo}
                   style={{ marginVertical: 16 }}
                 />
               ) : (
@@ -3101,28 +3523,38 @@ export default function BabysitterHomeScreen() {
                 style={styles.profileTermsLinkBtn}
                 onPress={() => setShowTermsModal(true)}
               >
+                <FileText
+                  size={14}
+                  color={COLORS.brandIndigo}
+                  strokeWidth={1.9}
+                />
                 <Text style={styles.termsInlineLink}>
-                  📄 Ver Términos de Pagos, Cancelación y Privacidad (Chile)
+                  Ver Términos de Pagos, Cancelación y Privacidad (Chile)
                 </Text>
+              </TouchableOpacity>
+
+              <View style={styles.sectionDivider} />
+
+              <TouchableOpacity
+                style={BUTTON_STYLES.ghostDanger}
+                onPress={handleSignOut}
+                disabled={loadingAuth}
+              >
+                <View style={styles.btnContentRow}>
+                  <LogOut
+                    size={15}
+                    color={COLORS.statusDanger}
+                    strokeWidth={2}
+                  />
+                  <Text style={BUTTON_STYLES.ghostDangerText}>
+                    Cerrar sesión
+                  </Text>
+                </View>
               </TouchableOpacity>
             </View>
           </View>
         )}
       </ScrollView>
-
-      <View style={styles.footerContainer}>
-        <TouchableOpacity
-          style={styles.signOutButton}
-          onPress={handleSignOut}
-          disabled={loadingAuth}
-        >
-          {loadingAuth ? (
-            <ActivityIndicator color="#fff" size="small" />
-          ) : (
-            <Text style={styles.signOutButtonText}>Cerrar Sesión</Text>
-          )}
-        </TouchableOpacity>
-      </View>
 
       {/* MODAL JUST-IN-TIME PARA CONFIGURAR CUENTA BANCARIA (#17 FASE 1) */}
       <Modal
@@ -3134,11 +3566,21 @@ export default function BabysitterHomeScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.bankModalCard}>
             <View style={styles.notificationsHeader}>
-              <Text style={styles.bankModalTitle}>
-                🏦 Tu Cuenta para Transferencias
-              </Text>
-              <TouchableOpacity onPress={() => setShowBankModal(false)}>
-                <Text style={{ fontSize: 24, color: "#718096" }}>×</Text>
+              <View style={styles.bannerHeaderRow}>
+                <Landmark
+                  size={18}
+                  color={COLORS.brandIndigo}
+                  strokeWidth={2}
+                />
+                <Text style={styles.bankModalTitle}>
+                  Tu cuenta para transferencias
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalClosePill}
+                onPress={() => setShowBankModal(false)}
+              >
+                <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
             <ScrollView
@@ -3199,12 +3641,19 @@ export default function BabysitterHomeScreen() {
         >
           <View style={styles.modalOverlay}>
             <View style={styles.confirmModalCard}>
+              <View style={styles.confirmIconCircleSage}>
+                <CheckCircle2
+                  size={26}
+                  color={COLORS.statusSuccess}
+                  strokeWidth={1.9}
+                />
+              </View>
               <Text style={styles.confirmModalTitle}>
-                🏁 ¿Confirmar término del turno?
+                ¿Confirmar término del turno?
               </Text>
               <Text style={styles.confirmModalSub}>
                 Estás finalizando tu turno con la familia de{" "}
-                <Text style={{ fontWeight: "bold", color: "#1a202c" }}>
+                <Text style={styles.boldText}>
                   {confirmCompleteTarget.parentDisplayName}
                 </Text>
                 .
@@ -3212,26 +3661,25 @@ export default function BabysitterHomeScreen() {
 
               <View style={styles.confirmSummaryBox}>
                 <Text style={styles.confirmSummaryLine}>
-                  📅 {confirmCompleteTarget.req.job_date || "Fecha agendada"}
+                  {confirmCompleteTarget.req.job_date || "Fecha agendada"}
                 </Text>
                 <Text style={styles.confirmSummaryLine}>
-                  ⏰ {confirmCompleteTarget.req.job_time || "Horario"} (
+                  {confirmCompleteTarget.req.job_time || "Horario"} (
                   {confirmCompleteTarget.reqHoursLabel})
                 </Text>
                 <Text style={styles.confirmSummaryMoney}>
-                  💰 Ganancia líquida a liberar:{" "}
+                  Ganancia líquida a liberar:{" "}
                   {formatCLP(confirmCompleteTarget.reqNet)}
                 </Text>
               </View>
 
               <View style={styles.confirmWarningBox}>
                 <Text style={styles.confirmWarningText}>
-                  🔒 Al confirmar, este turno pasará a tu{" "}
-                  <Text style={{ fontWeight: "bold" }}>Historial</Text>, tu
-                  liquidación se procesará en{" "}
-                  <Text style={{ fontWeight: "bold" }}>24–48h hábiles</Text> y
-                  la{" "}
-                  <Text style={{ fontWeight: "bold" }}>
+                  Al confirmar, este turno pasará a tu{" "}
+                  <Text style={styles.boldText}>Historial</Text>, tu liquidación
+                  se procesará en{" "}
+                  <Text style={styles.boldText}>24–48h hábiles</Text> y la{" "}
+                  <Text style={styles.boldText}>
                     dirección exacta y WhatsApp de la familia se archivarán
                   </Text>{" "}
                   por privacidad.
@@ -3239,7 +3687,7 @@ export default function BabysitterHomeScreen() {
               </View>
 
               <TouchableOpacity
-                style={styles.confirmPrimaryBtn}
+                style={[BUTTON_STYLES.primary, { marginBottom: 8 }]}
                 onPress={() =>
                   handleUpdateStatus(
                     confirmCompleteTarget.req.id,
@@ -3248,12 +3696,13 @@ export default function BabysitterHomeScreen() {
                   )
                 }
                 disabled={updatingId === confirmCompleteTarget.req.id}
+                activeOpacity={0.85}
               >
                 {updatingId === confirmCompleteTarget.req.id ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
-                  <Text style={styles.confirmPrimaryBtnText}>
-                    ✅ Sí, finalizar turno ahora
+                  <Text style={BUTTON_STYLES.primaryText}>
+                    Sí, finalizar turno ahora
                   </Text>
                 )}
               </TouchableOpacity>
@@ -3280,10 +3729,17 @@ export default function BabysitterHomeScreen() {
         >
           <View style={styles.modalOverlay}>
             <View style={styles.confirmModalCard}>
+              <View style={styles.confirmIconCircleDanger}>
+                <AlertTriangle
+                  size={24}
+                  color={COLORS.statusDanger}
+                  strokeWidth={1.9}
+                />
+              </View>
               <Text style={styles.confirmModalTitle}>
                 {confirmCancelTarget.hasStarted
-                  ? "⚠️ Turno ya iniciado"
-                  : "⚠️ ¿Cancelar este turno confirmado?"}
+                  ? "Turno ya iniciado"
+                  : "¿Cancelar este turno confirmado?"}
               </Text>
               <Text style={styles.confirmModalSub}>
                 {confirmCancelTarget.hasStarted
@@ -3293,14 +3749,13 @@ export default function BabysitterHomeScreen() {
 
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
-                  ↩️ Al cancelar, la reserva quedará anulada y los fondos
-                  retenidos en custodia se marcarán para reembolso 100% a la
-                  familia.
+                  Al cancelar, la reserva quedará anulada y los fondos retenidos
+                  en custodia se marcarán para reembolso 100% a la familia.
                 </Text>
               </View>
 
               <TouchableOpacity
-                style={styles.confirmDangerBtn}
+                style={[BUTTON_STYLES.solidDanger, { marginBottom: 8 }]}
                 onPress={() =>
                   handleUpdateStatus(
                     confirmCancelTarget.req.id,
@@ -3309,11 +3764,12 @@ export default function BabysitterHomeScreen() {
                   )
                 }
                 disabled={updatingId === confirmCancelTarget.req.id}
+                activeOpacity={0.85}
               >
                 {updatingId === confirmCancelTarget.req.id ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
-                  <Text style={styles.confirmPrimaryBtnText}>
+                  <Text style={BUTTON_STYLES.primaryText}>
                     Sí, cancelar trabajo
                   </Text>
                 )}
@@ -3344,9 +3800,17 @@ export default function BabysitterHomeScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.notificationsModal}>
               <View style={styles.notificationsHeader}>
-                <Text style={styles.modalName}>Notificaciones 🔔</Text>
-                <TouchableOpacity onPress={() => setShowNotifications(false)}>
-                  <Text style={{ fontSize: 24, color: "#718096" }}>×</Text>
+                <View style={styles.bannerHeaderRow}>
+                  <Bell size={18} color={COLORS.brandIndigo} strokeWidth={2} />
+                  <Text style={styles.notificationsModalTitle}>
+                    Notificaciones
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.modalClosePill}
+                  onPress={() => setShowNotifications(false)}
+                >
+                  <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
               {unreadNotificationsCount > 0 && (
@@ -3354,7 +3818,7 @@ export default function BabysitterHomeScreen() {
                   onPress={markAllNotificationsAsRead}
                   style={{ marginBottom: 12, alignSelf: "flex-end" }}
                 >
-                  <Text style={{ color: "#3182ce", fontWeight: "bold" }}>
+                  <Text style={styles.markAllReadText}>
                     Marcar todas como leídas
                   </Text>
                 </TouchableOpacity>
@@ -3364,7 +3828,7 @@ export default function BabysitterHomeScreen() {
                 style={{ maxHeight: 400 }}
               >
                 {notifications.length === 0 ? (
-                  <Text style={styles.emptyText}>
+                  <Text style={styles.emptyTitle}>
                     No tienes notificaciones.
                   </Text>
                 ) : (
@@ -3405,13 +3869,12 @@ export default function BabysitterHomeScreen() {
                           {notif.message}
                         </Text>
                         <Text style={styles.notificationDate}>
-                          {new Date(notif.created_at).toLocaleString()} (
+                          {new Date(notif.created_at).toLocaleString("es-CL")} ·{" "}
                           {isDirectSupportNotif
-                            ? "Toca para abrir chat con Soporte"
+                            ? "Abrir chat con Soporte"
                             : isPayoutNotif
-                              ? "Toca para ver tu historial"
-                              : "Toca para ver"}
-                          )
+                              ? "Ver historial"
+                              : "Ver solicitud"}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -3434,16 +3897,31 @@ export default function BabysitterHomeScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.chatModalContent}>
               <View style={styles.chatHeader}>
-                <View>
-                  <Text style={styles.chatModalName}>
-                    Chat con {activeChatParent?.parent_name || "la Familia"}
-                  </Text>
-                  <Text style={{ fontSize: 12, color: "#38a169" }}>
-                    ● Conectado en tiempo real
-                  </Text>
+                <View style={styles.chatHeaderLeft}>
+                  <View style={styles.chatAvatarSmall}>
+                    <Users
+                      size={17}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                  </View>
+                  <View>
+                    <Text style={styles.chatModalName}>
+                      Chat con {activeChatParent?.parent_name || "la Familia"}
+                    </Text>
+                    <View style={styles.onlineStatusRow}>
+                      <View style={styles.onlineDot} />
+                      <Text style={styles.onlineStatusText}>
+                        Conectado en tiempo real
+                      </Text>
+                    </View>
+                  </View>
                 </View>
-                <TouchableOpacity onPress={() => setIsChatOpen(false)}>
-                  <Text style={{ fontSize: 24, color: "#718096" }}>×</Text>
+                <TouchableOpacity
+                  style={styles.modalClosePill}
+                  onPress={() => setIsChatOpen(false)}
+                >
+                  <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
 
@@ -3456,8 +3934,9 @@ export default function BabysitterHomeScreen() {
                 }
               >
                 {messages.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    No hay mensajes en esta conversación. ¡Di hola!
+                  <Text style={styles.emptyChatText}>
+                    Aún no hay mensajes en esta conversación. Escribe para
+                    coordinar los detalles del turno.
                   </Text>
                 ) : (
                   messages.map((msg, idx) => {
@@ -3476,9 +3955,16 @@ export default function BabysitterHomeScreen() {
                           ]}
                         >
                           <View style={styles.supportHeaderRow}>
-                            <Text style={styles.supportBadgeText}>
-                              🛡️ Soporte MiBabysitter
-                            </Text>
+                            <View style={styles.supportBadgeRow}>
+                              <ShieldCheck
+                                size={13}
+                                color={COLORS.brandPeachDark}
+                                strokeWidth={2.1}
+                              />
+                              <Text style={styles.supportBadgeText}>
+                                Soporte MiBabysitter
+                              </Text>
+                            </View>
                             {Boolean(timeStr) && (
                               <Text style={styles.msgTimeSupport}>
                                 {timeStr}
@@ -3538,7 +4024,7 @@ export default function BabysitterHomeScreen() {
                               }
                             >
                               {msg._optimistic
-                                ? "🕒"
+                                ? "..."
                                 : isReadByCounterpart
                                   ? "✓✓"
                                   : "✓"}
@@ -3554,7 +4040,7 @@ export default function BabysitterHomeScreen() {
               {Boolean(typingIndicatorText) && (
                 <View style={styles.typingIndicatorBar}>
                   <Text style={styles.typingIndicatorText}>
-                    ✍️ {typingIndicatorText}
+                    {typingIndicatorText}
                   </Text>
                 </View>
               )}
@@ -3563,6 +4049,7 @@ export default function BabysitterHomeScreen() {
                 <TextInput
                   style={styles.chatInput}
                   placeholder="Escribe un mensaje..."
+                  placeholderTextColor={COLORS.textMuted}
                   value={newMessage}
                   onChangeText={handleChatTextChange}
                   onSubmitEditing={sendMessage}
@@ -3572,11 +4059,19 @@ export default function BabysitterHomeScreen() {
                   style={styles.chatSendButton}
                   onPress={sendMessage}
                   disabled={sendingMessage}
+                  activeOpacity={0.85}
                 >
                   {sendingMessage ? (
-                    <ActivityIndicator color="#fff" size="small" />
+                    <ActivityIndicator
+                      color={COLORS.textInverse}
+                      size="small"
+                    />
                   ) : (
-                    <Text style={styles.chatSendButtonText}>Enviar</Text>
+                    <Send
+                      size={17}
+                      color={COLORS.textInverse}
+                      strokeWidth={2}
+                    />
                   )}
                 </TouchableOpacity>
               </View>
@@ -3589,51 +4084,69 @@ export default function BabysitterHomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  mainWrapper: { flex: 1, backgroundColor: "#f7fafc" },
+  mainWrapper: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
   container: {
     flexGrow: 1,
     alignItems: "center",
-    paddingTop: 24,
-    paddingBottom: 40,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 44,
+  },
+  boldText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
+  },
+  bannerHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  btnContentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
   },
 
+  // CABECERA
   headerContainer: {
     flexDirection: "row",
     width: "100%",
-    maxWidth: 500,
+    maxWidth: 520,
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    paddingHorizontal: 24,
+    alignItems: "center",
+    marginBottom: 14,
+    gap: 8,
   },
   headerActionsRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    marginTop: 4,
+    gap: 7,
   },
   supportHeaderBtn: {
-    position: "relative",
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "#fffaf0",
-    borderWidth: 1.5,
-    borderColor: "#d69e2e",
-    borderRadius: 20,
-    paddingVertical: 7,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1.25,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.pill,
+    paddingVertical: 8,
     paddingHorizontal: 11,
   },
   supportHeaderBtnActive: {
-    backgroundColor: "#fefcbf",
-    borderColor: "#b7791f",
+    borderColor: COLORS.brandPeach,
   },
   supportHeaderBtnText: {
+    fontFamily: FONTS.bold,
     fontSize: 12.5,
-    fontWeight: "bold",
-    color: "#975a16",
+    color: COLORS.brandPeachDark,
   },
   supportHeaderBadge: {
-    backgroundColor: "#e53e3e",
+    backgroundColor: COLORS.statusDanger,
     borderRadius: 10,
     minWidth: 18,
     height: 18,
@@ -3642,181 +4155,108 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   supportHeaderBadgeText: {
-    color: "#ffffff",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
     fontSize: 10,
-    fontWeight: "bold",
   },
-  title: {
-    fontSize: 26,
-    fontWeight: "bold",
-    color: "#1a202c",
-    marginBottom: 4,
-  },
-  subtitle: { fontSize: 14.5, color: "#718096", marginBottom: 20 },
-
-  bellButton: {
+  iconActionButton: {
     position: "relative",
-    padding: 8,
-    backgroundColor: "#edf2f7",
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOWS.subtle,
   },
-  bellIcon: { fontSize: 20 },
   badgeCount: {
     position: "absolute",
-    top: -2,
-    right: -4,
-    backgroundColor: "#e53e3e",
+    top: -3,
+    right: -3,
+    backgroundColor: COLORS.statusDanger,
     borderRadius: 10,
-    width: 20,
-    height: 20,
+    minWidth: 19,
+    height: 19,
+    paddingHorizontal: 4,
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 2,
-    borderColor: "#f7fafc",
+    borderColor: COLORS.bgCanvas,
   },
-  badgeCountText: { color: "#fff", fontSize: 10, fontWeight: "bold" },
+  badgeCountText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 10,
+  },
 
-  // BANNER BANCARIO JUST-IN-TIME (#17 FASE 1)
-  bankJitBanner: {
-    width: "90%",
-    maxWidth: 500,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1,
-    borderColor: "#90cdf4",
-    borderLeftWidth: 4,
-    borderLeftColor: "#3182ce",
-    borderRadius: 12,
-    padding: 13,
-    marginBottom: 16,
-  },
-  bankJitBannerUrgent: {
-    backgroundColor: "#f0fff4",
-    borderColor: "#68d391",
-    borderLeftColor: "#38a169",
-  },
-  bankJitTitle: {
-    fontSize: 13.5,
-    fontWeight: "bold",
-    color: "#2b6cb0",
-    marginBottom: 2,
-  },
-  bankJitTitleUrgent: {
-    color: "#22543d",
-  },
-  bankJitSub: {
-    fontSize: 12,
-    color: "#2d3748",
-    lineHeight: 16,
-  },
-  bankJitBtn: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 8,
-    paddingHorizontal: 11,
-    borderRadius: 8,
-  },
-  bankJitBtnText: {
-    color: "#ffffff",
-    fontSize: 12,
-    fontWeight: "bold",
-  },
-  bankModalCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 20,
+  // TABS PEGAJOSAS
+  stickyTabsWrapper: {
     width: "100%",
-    maxWidth: 480,
-    maxHeight: "88%",
-  },
-  bankModalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#1a202c",
-  },
-  payoutReceiptPill: {
-    backgroundColor: "#f0fff4",
-    borderWidth: 1,
-    borderColor: "#9ae6b4",
-    borderRadius: 8,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    marginBottom: 10,
-  },
-  payoutReceiptText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: "#22543d",
-  },
-  termsInlineLink: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#3182ce",
-    textDecorationLine: "underline",
-  },
-  profileTermsLinkBtn: {
-    marginTop: 12,
-    alignSelf: "flex-start",
-  },
-
-  supportUnreadBanner: {
-    width: "100%",
-    flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    backgroundColor: "#fffaf0",
-    borderWidth: 1.5,
-    borderColor: "#d69e2e",
-    borderLeftWidth: 4,
-    borderRadius: 12,
-    padding: 13,
-    marginBottom: 16,
+    backgroundColor: COLORS.bgCanvas,
+    paddingVertical: 6,
+    marginBottom: 14,
   },
-  supportUnreadBannerTitle: {
+  tabContainer: {
+    flexDirection: "row",
+    backgroundColor: COLORS.bgSubtle,
+    borderRadius: RADII.md,
+    padding: 4,
+    width: "100%",
+    maxWidth: 520,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: RADII.sm,
+  },
+  activeTab: {
+    backgroundColor: COLORS.bgSurface,
+    ...SHADOWS.subtle,
+  },
+  tabText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 13.5,
-    fontWeight: "bold",
-    color: "#975a16",
-    marginBottom: 2,
+    color: COLORS.textSecondary,
   },
-  supportUnreadBannerPreview: {
-    fontSize: 12.5,
-    color: "#744210",
-    lineHeight: 17,
+  activeTabText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandIndigo,
   },
-  supportUnreadBannerCta: {
-    backgroundColor: "#d69e2e",
-    paddingVertical: 7,
-    paddingHorizontal: 11,
-    borderRadius: 8,
-  },
-  supportUnreadBannerCtaText: {
-    color: "#ffffff",
-    fontSize: 12,
-    fontWeight: "bold",
+  contentArea: {
+    width: "100%",
+    maxWidth: 520,
+    alignItems: "center",
   },
 
+  // BANNERS JIT (WHATSAPP, BANCO, SOPORTE)
   phoneGateBanner: {
-    width: "90%",
-    maxWidth: 500,
-    backgroundColor: "#fffaf0",
+    width: "100%",
+    maxWidth: 520,
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#fbd38d",
+    borderColor: COLORS.brandPeachBorder,
     borderLeftWidth: 4,
-    borderLeftColor: "#d69e2e",
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 20,
+    borderLeftColor: COLORS.brandPeach,
+    borderRadius: RADII.md,
+    padding: 15,
+    marginBottom: 14,
   },
   phoneGateTitle: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#9c4221",
-    marginBottom: 4,
+    fontFamily: FONTS.bold,
+    fontSize: 14.5,
+    color: COLORS.brandPeachDark,
   },
   phoneGateSub: {
+    fontFamily: FONTS.regular,
     fontSize: 13,
-    color: "#744210",
+    color: COLORS.textSecondary,
+    marginTop: 4,
     marginBottom: 12,
     lineHeight: 18,
   },
@@ -3826,296 +4266,489 @@ const styles = StyleSheet.create({
   },
   phoneGateInput: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    fontFamily: FONTS.regular,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#fbd38d",
-    borderRadius: 8,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 14,
+    paddingVertical: 9,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
   },
   phoneGateBtn: {
-    backgroundColor: "#d69e2e",
+    backgroundColor: COLORS.brandIndigo,
     paddingHorizontal: 16,
     justifyContent: "center",
-    borderRadius: 8,
+    borderRadius: RADII.md,
   },
   phoneGateBtnText: {
-    color: "#ffffff",
-    fontWeight: "bold",
-    fontSize: 14,
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 13.5,
   },
 
-  tabContainer: {
+  bankJitBanner: {
+    width: "100%",
+    maxWidth: 520,
     flexDirection: "row",
-    backgroundColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 4,
-    marginBottom: 24,
-    width: "100%",
-    maxWidth: 500,
-    alignSelf: "center",
-  },
-  tab: { flex: 1, paddingVertical: 10, alignItems: "center", borderRadius: 6 },
-  activeTab: { backgroundColor: "#fff", elevation: 2 },
-  tabText: { fontSize: 14, fontWeight: "600", color: "#718096" },
-  activeTabText: { color: "#2b6cb0" },
-  contentArea: {
-    width: "100%",
-    maxWidth: 500,
     alignItems: "center",
-    paddingHorizontal: 24,
+    gap: 10,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.brandIndigo,
+    borderRadius: RADII.md,
+    padding: 14,
+    marginBottom: 14,
+  },
+  bankJitBannerUrgent: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
+    borderLeftColor: COLORS.brandSage,
+  },
+  bankJitTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.brandIndigo,
+    flexShrink: 1,
+  },
+  bankJitTitleUrgent: {
+    color: COLORS.statusSuccess,
+  },
+  bankJitSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+    marginTop: 4,
+  },
+  bankJitBtn: {
+    backgroundColor: COLORS.brandIndigo,
+    paddingVertical: 9,
+    paddingHorizontal: 13,
+    borderRadius: RADII.md,
+  },
+  bankJitBtnText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 12.5,
   },
 
-  historyTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 4,
-    alignSelf: "flex-start",
+  supportUnreadBanner: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1.25,
+    borderColor: COLORS.brandPeach,
+    borderLeftWidth: 4,
+    borderRadius: RADII.md,
+    padding: 13,
+    marginBottom: 14,
   },
-  historySubtitle: {
-    fontSize: 14,
-    color: "#718096",
-    marginBottom: 20,
-    alignSelf: "flex-start",
+  supportUnreadBannerTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.brandPeachDark,
+  },
+  supportUnreadBannerPreview: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+    lineHeight: 17,
+    marginTop: 3,
+  },
+  supportUnreadBannerCta: {
+    backgroundColor: COLORS.brandIndigo,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: RADII.md,
+  },
+  supportUnreadBannerCtaText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 12,
   },
 
-  listContainer: { width: "100%", marginBottom: 32 },
+  // EMPTY STATE
+  emptyState: {
+    width: "100%",
+    alignItems: "center",
+    padding: 24,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.subtle,
+  },
+  emptyTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 15.5,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+    marginBottom: 6,
+  },
+  emptySub: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 19,
+  },
+
+  // TARJETAS DE SOLICITUDES E HISTORIAL
+  listContainer: {
+    width: "100%",
+    marginBottom: 24,
+  },
   card: {
     width: "100%",
-    backgroundColor: "#fff",
-    padding: 20,
-    borderRadius: 12,
-    marginBottom: 16,
+    backgroundColor: COLORS.bgSurface,
+    padding: 18,
+    borderRadius: RADII.lg,
+    marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.card,
   },
   cardHighlighted: {
-    borderColor: "#d69e2e",
-    borderWidth: 2.5,
-    backgroundColor: "#fffff0",
+    borderColor: COLORS.brandPeach,
+    borderWidth: 2,
+    backgroundColor: COLORS.brandPeachSoft,
   },
   highlightBanner: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#fefcbf",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#f6e05e",
-    borderRadius: 8,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.sm,
     paddingVertical: 6,
     paddingHorizontal: 10,
     marginBottom: 12,
   },
   highlightBannerText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#975a16",
-  },
-  highlightDismissText: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#975a16",
-    paddingHorizontal: 4,
+    color: COLORS.brandPeachDark,
   },
   cardHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: 11,
     marginBottom: 12,
   },
-  requestId: { fontSize: 16, fontWeight: "bold", color: "#2d3748" },
-  parentNameSubtitle: { fontSize: 13, color: "#4a5568", marginTop: 2 },
-  badge: {
+  familyAvatarSmall: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  familyAvatarSmallText: {
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.brandIndigo,
+  },
+  requestId: {
+    fontFamily: FONTS.bold,
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
+  },
+  parentNameSubtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginTop: 1,
+  },
+  statusPillBadge: {
     paddingVertical: 4,
     paddingHorizontal: 10,
-    borderRadius: 12,
-    fontSize: 12,
-    fontWeight: "bold",
-    overflow: "hidden",
+    borderRadius: RADII.pill,
+    borderWidth: 1,
   },
-  badgePending: { backgroundColor: "#feebc8", color: "#c05621" },
-  badgeAccepted: { backgroundColor: "#c6f6d5", color: "#22543d" },
-  badgeRejected: { backgroundColor: "#fed7d7", color: "#9b2c2c" },
+  statusPillAccepted: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
+  },
+  statusPillPending: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+  },
+  statusPillMuted: {
+    backgroundColor: COLORS.bgSubtle,
+    borderColor: COLORS.borderSubtle,
+  },
+  statusPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+  },
+  statusPillTextAccepted: {
+    color: COLORS.statusSuccess,
+  },
+  statusPillTextPending: {
+    color: COLORS.brandPeachDark,
+  },
+  statusPillTextMuted: {
+    color: COLORS.textSecondary,
+  },
 
   jobDetailsBox: {
-    backgroundColor: "#ebf8ff",
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     padding: 12,
-    borderRadius: 8,
-    marginBottom: 12,
+    borderRadius: RADII.md,
+    marginBottom: 10,
+    gap: 5,
+  },
+  detailLineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
   },
   jobDetailsText: {
-    fontSize: 14,
-    color: "#2b6cb0",
-    fontWeight: "600",
-    marginBottom: 2,
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    flex: 1,
   },
   overnightBadgeRow: {
-    marginTop: 6,
+    marginTop: 5,
     gap: 4,
   },
   overnightBadge: {
     alignSelf: "flex-start",
-    backgroundColor: "#ffffff",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.brandIndigoSoft,
     borderWidth: 1,
-    borderColor: "#90cdf4",
-    borderRadius: 999,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.pill,
     paddingVertical: 3,
     paddingHorizontal: 10,
   },
   overnightBadgeText: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#2b6cb0",
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.brandIndigo,
   },
   overnightReturnHint: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#2c5282",
+    color: COLORS.brandIndigo,
     lineHeight: 16,
-  },
-  trasnocheOptInHint: {
-    fontSize: 12,
-    color: "#4a5568",
-    marginTop: 8,
-    lineHeight: 17,
   },
 
+  // PRIVACIDAD & MAPA APROXIMADO
   privacyLockBanner: {
-    backgroundColor: "#fffaf0",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#fbd38d",
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 12,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
+    padding: 12,
+    marginBottom: 10,
   },
   privacyLockTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#9c4221",
-    marginBottom: 2,
+    color: COLORS.brandPeachDark,
   },
   privacyLockDesc: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#744210",
-    lineHeight: 16,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+    marginTop: 4,
   },
   approxMapSection: {
     marginTop: 10,
   },
   approxMapToggleBtn: {
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1,
-    borderColor: "#90cdf4",
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
   },
   approxMapToggleText: {
-    fontSize: 13,
-    fontWeight: "bold",
-    color: "#2b6cb0",
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
   },
 
+  // DESGLOSE FINANCIERO (SALVIA)
   breakdownToggleBtn: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     width: "100%",
-    backgroundColor: "#f0fff4",
+    backgroundColor: COLORS.brandSageSoft,
     borderWidth: 1,
-    borderColor: "#c6f6d5",
+    borderColor: COLORS.brandSageBorder,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 8,
-    marginBottom: 8,
+    borderRadius: RADII.md,
+    marginBottom: 10,
   },
-  breakdownToggleText: { fontSize: 14, fontWeight: "bold", color: "#2f855a" },
-  breakdownToggleArrow: { fontSize: 12, fontWeight: "600", color: "#38a169" },
+  breakdownToggleLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  breakdownToggleRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  breakdownToggleText: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 14,
+    color: COLORS.statusSuccess,
+  },
+  breakdownToggleArrow: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.statusSuccess,
+  },
   breakdownCard: {
     width: "100%",
-    backgroundColor: "#f8fafc",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 12,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 13,
+    marginBottom: 10,
   },
   breakdownRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginVertical: 3,
+    gap: 8,
   },
-  breakdownLabel: { fontSize: 13, color: "#4a5568" },
-  breakdownValue: { fontSize: 13, fontWeight: "600", color: "#2d3748" },
-  breakdownTotalLabel: { fontSize: 13.5, fontWeight: "bold", color: "#1a202c" },
-  breakdownTotalValue: { fontSize: 15, fontWeight: "bold", color: "#2f855a" },
+  breakdownLabel: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    flexShrink: 1,
+  },
+  breakdownValue: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  breakdownTotalLabel: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  breakdownTotalValue: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 15,
+    color: COLORS.statusSuccess,
+  },
   breakdownDivider: {
     height: 1,
-    backgroundColor: "#e2e8f0",
-    marginVertical: 6,
+    backgroundColor: COLORS.borderSubtle,
+    marginVertical: 7,
   },
   paymentStatusPill: {
     marginTop: 8,
     paddingVertical: 6,
     paddingHorizontal: 10,
-    borderRadius: 6,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
     alignItems: "center",
   },
-  paymentStatusPillText: { fontSize: 12, fontWeight: "bold" },
-
+  paymentStatusPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+  },
   legalDisclaimerBox: {
-    backgroundColor: "#f7fafc",
+    backgroundColor: COLORS.bgSurface,
     padding: 10,
-    borderRadius: 6,
+    borderRadius: RADII.sm,
     marginTop: 8,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
   },
   legalDisclaimerText: {
-    fontSize: 11,
-    color: "#718096",
-    lineHeight: 15,
-    textAlign: "justify",
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
+  },
+  termsInlineLink: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+    textDecorationLine: "underline",
   },
 
+  // TURNO CONFIRMADO Y DATOS DE FAMILIA
   acceptedBanner: {
-    backgroundColor: "#c6f6d5",
+    backgroundColor: COLORS.brandSageSoft,
     borderWidth: 1,
-    borderColor: "#9ae6b4",
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 12,
+    borderColor: COLORS.brandSageBorder,
+    padding: 13,
+    borderRadius: RADII.md,
+    marginBottom: 10,
     alignItems: "center",
   },
   phaseBadgePill: {
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingVertical: 3,
     paddingHorizontal: 10,
     marginBottom: 6,
   },
   phaseBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 11.5,
-    fontWeight: "bold",
+  },
+  acceptedTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 2,
   },
   acceptedBannerTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#22543d",
-    marginBottom: 4,
+    fontFamily: FONTS.bold,
+    fontSize: 15.5,
+    color: COLORS.statusSuccess,
   },
-  acceptedBannerSub: { fontSize: 14, color: "#2f855a", textAlign: "center" },
+  acceptedBannerSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.brandSageDark,
+    textAlign: "center",
+  },
 
   parentContactBox: {
-    backgroundColor: "#f8fafc",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
     padding: 14,
-    borderRadius: 8,
-    marginBottom: 12,
+    borderRadius: RADII.md,
+    marginBottom: 10,
   },
   contactBoxHeaderRow: {
     flexDirection: "row",
@@ -4125,378 +4758,320 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   contactBoxTitle: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#4a5568",
+    fontFamily: FONTS.bold,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
     flex: 1,
   },
   unlockedPill: {
-    backgroundColor: "#c6f6d5",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
     paddingVertical: 3,
     paddingHorizontal: 8,
-    borderRadius: 10,
+    borderRadius: RADII.pill,
   },
   unlockedPillText: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "bold",
-    color: "#22543d",
+    color: COLORS.statusSuccess,
   },
-  contactText: { fontSize: 14, color: "#4a5568", marginBottom: 4 },
+  contactText: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
+    marginBottom: 4,
+  },
   contactTextMuted: {
-    fontSize: 13,
-    color: "#9c4221",
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.brandPeachDark,
     fontStyle: "italic",
     marginBottom: 6,
   },
-  historyPrivacyNote: {
-    fontSize: 12,
-    color: "#718096",
-    fontStyle: "italic",
-    marginTop: 4,
-  },
-  auditMetaText: {
-    fontSize: 12,
-    color: "#2b6cb0",
-    fontWeight: "600",
-    marginBottom: 4,
-  },
 
-  // BARRA DE TRASLADO RÁPIDO (#28 FASE 1)
+  // BARRA DE TRASLADO (MAPS / WAZE / COPIAR)
   navActionsRow: {
     flexDirection: "row",
     gap: 8,
-    marginTop: 8,
-    marginBottom: 4,
+    marginTop: 10,
+    marginBottom: 10,
   },
   navBtn: {
     flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 8,
-    borderRadius: 8,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 5,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
   },
-  navBtnMaps: {
-    backgroundColor: "#ebf8ff",
-    borderColor: "#90cdf4",
-  },
-  navBtnMapsText: {
-    color: "#2b6cb0",
-    fontWeight: "bold",
-    fontSize: 13,
-  },
-  navBtnWaze: {
-    backgroundColor: "#e6fffa",
-    borderColor: "#81e6d9",
-  },
-  navBtnWazeText: {
-    color: "#234e52",
-    fontWeight: "bold",
-    fontSize: 13,
-  },
-  navBtnCopy: {
-    backgroundColor: "#edf2f7",
-    borderColor: "#cbd5e0",
-  },
-  navBtnCopyText: {
-    color: "#4a5568",
-    fontWeight: "bold",
+  navBtnText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textPrimary,
     fontSize: 13,
   },
   navBtnCopied: {
-    backgroundColor: "#c6f6d5",
-    borderColor: "#68d391",
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
   },
   navBtnCopiedText: {
-    color: "#22543d",
-    fontWeight: "bold",
-    fontSize: 13,
+    color: COLORS.statusSuccess,
   },
 
-  contactButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 8,
+  secondaryActionsRow: {
+    flexDirection: "row",
+    gap: 8,
     width: "100%",
+    marginTop: 4,
   },
-  chatAppButton: {
-    backgroundColor: "#805ad5",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 8,
-    width: "100%",
+  secondaryActionFlex: {
+    flex: 1,
   },
   chatBtnContentRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    flexWrap: "wrap",
+    gap: 7,
   },
   chatUnreadPill: {
-    backgroundColor: "#e53e3e",
+    backgroundColor: COLORS.statusDanger,
     borderRadius: 10,
-    minWidth: 20,
-    height: 20,
-    paddingHorizontal: 6,
+    minWidth: 19,
+    height: 19,
+    paddingHorizontal: 5,
     justifyContent: "center",
     alignItems: "center",
   },
   chatUnreadPillText: {
-    color: "#ffffff",
-    fontSize: 11,
-    fontWeight: "bold",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 10.5,
   },
   chatSupportAlertPill: {
-    backgroundColor: "#fefcbf",
-    borderRadius: 10,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderRadius: RADII.pill,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderWidth: 1,
-    borderColor: "#d69e2e",
+    borderColor: COLORS.brandPeachBorder,
   },
   chatSupportAlertText: {
-    color: "#975a16",
-    fontSize: 11,
-    fontWeight: "bold",
+    fontFamily: FONTS.bold,
+    color: COLORS.brandPeachDark,
+    fontSize: 10.5,
   },
-  chatAppButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-
-  calendarButton: {
-    backgroundColor: "#ecc94b",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 8,
+  supportUnreadNotice: {
+    flexDirection: "row",
     alignItems: "center",
-    marginTop: 8,
-  },
-  calendarButtonText: { color: "#744210", fontWeight: "bold", fontSize: 14 },
-
-  whatsappButton: {
-    backgroundColor: "#25D366",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 8,
-  },
-  contactButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-
-  completeButton: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 8,
-  },
-  completeButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-  completeButtonLocked: {
-    backgroundColor: "#edf2f7",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: "center",
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.sm,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
     marginTop: 8,
+  },
+  supportUnreadNoticeText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.brandPeachDark,
+  },
+
+  dateText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginBottom: 10,
+    marginTop: 2,
+  },
+  actionColumn: {
+    width: "100%",
+    gap: 4,
+  },
+  completeButtonLocked: {
+    backgroundColor: COLORS.bgSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: RADII.md,
+    alignItems: "center",
   },
   completeButtonLockedText: {
-    color: "#718096",
-    fontWeight: "bold",
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textMuted,
     fontSize: 13,
     textAlign: "center",
   },
   earlyCloseHint: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#4a5568",
+    color: COLORS.textSecondary,
     textAlign: "center",
     marginTop: 6,
     lineHeight: 16,
   },
 
-  // MODALES DE DOBLE CONFIRMACIÓN (#29 FASE 1)
-  confirmModalCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 22,
+  // HISTORIAL
+  sectionHeaderBlock: {
     width: "100%",
-    maxWidth: 440,
-  },
-  confirmModalTitle: {
-    fontSize: 19,
-    fontWeight: "bold",
-    color: "#1a202c",
-    textAlign: "center",
-    marginBottom: 8,
-  },
-  confirmModalSub: {
-    fontSize: 14,
-    color: "#4a5568",
-    textAlign: "center",
-    lineHeight: 20,
     marginBottom: 14,
+    paddingHorizontal: 2,
   },
-  confirmSummaryBox: {
-    backgroundColor: "#f0fff4",
-    borderWidth: 1,
-    borderColor: "#9ae6b4",
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
-    gap: 4,
-  },
-  confirmSummaryLine: {
-    fontSize: 13.5,
-    color: "#2d3748",
-    fontWeight: "600",
-  },
-  confirmSummaryMoney: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#22543d",
-    marginTop: 4,
-  },
-  confirmWarningBox: {
-    backgroundColor: "#fffaf0",
-    borderWidth: 1,
-    borderColor: "#fbd38d",
-    borderRadius: 10,
-    padding: 11,
-    marginBottom: 16,
-  },
-  confirmWarningText: {
-    fontSize: 12.5,
-    color: "#744210",
-    lineHeight: 18,
-  },
-  confirmDangerBox: {
-    backgroundColor: "#fff5f5",
-    borderWidth: 1,
-    borderColor: "#feb2b2",
-    borderRadius: 10,
-    padding: 11,
-    marginBottom: 16,
-  },
-  confirmDangerText: {
-    fontSize: 12.5,
-    color: "#9b2c2c",
-    lineHeight: 18,
-  },
-  confirmPrimaryBtn: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  confirmDangerBtn: {
-    backgroundColor: "#e53e3e",
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  confirmPrimaryBtnText: {
-    color: "#ffffff",
-    fontSize: 15,
-    fontWeight: "bold",
-  },
-  confirmSecondaryBtn: {
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  confirmSecondaryBtnText: {
-    color: "#718096",
-    fontSize: 14,
-    fontWeight: "bold",
-  },
-
-  dateText: { fontSize: 13, color: "#718096", marginBottom: 16 },
-  actionRow: { flexDirection: "row", gap: 12, marginTop: 8 },
-  actionButton: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  acceptButton: { backgroundColor: "#38a169" },
-  rejectButton: { backgroundColor: "#e53e3e" },
-  actionButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-  emptyText: {
-    fontSize: 16,
-    color: "#a0aec0",
-    fontStyle: "italic",
-    marginBottom: 32,
-    textAlign: "center",
-    marginTop: 20,
-  },
-
-  profileCard: {
-    width: "100%",
-    backgroundColor: "#fff",
-    borderRadius: 12,
-    padding: 20,
-    elevation: 2,
-    marginBottom: 24,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-  },
-  profileCardTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#2d3748",
+  historyTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 20,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.3,
     marginBottom: 4,
   },
-  profileCardSubtitle: { fontSize: 14, color: "#718096", marginBottom: 16 },
-  label: { fontSize: 14, fontWeight: "600", color: "#4a5568", marginBottom: 8 },
-  input: {
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    backgroundColor: "#f8fafc",
-    marginBottom: 16,
+  historySubtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
   },
-  textArea: { height: 100, textAlignVertical: "top" },
+  payoutReceiptPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.sm,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginBottom: 8,
+  },
+  payoutReceiptText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.statusSuccess,
+    flex: 1,
+  },
+  archivedPrivacyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 6,
+  },
+  historyPrivacyNote: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    fontStyle: "italic",
+    flex: 1,
+  },
+  auditMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
+  auditMetaText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.statusSuccess,
+    flex: 1,
+  },
 
+  // PERFIL
+  profileCard: {
+    width: "100%",
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    padding: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.card,
+  },
+  profileCardTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 18,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
+  },
+  profileCardSubtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    marginTop: 4,
+    marginBottom: 16,
+    lineHeight: 19,
+  },
+  label: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginBottom: 7,
+  },
+  input: {
+    fontFamily: FONTS.regular,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.bgCanvas,
+    marginBottom: 15,
+  },
+  textArea: {
+    height: 96,
+    textAlignVertical: "top",
+  },
   currencyInputContainer: {
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    backgroundColor: "#f8fafc",
-    marginBottom: 16,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgCanvas,
+    marginBottom: 15,
     overflow: "hidden",
   },
   currencyPrefix: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 12,
-    backgroundColor: "#edf2f7",
-    color: "#4a5568",
-    fontWeight: "bold",
-    fontSize: 15,
+    backgroundColor: COLORS.bgSubtle,
+    fontFamily: FONTS.bold,
+    color: COLORS.textSecondary,
+    fontSize: 14,
     borderRightWidth: 1,
-    borderRightColor: "#e2e8f0",
+    borderRightColor: COLORS.borderSubtle,
   },
   currencyInput: {
     flex: 1,
-    padding: 12,
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     fontSize: 15,
+    color: COLORS.textPrimary,
   },
-
-  sectionDivider: { height: 1, backgroundColor: "#e2e8f0", marginVertical: 20 },
+  sectionDivider: {
+    height: 1,
+    backgroundColor: COLORS.bgSubtle,
+    marginVertical: 18,
+  },
   availabilityHelperText: {
+    fontFamily: FONTS.regular,
     fontSize: 13,
-    color: "#718096",
-    lineHeight: 18,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
     marginBottom: 16,
   },
   sectionHeaderRow: {
@@ -4512,173 +5087,376 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   selectionCountBadge: {
-    backgroundColor: "#fefcbf",
+    backgroundColor: COLORS.brandIndigoSoft,
     borderWidth: 1,
-    borderColor: "#d69e2e",
-    borderRadius: 999,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.pill,
     paddingVertical: 2,
     paddingHorizontal: 8,
   },
   selectionCountText: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#975a16",
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 11.5,
+    color: COLORS.brandIndigo,
   },
   quickSelectBtn: {
     paddingVertical: 3,
     paddingHorizontal: 10,
-    borderRadius: 999,
-    backgroundColor: "#edf2f7",
-    borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSubtle,
   },
   quickSelectBtnText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "700",
-    color: "#2b6cb0",
+    color: COLORS.brandIndigo,
   },
   sectionTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#2d3748",
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
   },
   gridBlock: {
     marginBottom: 18,
   },
-
-  saveButton: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 8,
+  trasnocheOptInBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 7,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.sm,
+    padding: 10,
+    marginTop: 10,
+  },
+  trasnocheOptInHint: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
   },
   saveButtonSuccess: {
-    backgroundColor: "#38a169",
+    backgroundColor: COLORS.brandSage,
   },
-  saveButtonText: { color: "#fff", fontSize: 16, fontWeight: "bold" },
-
-  footerContainer: {
-    padding: 16,
-    backgroundColor: "#ffffff",
-    borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
+  profileTermsLinkBtn: {
+    marginTop: 14,
+    flexDirection: "row",
     alignItems: "center",
-    width: "100%",
-  },
-  signOutButton: {
-    backgroundColor: "#e53e3e",
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    width: "100%",
-    maxWidth: 500,
-    alignItems: "center",
-  },
-  signOutButtonText: {
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: "bold",
+    gap: 6,
   },
 
+  // MODALES
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 16,
   },
-  modalName: {
-    fontSize: 22,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 4,
-    textAlign: "center",
+  modalClosePill: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.bgSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bankModalCard: {
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 20,
+    width: "100%",
+    maxWidth: 480,
+    maxHeight: "88%",
+    ...SHADOWS.modal,
+  },
+  bankModalTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 17,
+    color: COLORS.textPrimary,
   },
 
+  confirmModalCard: {
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 22,
+    width: "100%",
+    maxWidth: 440,
+    ...SHADOWS.modal,
+  },
+  confirmIconCircleSage: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+    marginBottom: 12,
+  },
+  confirmIconCircleDanger: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.statusDangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusDangerBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+    marginBottom: 12,
+  },
+  confirmModalTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 19,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+    marginBottom: 6,
+  },
+  confirmModalSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  confirmSummaryBox: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    padding: 12,
+    marginBottom: 12,
+    gap: 4,
+  },
+  confirmSummaryLine: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  confirmSummaryMoney: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 14.5,
+    color: COLORS.statusSuccess,
+    marginTop: 4,
+  },
+  confirmWarningBox: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 16,
+  },
+  confirmWarningText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 18,
+  },
+  confirmDangerBox: {
+    backgroundColor: COLORS.statusDangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusDangerBorder,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 16,
+  },
+  confirmDangerText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.statusDanger,
+    lineHeight: 18,
+  },
+  confirmSecondaryBtn: {
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  confirmSecondaryBtnText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textSecondary,
+    fontSize: 14,
+  },
+
+  // NOTIFICACIONES
   notificationsModal: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 24,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 20,
     width: "100%",
     maxWidth: 480,
     maxHeight: "80%",
+    ...SHADOWS.modal,
   },
   notificationsHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
+    borderBottomColor: COLORS.bgSubtle,
     paddingBottom: 12,
   },
+  notificationsModalTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 18,
+    color: COLORS.textPrimary,
+  },
+  markAllReadText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.brandIndigo,
+  },
   notificationCard: {
-    padding: 12,
-    backgroundColor: "#f7fafc",
-    borderRadius: 8,
+    padding: 13,
+    backgroundColor: COLORS.bgCanvas,
+    borderRadius: RADII.md,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: "#edf2f7",
+    borderColor: COLORS.borderSubtle,
   },
-  notificationUnread: { backgroundColor: "#ebf8ff", borderColor: "#bee3f8" },
+  notificationUnread: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
+  },
   notificationHeaderRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 4,
   },
-  notificationTitle: { fontSize: 15, fontWeight: "bold", color: "#2d3748" },
-  unreadDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: "#3182ce",
+  notificationTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
   },
-  notificationMessage: { fontSize: 14, color: "#4a5568", marginBottom: 6 },
-  notificationDate: { fontSize: 12, color: "#a0aec0" },
+  unreadDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: COLORS.brandIndigo,
+  },
+  notificationMessage: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
+    marginBottom: 5,
+  },
+  notificationDate: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+  },
 
+  // CHAT 2.0 EN RUTA C
   chatModalContent: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     width: "100%",
     maxWidth: 480,
-    height: "80%",
-    display: "flex",
-    flexDirection: "column",
+    height: "82%",
+    overflow: "hidden",
+    ...SHADOWS.modal,
   },
   chatHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
+    borderBottomColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
   },
-  chatModalName: { fontSize: 18, fontWeight: "bold", color: "#2d3748" },
-  chatScroll: { flex: 1, backgroundColor: "#f7fafc" },
+  chatHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  chatAvatarSmall: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatModalName: {
+    fontFamily: FONTS.bold,
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+  },
+  onlineStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 1,
+  },
+  onlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.brandSage,
+  },
+  onlineStatusText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: COLORS.brandSageDark,
+  },
+  chatScroll: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
+  emptyChatText: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    color: COLORS.textMuted,
+    textAlign: "center",
+    marginTop: 28,
+    lineHeight: 20,
+  },
   messageBubble: {
-    maxWidth: "80%",
-    padding: 12,
-    borderRadius: 12,
+    maxWidth: "82%",
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: RADII.lg,
     marginBottom: 8,
   },
   messageMe: {
     alignSelf: "flex-end",
-    backgroundColor: "#805ad5",
+    backgroundColor: COLORS.brandIndigo,
     borderBottomRightRadius: 4,
   },
   messageThem: {
     alignSelf: "flex-start",
-    backgroundColor: "#e2e8f0",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     borderBottomLeftRadius: 4,
   },
   messageSupport: {
     alignSelf: "stretch",
-    backgroundColor: "#fffaf0",
-    borderWidth: 1.5,
-    borderColor: "#d69e2e",
-    borderRadius: 12,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1.25,
+    borderColor: COLORS.brandPeach,
+    borderRadius: RADII.md,
     padding: 12,
     marginBottom: 10,
   },
@@ -4688,19 +5466,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 4,
   },
+  supportBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
   supportBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#9c4221",
+    color: COLORS.brandPeachDark,
   },
   supportMessageText: {
-    fontSize: 14,
-    color: "#744210",
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    lineHeight: 19,
+  },
+  messageText: {
+    fontFamily: FONTS.regular,
+    fontSize: 14.5,
     lineHeight: 20,
   },
-  messageText: { fontSize: 15 },
-  messageTextMe: { color: "#ffffff" },
-  messageTextThem: { color: "#2d3748" },
+  messageTextMe: {
+    color: COLORS.textInverse,
+  },
+  messageTextThem: {
+    color: COLORS.textPrimary,
+  },
   msgMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -4709,63 +5501,70 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   msgTimeMe: {
+    fontFamily: FONTS.regular,
     fontSize: 10,
-    color: "#e9d8fd",
+    color: "#CFD5EB",
   },
   msgTimeThem: {
+    fontFamily: FONTS.regular,
     fontSize: 10,
-    color: "#718096",
+    color: COLORS.textMuted,
   },
   msgTimeSupport: {
+    fontFamily: FONTS.medium,
     fontSize: 10,
-    color: "#975a16",
+    color: COLORS.brandPeachDark,
   },
   msgCheckSent: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    color: "#e9d8fd",
-    fontWeight: "bold",
+    color: "#CFD5EB",
   },
   msgCheckRead: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    color: "#90cdf4",
-    fontWeight: "bold",
+    color: "#7AC1AE",
   },
   typingIndicatorBar: {
     paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: "#f7fafc",
+    paddingVertical: 7,
+    backgroundColor: COLORS.bgCanvas,
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
+    borderTopColor: COLORS.borderSubtle,
   },
   typingIndicatorText: {
+    fontFamily: FONTS.medium,
     fontSize: 12,
     fontStyle: "italic",
-    color: "#805ad5",
-    fontWeight: "600",
+    color: COLORS.brandIndigo,
   },
   chatInputRow: {
     flexDirection: "row",
+    alignItems: "center",
     padding: 12,
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
-    backgroundColor: "#ffffff",
+    borderTopColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
+    gap: 8,
   },
   chatInput: {
     flex: 1,
+    fontFamily: FONTS.regular,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 20,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.pill,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    fontSize: 15,
-    backgroundColor: "#f8fafc",
-    marginRight: 8,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.bgCanvas,
   },
   chatSendButton: {
-    backgroundColor: "#805ad5",
-    paddingHorizontal: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.brandIndigo,
+    alignItems: "center",
     justifyContent: "center",
-    borderRadius: 20,
   },
-  chatSendButtonText: { color: "#ffffff", fontWeight: "bold" },
 });

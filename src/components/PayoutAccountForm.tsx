@@ -1,5 +1,6 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import TermsModal from "@/components/TermsModal";
+import { BUTTON_STYLES, COLORS, FONTS, RADII } from "@/theme/tokens";
 import {
   CHILEAN_ACCOUNT_TYPES,
   CHILEAN_BANKS,
@@ -11,6 +12,18 @@ import {
   maskAccountNumber,
 } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Edit3,
+  FileText,
+  Info,
+  Landmark,
+  Lock,
+  Sparkles,
+} from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -246,22 +259,33 @@ export default function PayoutAccountForm({
       <View style={styles.summaryCard}>
         <View style={styles.summaryHeader}>
           <View style={styles.verifiedBadge}>
+            <CheckCircle2
+              size={13}
+              color={COLORS.statusSuccess}
+              strokeWidth={2.2}
+            />
             <Text style={styles.verifiedBadgeText}>
-              ✅ Cuenta lista para pagos
+              Cuenta lista para pagos
             </Text>
           </View>
           <TouchableOpacity
             style={styles.editBtn}
             onPress={() => setIsEditing(true)}
+            activeOpacity={0.8}
           >
-            <Text style={styles.editBtnText}>✏️ Editar</Text>
+            <Edit3 size={13} color={COLORS.brandIndigo} strokeWidth={2} />
+            <Text style={styles.editBtnText}>Editar</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.summaryMain}>
-          🏦 {initialAccount.bank_name} · {initialAccount.account_type}
-        </Text>
-        <Text style={styles.summarySub}>
+        <View style={styles.summaryMainRow}>
+          <Landmark size={15} color={COLORS.brandIndigo} strokeWidth={2} />
+          <Text style={styles.summaryMain}>
+            {initialAccount.bank_name} · {initialAccount.account_type}
+          </Text>
+        </View>
+
+        <Text style={styles.summarySubTabular}>
           Cuenta: {maskAccountNumber(initialAccount.account_number)} · RUT:{" "}
           {formatRut(initialAccount.rut)}
         </Text>
@@ -275,10 +299,13 @@ export default function PayoutAccountForm({
           </Text>
         ) : null}
 
-        <Text style={styles.slaNote}>
-          ⏱️ Las liquidaciones se transfieren en 24 a 48 horas hábiles tras
-          finalizar cada turno.
-        </Text>
+        <View style={styles.slaNoteRow}>
+          <Clock size={13} color={COLORS.brandSageDark} strokeWidth={2} />
+          <Text style={styles.slaNote}>
+            Las liquidaciones se transfieren en 24 a 48 horas hábiles tras
+            finalizar cada turno.
+          </Text>
+        </View>
       </View>
     );
   }
@@ -286,9 +313,12 @@ export default function PayoutAccountForm({
   return (
     <View style={styles.formContainer}>
       <View style={styles.privacyBanner}>
-        <Text style={styles.privacyBannerTitle}>
-          🔒 Información estrictamente confidencial
-        </Text>
+        <View style={styles.bannerHeaderRow}>
+          <Lock size={14} color={COLORS.brandPeachDark} strokeWidth={2} />
+          <Text style={styles.privacyBannerTitle}>
+            Información estrictamente confidencial
+          </Text>
+        </View>
         <Text style={styles.privacyBannerText}>
           Estos datos nunca son visibles para las familias. Se resguardan en
           acceso privado únicamente para transferirte tus ganancias (70% líquido
@@ -300,6 +330,7 @@ export default function PayoutAccountForm({
       <TextInput
         style={styles.input}
         placeholder="Ej: Camila Andrea Pérez Soto"
+        placeholderTextColor={COLORS.textMuted}
         value={holderName}
         onChangeText={setHolderName}
       />
@@ -307,31 +338,48 @@ export default function PayoutAccountForm({
       <View style={styles.rutLabelRow}>
         <Text style={styles.label}>RUT del titular *</Text>
         {rutHasInput && (
-          <Text
-            style={[
-              styles.rutStatusText,
-              rutValid ? styles.rutValid : styles.rutInvalid,
-            ]}
-          >
-            {rutValid ? "✅ RUT válido" : "⚠️ Revisa el DV"}
-          </Text>
+          <View style={styles.rutStatusBadge}>
+            {rutValid ? (
+              <CheckCircle2
+                size={13}
+                color={COLORS.statusSuccess}
+                strokeWidth={2.2}
+              />
+            ) : (
+              <AlertCircle
+                size={13}
+                color={COLORS.statusDanger}
+                strokeWidth={2.2}
+              />
+            )}
+            <Text
+              style={[
+                styles.rutStatusText,
+                rutValid ? styles.rutValid : styles.rutInvalid,
+              ]}
+            >
+              {rutValid ? "RUT válido" : "Revisa el dígito verificador"}
+            </Text>
+          </View>
         )}
       </View>
       <TextInput
         style={[
           styles.input,
+          styles.tabularInput,
           rutHasInput && !rutValid && styles.inputError,
           rutValid && styles.inputSuccess,
         ]}
         placeholder="12.345.678-9"
+        placeholderTextColor={COLORS.textMuted}
         value={rut}
         onChangeText={handleRutChange}
         autoCapitalize="characters"
         maxLength={12}
       />
 
-      <Text style={styles.label}>Banco o Prepago *</Text>
-      <View style={{ marginBottom: 12 }}>
+      <Text style={styles.label}>Banco o prepago *</Text>
+      <View style={{ marginBottom: 14 }}>
         <AdaptiveChipGrid
           options={[...CHILEAN_BANKS]}
           mode="single"
@@ -350,7 +398,8 @@ export default function PayoutAccountForm({
           <Text style={styles.label}>Nombre del banco *</Text>
           <TextInput
             style={styles.input}
-            placeholder="Ej: Coopeuch, Copeuch, Banco Ripley..."
+            placeholder="Ej: Coopeuch, Banco Ripley..."
+            placeholderTextColor={COLORS.textMuted}
             value={customBankName}
             onChangeText={setCustomBankName}
           />
@@ -375,30 +424,36 @@ export default function PayoutAccountForm({
           suggestedCuentaRut &&
           accountNumber !== suggestedCuentaRut && (
             <TouchableOpacity
+              style={styles.shortcutBtn}
               onPress={() => setAccountNumber(suggestedCuentaRut)}
             >
+              <Sparkles size={12} color={COLORS.brandIndigo} strokeWidth={2} />
               <Text style={styles.cuentaRutShortcut}>
-                ✨ Usar mi RUT ({suggestedCuentaRut})
+                Usar mi RUT ({suggestedCuentaRut})
               </Text>
             </TouchableOpacity>
           )}
       </View>
       <TextInput
-        style={styles.input}
+        style={[styles.input, styles.tabularInput]}
         placeholder={
           isBancoEstadoCuentaRut
             ? "Tu RUT sin puntos ni dígito verificador"
             : "Ej: 00123456789"
         }
+        placeholderTextColor={COLORS.textMuted}
         value={accountNumber}
         onChangeText={(txt) => setAccountNumber(txt.replace(/\D/g, ""))}
         keyboardType="number-pad"
       />
       {isBancoEstadoCuentaRut && (
-        <Text style={styles.helperHint}>
-          💡 En CuentaRUT el número de cuenta es tu RUT sin puntos ni guion ni
-          dígito verificador.
-        </Text>
+        <View style={styles.helperRow}>
+          <Info size={13} color={COLORS.textMuted} strokeWidth={2} />
+          <Text style={styles.helperHint}>
+            En CuentaRUT el número de cuenta es tu RUT sin puntos, guion ni
+            dígito verificador.
+          </Text>
+        </View>
       )}
 
       <Text style={styles.label}>
@@ -407,6 +462,7 @@ export default function PayoutAccountForm({
       <TextInput
         style={styles.input}
         placeholder="tu@correo.com"
+        placeholderTextColor={COLORS.textMuted}
         value={payoutEmail}
         onChangeText={setPayoutEmail}
         autoCapitalize="none"
@@ -424,7 +480,9 @@ export default function PayoutAccountForm({
             isThirdPartyHolder && styles.checkboxBoxChecked,
           ]}
         >
-          {isThirdPartyHolder && <Text style={styles.checkboxTick}>✓</Text>}
+          {isThirdPartyHolder && (
+            <Check size={13} color={COLORS.textInverse} strokeWidth={3} />
+          )}
         </View>
         <Text style={styles.checkboxLabel}>
           Esta cuenta pertenece a un tercero (ej. familiar) y autorizo
@@ -437,36 +495,48 @@ export default function PayoutAccountForm({
         style={styles.privacyLinkBtn}
         onPress={() => setShowPrivacyTerms(true)}
       >
+        <FileText size={14} color={COLORS.brandIndigo} strokeWidth={1.9} />
         <Text style={styles.privacyLinkText}>
-          📄 Ver Política de Pagos y Protección de Datos (Ley 21.719)
+          Ver Política de Pagos y Protección de Datos (Ley 21.719)
         </Text>
       </TouchableOpacity>
 
       <View style={styles.actionsRow}>
         {(initialAccount || onCancel) && (
           <TouchableOpacity
-            style={styles.cancelBtn}
+            style={BUTTON_STYLES.secondary}
             onPress={() => {
               if (initialAccount) setIsEditing(false);
               onCancel?.();
             }}
             disabled={saving}
+            activeOpacity={0.8}
           >
-            <Text style={styles.cancelBtnText}>Cancelar</Text>
+            <Text style={BUTTON_STYLES.secondaryText}>Cancelar</Text>
           </TouchableOpacity>
         )}
 
         <TouchableOpacity
-          style={[styles.saveBtn, savedFeedback && styles.saveBtnSuccess]}
+          style={[
+            BUTTON_STYLES.primary,
+            { flex: 1 },
+            savedFeedback && styles.saveBtnSuccess,
+          ]}
           onPress={handleSave}
           disabled={saving || savedFeedback}
+          activeOpacity={0.85}
         >
           {saving ? (
-            <ActivityIndicator color="#ffffff" size="small" />
+            <ActivityIndicator color={COLORS.textInverse} size="small" />
           ) : savedFeedback ? (
-            <Text style={styles.saveBtnText}>¡Cuenta Guardada! ✅</Text>
+            <View style={styles.btnContentRow}>
+              <Check size={16} color={COLORS.textInverse} strokeWidth={2.5} />
+              <Text style={BUTTON_STYLES.primaryText}>Cuenta guardada</Text>
+            </View>
           ) : (
-            <Text style={styles.saveBtnText}>Guardar Datos Bancarios</Text>
+            <Text style={BUTTON_STYLES.primaryText}>
+              Guardar datos bancarios
+            </Text>
           )}
         </TouchableOpacity>
       </View>
@@ -483,87 +553,122 @@ export default function PayoutAccountForm({
 const styles = StyleSheet.create({
   summaryCard: {
     width: "100%",
-    backgroundColor: "#F0FFF4",
+    backgroundColor: COLORS.brandSageSoft,
     borderWidth: 1,
-    borderColor: "#9AE6B4",
-    borderRadius: 12,
-    padding: 14,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    padding: 15,
     marginBottom: 8,
   },
   summaryHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 8,
+    marginBottom: 10,
     gap: 8,
   },
   verifiedBadge: {
-    backgroundColor: "#C6F6D5",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
   },
   verifiedBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#22543D",
+    color: COLORS.statusSuccess,
   },
   editBtn: {
-    backgroundColor: "#ffffff",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#CBD5E0",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    borderColor: COLORS.borderSubtle,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADII.sm,
   },
   editBtnText: {
+    fontFamily: FONTS.bold,
     fontSize: 12.5,
-    fontWeight: "bold",
-    color: "#2B6CB0",
+    color: COLORS.brandIndigo,
+  },
+  summaryMainRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginBottom: 5,
   },
   summaryMain: {
+    fontFamily: FONTS.bold,
     fontSize: 15,
-    fontWeight: "bold",
-    color: "#1A202C",
-    marginBottom: 4,
+    color: COLORS.textPrimary,
   },
-  summarySub: {
+  summarySubTabular: {
+    fontFamily: FONTS.medium,
+    fontVariant: ["tabular-nums"],
     fontSize: 13,
-    color: "#2D3748",
+    color: COLORS.textPrimary,
     marginBottom: 2,
   },
-  slaNote: {
-    fontSize: 12,
-    color: "#2F855A",
+  summarySub: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginBottom: 2,
+  },
+  slaNoteRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
     marginTop: 8,
+  },
+  slaNote: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: COLORS.brandSageDark,
     lineHeight: 17,
   },
+
   formContainer: {
     width: "100%",
   },
+  bannerHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
   privacyBanner: {
-    backgroundColor: "#EBF8FF",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#BEE3F8",
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 14,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
+    padding: 13,
+    marginBottom: 15,
   },
   privacyBannerTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#2B6CB0",
-    marginBottom: 3,
+    color: COLORS.brandPeachDark,
   },
   privacyBannerText: {
-    fontSize: 12,
-    color: "#2C5282",
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
     lineHeight: 17,
   },
   label: {
+    fontFamily: FONTS.semiBold,
     fontSize: 13.5,
-    fontWeight: "600",
-    color: "#4A5568",
+    color: COLORS.textPrimary,
     marginBottom: 6,
   },
   rutLabelRow: {
@@ -573,128 +678,127 @@ const styles = StyleSheet.create({
     gap: 8,
     flexWrap: "wrap",
   },
-  rutStatusText: {
-    fontSize: 12,
-    fontWeight: "bold",
+  rutStatusBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     marginBottom: 6,
+  },
+  rutStatusText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
   },
   rutValid: {
-    color: "#2F855A",
+    color: COLORS.statusSuccess,
   },
   rutInvalid: {
-    color: "#C53030",
+    color: COLORS.statusDanger,
+  },
+  shortcutBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginBottom: 6,
   },
   cuentaRutShortcut: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#3182CE",
-    marginBottom: 6,
+    color: COLORS.brandIndigo,
     textDecorationLine: "underline",
   },
   input: {
+    fontFamily: FONTS.regular,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 8,
-    padding: 11,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
     fontSize: 14.5,
-    backgroundColor: "#F8FAFC",
-    color: "#1A202C",
+    backgroundColor: COLORS.bgCanvas,
+    color: COLORS.textPrimary,
     marginBottom: 14,
+  },
+  tabularInput: {
+    fontVariant: ["tabular-nums"],
   },
   inputError: {
-    borderColor: "#E53E3E",
-    backgroundColor: "#FFF5F5",
+    borderColor: COLORS.statusDanger,
+    backgroundColor: COLORS.statusDangerSoft,
   },
   inputSuccess: {
-    borderColor: "#38A169",
+    borderColor: COLORS.brandSage,
+  },
+  helperRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    marginTop: -9,
+    marginBottom: 14,
   },
   helperHint: {
+    flex: 1,
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#4A5568",
-    marginTop: -10,
-    marginBottom: 14,
-    lineHeight: 16,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
   },
   checkboxRow: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 10,
-    backgroundColor: "#F7FAFC",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 10,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 12,
   },
   checkboxBox: {
     width: 20,
     height: 20,
-    borderRadius: 4,
+    borderRadius: 6,
     borderWidth: 1.5,
-    borderColor: "#A0AEC0",
-    backgroundColor: "#ffffff",
+    borderColor: COLORS.brandIndigo,
+    backgroundColor: COLORS.bgSurface,
     alignItems: "center",
     justifyContent: "center",
     marginTop: 1,
   },
   checkboxBoxChecked: {
-    backgroundColor: "#3182CE",
-    borderColor: "#3182CE",
-  },
-  checkboxTick: {
-    color: "#ffffff",
-    fontSize: 13,
-    fontWeight: "bold",
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
   },
   checkboxLabel: {
     flex: 1,
-    fontSize: 12,
-    color: "#4A5568",
-    lineHeight: 17,
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 18,
   },
   privacyLinkBtn: {
-    marginBottom: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 15,
     alignSelf: "flex-start",
   },
   privacyLinkText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 12.5,
-    fontWeight: "600",
-    color: "#3182CE",
+    color: COLORS.brandIndigo,
     textDecorationLine: "underline",
   },
   actionsRow: {
     flexDirection: "row",
     gap: 10,
   },
-  cancelBtn: {
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: "#EDF2F7",
-    borderWidth: 1,
-    borderColor: "#CBD5E0",
+  btnContentRow: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-  },
-  cancelBtnText: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#4A5568",
-  },
-  saveBtn: {
-    flex: 1,
-    backgroundColor: "#3182CE",
-    paddingVertical: 13,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
+    gap: 6,
   },
   saveBtnSuccess: {
-    backgroundColor: "#38A169",
-  },
-  saveBtnText: {
-    color: "#ffffff",
-    fontSize: 14.5,
-    fontWeight: "bold",
+    backgroundColor: COLORS.brandSage,
   },
 });
