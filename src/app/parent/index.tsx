@@ -6,7 +6,9 @@ import DateCalendarPicker, {
   buildDateInfo,
   SelectedDateInfo,
 } from "@/components/DateCalendarPicker";
+import TermsModal from "@/components/TermsModal";
 import TimeRangePicker from "@/components/TimeRangePicker";
+import { TERMS_VERSION } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
   AVAILABLE_START_TIMES,
@@ -128,14 +130,17 @@ const stripSupportPrefix = (content?: string) => {
 
 export default function ParentHomeScreen() {
   const router = useRouter();
-  const { requestId: paramRequestId } = useLocalSearchParams<{
-    requestId?: string;
-  }>();
+  const { requestId: paramRequestId, openChat: paramOpenChat } =
+    useLocalSearchParams<{
+      requestId?: string;
+      openChat?: string;
+    }>();
 
   const mainScrollRef = useRef<ScrollView | null>(null);
   const cardPositionsRef = useRef<{ [key: string]: number }>({});
   const chatScrollRef = useRef<ScrollView | null>(null);
   const handledParamRequestIdRef = useRef<string | null>(null);
+  const handledOpenChatIdRef = useRef<string | null>(null);
 
   // Refs para Chat 2.0 (badges en vivo + typing broadcast)
   const currentUserIdRef = useRef<string | null>(null);
@@ -165,6 +170,14 @@ export default function ParentHomeScreen() {
     hasStarted: boolean;
   } | null>(null);
 
+  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1)
+  const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
+  const [termsHighlightSection, setTermsHighlightSection] = useState<
+    "mandate" | "cancellation" | "privacy" | undefined
+  >(undefined);
+  const [acceptedTermsInModal, setAcceptedTermsInModal] =
+    useState<boolean>(false);
+
   const [activeTab, setActiveTab] = useState<"nannies" | "history" | "profile">(
     "nannies",
   );
@@ -187,6 +200,7 @@ export default function ParentHomeScreen() {
 
   const [babysitters, setBabysitters] = useState<any[]>([]);
   const [myRequests, setMyRequests] = useState<{ [key: string]: any }>({});
+  const [activeRequestsList, setActiveRequestsList] = useState<any[]>([]);
   const [historyRequests, setHistoryRequests] = useState<any[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [requestingId, setRequestingId] = useState<string | null>(null);
@@ -261,6 +275,11 @@ export default function ParentHomeScreen() {
     string | null
   >(null);
   const [savingGateProfile, setSavingGateProfile] = useState(false);
+
+  const openTermsModal = (section?: "mandate" | "cancellation" | "privacy") => {
+    setTermsHighlightSection(section);
+    setShowTermsModal(true);
+  };
 
   const isAddressVerified = Boolean(
     parentProfile.google_place_id &&
@@ -399,6 +418,7 @@ export default function ParentHomeScreen() {
         supabase
           .from("messages")
           .select("id, request_id, sender_id, content, created_at")
+          .not("request_id", "is", null)
           .in("request_id", reqIds),
       ]);
 
@@ -413,6 +433,7 @@ export default function ParentHomeScreen() {
       } = {};
 
       msgsRes.data?.forEach((m: any) => {
+        if (!m.request_id) return;
         const rId = String(m.request_id);
         const isSupport = Boolean(m.content?.startsWith("[Soporte"));
         const isFromMe = m.sender_id === uid && !isSupport;
@@ -546,7 +567,7 @@ export default function ParentHomeScreen() {
     const foundInHistory = historyRequests.find(
       (item) => String(item.id) === targetId,
     );
-    const foundInActive = Object.values(myRequests).find(
+    const foundInActive = activeRequestsList.find(
       (req: any) => String(req.id) === targetId,
     );
 
@@ -566,7 +587,51 @@ export default function ParentHomeScreen() {
         });
       }
     }, 450);
-  }, [paramRequestId, myRequests, historyRequests, babysitters, loadingData]);
+  }, [
+    paramRequestId,
+    activeRequestsList,
+    historyRequests,
+    babysitters,
+    loadingData,
+  ]);
+
+  // APERTURA DIRECTA DE CHAT DESDE CORREO POR ?openChat=<requestId> (ÍTEM #35 FASE 3)
+  useEffect(() => {
+    if (!paramOpenChat) return;
+    const targetId = String(paramOpenChat);
+    if (handledOpenChatIdRef.current === targetId) return;
+
+    const foundReq = activeRequestsList.find(
+      (req: any) => String(req.id) === targetId,
+    );
+    if (!foundReq) return;
+
+    handledOpenChatIdRef.current = targetId;
+
+    const openTargetChat = async () => {
+      let sitterObj = babysitters.find(
+        (s) => String(s.id) === String(foundReq.babysitter_id),
+      );
+
+      if (!sitterObj && foundReq.babysitter_id) {
+        const { data } = await supabase
+          .from("babysitter_profiles")
+          .select("id, first_name, last_name, phone")
+          .eq("id", foundReq.babysitter_id)
+          .maybeSingle();
+        if (data) sitterObj = data;
+      }
+
+      setActiveTab("nannies");
+      setHighlightedRequestId(targetId);
+      openChatForSitter(
+        sitterObj || { id: foundReq.babysitter_id, first_name: "Niñera" },
+        String(foundReq.id),
+      );
+    };
+
+    openTargetChat();
+  }, [paramOpenChat, activeRequestsList, babysitters]);
 
   useEffect(() => {
     let reqSubscription: any = null;
@@ -577,7 +642,23 @@ export default function ParentHomeScreen() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (user) currentUserIdRef.current = user.id;
+
+      if (!user) {
+        if (paramOpenChat) {
+          router.replace(
+            `/?openChat=${encodeURIComponent(String(paramOpenChat))}` as any,
+          );
+          return;
+        }
+        if (paramRequestId) {
+          router.replace(
+            `/?requestId=${encodeURIComponent(String(paramRequestId))}` as any,
+          );
+          return;
+        }
+      } else {
+        currentUserIdRef.current = user.id;
+      }
 
       await loadMyRequests();
       await loadHistoryRequests();
@@ -622,7 +703,7 @@ export default function ParentHomeScreen() {
           )
           .subscribe();
 
-        // ESCUCHA EN SEGUNDO PLANO DE MENSAJES PARA BADGES EN VIVO (#24 FASE 2)
+        // ESCUCHA EN SEGUNDO PLANO DE MENSAJES PARA BADGES EN VIVO (#24 FASE 2 — BLINDADO)
         bgMsgSubscription = supabase
           .channel("parent_realtime_bg_msgs")
           .on(
@@ -634,8 +715,12 @@ export default function ParentHomeScreen() {
             },
             (payload) => {
               const incoming: any = payload.new;
-              const rId = String(incoming?.request_id || "");
-              if (!activeRequestIdsRef.current.includes(rId)) return;
+              if (incoming?.support_thread_id) return;
+
+              const rId = incoming?.request_id
+                ? String(incoming.request_id)
+                : "";
+              if (!rId || !activeRequestIdsRef.current.includes(rId)) return;
 
               const isSupport = Boolean(
                 incoming?.content?.startsWith("[Soporte"),
@@ -976,13 +1061,11 @@ export default function ParentHomeScreen() {
 
     if (validEndOptions.length === 0) return;
 
-    // Si la hora de término actual sigue siendo válida en el nuevo rango (2–12 hrs), conservarla
     const stillValid = validEndOptions.find(
       (opt) => opt.value === selectedGlobalEndTime,
     );
     if (stillValid) return;
 
-    // Si no, intentar mantener la duración previa ajustada a [min, max]
     const targetExtendedMins = timeToMinutes(newStartTime) + prevDurationMins;
     const minOpt = validEndOptions[0];
     const maxOpt = validEndOptions[validEndOptions.length - 1];
@@ -1010,8 +1093,6 @@ export default function ParentHomeScreen() {
 
       query = query.contains("available_days", [selectedGlobalDate.dayName]);
 
-      // Matching multi-bloque (#31): exige todos los bloques que el turno atraviesa
-      // (incluyendo opt-in "Trasnoche" si termina después de las 00:00)
       const shiftsRequired = getRequiredShiftsForRange(
         selectedGlobalStartTime,
         selectedGlobalEndTime,
@@ -1021,7 +1102,6 @@ export default function ParentHomeScreen() {
       const { data, error } = await query;
       if (error) throw error;
 
-      // Alineado 100% con criterio "Operativa" de Torre de Control (#30 Fase 1)
       const validSitters = (data || []).filter((s) => {
         const hasMinRate = Number(s.hourly_rate) >= 10000;
         const hasFullName = Boolean(
@@ -1056,19 +1136,30 @@ export default function ParentHomeScreen() {
       const { data, error } = await supabase
         .from("job_requests")
         .select(
-          "id, babysitter_id, status, job_date, job_time, total_amount, platform_fee, babysitter_payout, payment_status, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role",
+          "id, babysitter_id, status, job_date, job_time, total_amount, platform_fee, babysitter_payout, payment_status, payment_expires_at, payment_confirmed_at, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, terms_version, terms_accepted_at, created_at",
         )
         .eq("parent_id", user.id)
-        .in("status", ["pending", "accepted"]);
+        .in("status", ["pending", "accepted"])
+        .order("created_at", { ascending: false });
       if (error) throw error;
 
+      const rows = data || [];
       const requestsMap: { [key: string]: any } = {};
       const reqIds: string[] = [];
-      data?.forEach((req) => {
-        requestsMap[req.babysitter_id] = req;
+      rows.forEach((req) => {
         if (req.id) reqIds.push(String(req.id));
+        const existing = requestsMap[req.babysitter_id];
+        // Prioriza mostrar una reserva aceptada sobre una pendiente si existen varias con la misma niñera
+        if (
+          !existing ||
+          (existing.status !== "accepted" && req.status === "accepted")
+        ) {
+          requestsMap[req.babysitter_id] = req;
+        }
       });
+
       activeRequestIdsRef.current = reqIds;
+      setActiveRequestsList(rows);
       setMyRequests(requestsMap);
       loadUnreadStats(reqIds, user.id);
     } catch (error: any) {
@@ -1128,9 +1219,18 @@ export default function ParentHomeScreen() {
   const handleOpenSitterModal = (sitter: any) => {
     setSelectedSitter(sitter);
     setShowModalPriceBreakdown(false);
+    setAcceptedTermsInModal(false);
   };
 
   const handleInitiateRequestBabysitter = (babysitterId: string) => {
+    if (!acceptedTermsInModal) {
+      showAlert(
+        "Aceptación requerida",
+        "Por favor marca la casilla de Términos del Servicio, Mandato de Pago y Política de Cancelación antes de enviar tu solicitud.",
+      );
+      return;
+    }
+
     const durationHours = getDurationHours(
       selectedGlobalStartTime,
       selectedGlobalEndTime,
@@ -1295,6 +1395,7 @@ export default function ParentHomeScreen() {
     }
   };
 
+  // CREACIÓN INMUTABLE DE RESERVAS EN JOB_REQUESTS (#17 FASE 1)
   const confirmRequestBabysitter = async (babysitterId: string) => {
     const durationHours = getDurationHours(
       selectedGlobalStartTime,
@@ -1334,14 +1435,20 @@ export default function ParentHomeScreen() {
       } = await supabase.auth.getUser();
       if (!user) throw new Error("No hay sesión activa");
 
-      const { data: existingReq, error: checkError } = await supabase
+      // Solo reutilizamos si existe una solicitud 'pending' vigente sin responder;
+      // NUNCA sobrescribimos turnos históricos (completed/rejected/dismissed) ni aceptados.
+      const { data: existingPending, error: checkError } = await supabase
         .from("job_requests")
         .select("id")
         .eq("parent_id", user.id)
         .eq("babysitter_id", babysitterId)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
       if (checkError) throw checkError;
 
+      const nowIso = new Date().toISOString();
       const jobDetails = {
         status: "pending",
         job_date: selectedGlobalDate.value,
@@ -1350,13 +1457,15 @@ export default function ParentHomeScreen() {
         platform_fee: platformFee,
         babysitter_payout: babysitterPayout,
         payment_status: "unpaid",
+        terms_version: TERMS_VERSION,
+        terms_accepted_at: nowIso,
       };
 
-      if (existingReq) {
+      if (existingPending) {
         const { error: updateError } = await supabase
           .from("job_requests")
           .update(jobDetails)
-          .eq("id", existingReq.id);
+          .eq("id", existingPending.id);
         if (updateError) throw updateError;
       } else {
         const { error: insertError } = await supabase
@@ -1430,11 +1539,7 @@ export default function ParentHomeScreen() {
       if (error) throw error;
 
       setConfirmCompleteTarget(null);
-      setMyRequests((prev) => {
-        const copy = { ...prev };
-        delete copy[babysitterId];
-        return copy;
-      });
+      await loadMyRequests();
       loadHistoryRequests();
       showAlert(
         "¡Servicio completado!",
@@ -1443,7 +1548,7 @@ export default function ParentHomeScreen() {
       await sendNotificationToSitter(
         babysitterId,
         "Trabajo Completado",
-        "El padre ha marcado el servicio como completado y tu pago está listo para liquidación. ¡Buen trabajo!",
+        "El padre ha marcado el servicio como completado y tu pago está listo para liquidación (24–48h hábiles). ¡Buen trabajo!",
       );
     } catch (error: any) {
       setConfirmCompleteTarget(null);
@@ -1464,7 +1569,10 @@ export default function ParentHomeScreen() {
 
       let cancelQuery = supabase
         .from("job_requests")
-        .update({ status: "dismissed" })
+        .update({
+          status: "dismissed",
+          cancelled_by_role: "parent",
+        })
         .eq("parent_id", user.id);
 
       if (reqId) {
@@ -1477,11 +1585,7 @@ export default function ParentHomeScreen() {
       if (error) throw error;
 
       setConfirmCancelTarget(null);
-      setMyRequests((prev) => {
-        const copy = { ...prev };
-        delete copy[babysitterId];
-        return copy;
-      });
+      await loadMyRequests();
       loadHistoryRequests();
       await sendNotificationToSitter(
         babysitterId,
@@ -1712,7 +1816,7 @@ export default function ParentHomeScreen() {
         };
       case "ready_for_payout":
         return {
-          label: "⏳ En proceso de liberación a niñera",
+          label: "⏳ En proceso de liberación a niñera (24–48h hábiles)",
           color: "#2b6cb0",
           bg: "#ebf8ff",
         };
@@ -1722,8 +1826,20 @@ export default function ParentHomeScreen() {
           color: "#22543d",
           bg: "#c6f6d5",
         };
+      case "refund_pending":
+        return {
+          label: "⏳ Reembolso en proceso",
+          color: "#9c4221",
+          bg: "#feebc8",
+        };
       case "refunded":
         return { label: "↩️ Reembolsado", color: "#718096", bg: "#edf2f7" };
+      case "expired":
+        return {
+          label: "⌛ Plazo de pago expirado",
+          color: "#718096",
+          bg: "#edf2f7",
+        };
       default:
         return {
           label: "💳 Pendiente de cobro / retención",
@@ -2360,7 +2476,8 @@ export default function ParentHomeScreen() {
                           )}
                           <Text style={styles.pendingPrivacyHint}>
                             🔒 Tu dirección exacta y teléfono permanecen ocultos
-                            hasta que {sitter.first_name} acepte el turno.
+                            hasta que {sitter.first_name} acepte y el pago quede
+                            confirmado.
                           </Text>
 
                           {unreadInfo.count > 0 && (
@@ -2692,10 +2809,10 @@ export default function ParentHomeScreen() {
                   🔒 Privacidad protegida
                 </Text>
                 <Text style={styles.privacyInfoText}>
-                  Antes de aceptar, la niñera solo ve tu{" "}
+                  Antes de confirmar el pago, la niñera solo ve tu{" "}
                   <Text style={{ fontWeight: "bold" }}>comuna</Text>. Tu
                   dirección exacta y WhatsApp se revelan únicamente cuando la
-                  reserva queda confirmada.
+                  reserva queda confirmada con pago protegido.
                 </Text>
               </View>
 
@@ -2796,6 +2913,16 @@ export default function ParentHomeScreen() {
                   </Text>
                 )}
               </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.profileTermsLinkBtn}
+                onPress={() => openTermsModal()}
+              >
+                <Text style={styles.termsInlineLink}>
+                  📄 Ver Términos de Servicio, Pagos y Política de Cancelación (
+                  {TERMS_VERSION})
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         )}
@@ -2814,6 +2941,13 @@ export default function ParentHomeScreen() {
           )}
         </TouchableOpacity>
       </View>
+
+      {/* MODAL LEGAL DE TÉRMINOS, MANDATO Y CANCELACIÓN (#17 FASE 1) */}
+      <TermsModal
+        visible={showTermsModal}
+        onClose={() => setShowTermsModal(false)}
+        highlightSection={termsHighlightSection}
+      />
 
       {/* MODAL DOBLE CONFIRMACIÓN: FINALIZAR SERVICIO (#29 FASE 1) */}
       {confirmCompleteTarget && (
@@ -2873,9 +3007,9 @@ export default function ParentHomeScreen() {
 
               <View style={styles.confirmInfoBox}>
                 <Text style={styles.confirmInfoText}>
-                  ⭐ Al confirmar, el pago pasará a liquidación para la niñera y
-                  podrás calificar su atención inmediatamente en tu{" "}
-                  <Text style={{ fontWeight: "bold" }}>Historial</Text>.
+                  ⭐ Al confirmar, el pago pasará a liquidación para la niñera
+                  (24–48h hábiles) y podrás calificar su atención inmediatamente
+                  en tu <Text style={{ fontWeight: "bold" }}>Historial</Text>.
                 </Text>
               </View>
 
@@ -2920,7 +3054,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL CONFIRMACIÓN: CANCELAR RESERVA CONFIRMADA (#29 FASE 1) */}
+      {/* MODAL CONFIRMACIÓN: CANCELAR RESERVA CONFIRMADA (#29 FASE 1 + #17 POLÍTICA) */}
       {confirmCancelTarget && (
         <Modal
           visible={!!confirmCancelTarget}
@@ -2943,9 +3077,22 @@ export default function ParentHomeScreen() {
 
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
-                  ↩️ Al cancelar, la reserva se cerrará y se notificará
-                  inmediatamente a {confirmCancelTarget.sitter.first_name}.
+                  ↩️{" "}
+                  <Text style={{ fontWeight: "bold" }}>
+                    Política de Cancelación:
+                  </Text>{" "}
+                  con ≥12h de anticipación (o dentro de los primeros 15 min tras
+                  pagar) aplica reembolso 100%; con menos de 12h aplica
+                  retención del 50% por bloqueo de agenda.
                 </Text>
+                <TouchableOpacity
+                  onPress={() => openTermsModal("cancellation")}
+                  style={{ marginTop: 6 }}
+                >
+                  <Text style={styles.termsInlineLink}>
+                    Ver detalle de Política de Cancelación →
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               <TouchableOpacity
@@ -2991,7 +3138,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL SIMPLIFICADO CON DISCLAIMER LEGAL */}
+      {/* MODAL DE RESERVA CON RESUMEN, POLÍTICA Y ACEPTACIÓN AUDITABLE DE T&C (#17 FASE 1) */}
       {selectedSitter && (
         <Modal
           visible={!!selectedSitter}
@@ -3149,9 +3296,10 @@ export default function ParentHomeScreen() {
                           </Text>
                         </View>
                         <Text style={styles.escrowHelperText}>
-                          🛡️ Tu pago se mantiene protegido en garantía (Escrow)
-                          y solo se libera a la niñera cuando confirmas que el
-                          servicio finalizó con éxito.
+                          🛡️ No se realiza ningún cobro al solicitar. Solo pagas
+                          cuando {selectedSitter.first_name} acepte el turno; el
+                          pago queda en custodia (Escrow) y se libera al
+                          finalizar el servicio.
                         </Text>
                       </View>
                     )}
@@ -3162,27 +3310,56 @@ export default function ParentHomeScreen() {
                   <Text style={styles.legalDisclaimerText}>
                     📝{" "}
                     <Text style={{ fontWeight: "bold" }}>
-                      Términos del Servicio:
+                      Resumen Legal y Cancelación:
                     </Text>{" "}
-                    Al presionar solicitar, confirmas que la aplicación actúa
-                    exclusivamente como{" "}
-                    <Text style={{ fontWeight: "bold" }}>
-                      intermediario tecnológico (Marketplace)
-                    </Text>
-                    . El servicio de cuidado infantil es prestado de forma
-                    independiente por el profesional seleccionado, quien es
-                    responsable exclusivo de la ejecución del trabajo. Los
-                    fondos son procesados y retenidos temporalmente por la
-                    plataforma para tu seguridad.
+                    MiBabysitter.cl actúa como intermediario tecnológico con
+                    mandato de recaudación por cuenta de terceros. Cancelación
+                    gratuita ≥12h antes (o 15 min tras pagar); &lt;12h aplica
+                    50% de retención. Si la niñera cancela, reembolso 100%.
                   </Text>
+                  <TouchableOpacity
+                    onPress={() => openTermsModal("mandate")}
+                    style={{ marginTop: 6 }}
+                  >
+                    <Text style={styles.termsInlineLink}>
+                      Leer Términos completos y Política de Cancelación (
+                      {TERMS_VERSION}) →
+                    </Text>
+                  </TouchableOpacity>
                 </View>
+
+                <TouchableOpacity
+                  style={styles.termsCheckboxRow}
+                  activeOpacity={0.8}
+                  onPress={() => setAcceptedTermsInModal(!acceptedTermsInModal)}
+                >
+                  <View
+                    style={[
+                      styles.termsCheckboxBox,
+                      acceptedTermsInModal && styles.termsCheckboxBoxChecked,
+                    ]}
+                  >
+                    {acceptedTermsInModal && (
+                      <Text style={styles.termsCheckboxTick}>✓</Text>
+                    )}
+                  </View>
+                  <Text style={styles.termsCheckboxLabel}>
+                    Acepto los{" "}
+                    <Text style={{ fontWeight: "bold", color: "#1a202c" }}>
+                      Términos de Servicio, Mandato de Recaudación y Política de
+                      Cancelación
+                    </Text>{" "}
+                    ({TERMS_VERSION}).
+                  </Text>
+                </TouchableOpacity>
               </ScrollView>
 
               <View style={styles.modalActions}>
                 <TouchableOpacity
                   style={[
                     styles.requestButton,
-                    requestingId === selectedSitter.id &&
+                    (requestingId === selectedSitter.id ||
+                      !acceptedTermsInModal) &&
                       styles.requestButtonDisabled,
                   ]}
                   onPress={() =>
@@ -3194,8 +3371,7 @@ export default function ParentHomeScreen() {
                     <ActivityIndicator color="#fff" />
                   ) : (
                     <Text style={styles.requestButtonText}>
-                      ✨ Aceptar Términos y Solicitar por{" "}
-                      {formatCLP(modalTotalAmount)}
+                      ✨ Solicitar por {formatCLP(modalTotalAmount)}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -3252,7 +3428,7 @@ export default function ParentHomeScreen() {
                     La niñera solo verá tu{" "}
                     <Text style={{ fontWeight: "bold" }}>comuna</Text> antes de
                     aceptar. Tu dirección exacta y WhatsApp se desbloquean
-                    únicamente al confirmarse la reserva.
+                    únicamente al confirmarse la reserva con pago protegido.
                   </Text>
                 </View>
 
@@ -4021,7 +4197,7 @@ const styles = StyleSheet.create({
     elevation: 2,
     marginTop: 4,
   },
-  requestButtonDisabled: { opacity: 0.7 },
+  requestButtonDisabled: { opacity: 0.65 },
   requestButtonText: {
     color: "#ffffff",
     fontSize: 16,
@@ -4160,15 +4336,61 @@ const styles = StyleSheet.create({
     backgroundColor: "#f7fafc",
     padding: 12,
     borderRadius: 8,
-    marginTop: 16,
+    marginTop: 12,
     borderWidth: 1,
     borderColor: "#e2e8f0",
   },
   legalDisclaimerText: {
     fontSize: 12,
     color: "#4a5568",
-    lineHeight: 16,
-    textAlign: "justify",
+    lineHeight: 17,
+  },
+  termsInlineLink: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#3182ce",
+    textDecorationLine: "underline",
+  },
+  profileTermsLinkBtn: {
+    marginTop: 14,
+    alignSelf: "center",
+  },
+  termsCheckboxRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1,
+    borderColor: "#bee3f8",
+    borderRadius: 10,
+    padding: 11,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  termsCheckboxBox: {
+    width: 21,
+    height: 21,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: "#3182ce",
+    backgroundColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
+  termsCheckboxBoxChecked: {
+    backgroundColor: "#3182ce",
+  },
+  termsCheckboxTick: {
+    color: "#ffffff",
+    fontSize: 13,
+    fontWeight: "bold",
+  },
+  termsCheckboxLabel: {
+    flex: 1,
+    fontSize: 12.5,
+    color: "#2c5282",
+    lineHeight: 17,
   },
 
   chatAppButton: {
@@ -4583,7 +4805,7 @@ const styles = StyleSheet.create({
     padding: 24,
     width: "100%",
     maxWidth: 480,
-    maxHeight: "85%",
+    maxHeight: "88%",
   },
   modalHeader: { alignItems: "center", marginBottom: 20 },
   avatarPlaceholder: {

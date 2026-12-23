@@ -1,6 +1,9 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
 import DirectSupportChatModal from "@/components/DirectSupportChatModal";
+import PayoutAccountForm from "@/components/PayoutAccountForm";
+import TermsModal from "@/components/TermsModal";
+import { PayoutAccountData } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
   buildGoogleCalendarDates,
@@ -10,6 +13,7 @@ import {
   getHoursFromTimeRange,
   getJobPhaseInfo,
   isOvernightTimeRange,
+  resolveJobWindowDates,
 } from "@/utils/timeUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -244,6 +248,16 @@ export default function BabysitterHomeScreen() {
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [currentUserId, setCurrentUserId] = useState<string>("");
+  const [currentUserEmail, setCurrentUserEmail] = useState<string>("");
+
+  // DATOS BANCARIOS PRIVADOS Y T&C (#17 FASE 1)
+  const [payoutAccount, setPayoutAccount] = useState<PayoutAccountData | null>(
+    null,
+  );
+  const [loadingPayoutAccount, setLoadingPayoutAccount] =
+    useState<boolean>(true);
+  const [showBankModal, setShowBankModal] = useState<boolean>(false);
+  const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
 
   // CANAL DIRECTO DE SOPORTE (#34 FASE 4)
   const [isSupportChatOpen, setIsSupportChatOpen] = useState(false);
@@ -329,6 +343,40 @@ export default function BabysitterHomeScreen() {
 
   const toggleApproxMap = (id: string) => {
     setExpandedApproxMapIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const loadPayoutAccount = async (explicitUserId?: string) => {
+    setLoadingPayoutAccount(true);
+    try {
+      let uid = explicitUserId || currentUserIdRef.current;
+      if (!uid) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        uid = user?.id || null;
+        if (user?.email) setCurrentUserEmail(user.email);
+      }
+      if (!uid) {
+        setPayoutAccount(null);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("babysitter_payout_accounts")
+        .select("*")
+        .eq("babysitter_id", uid)
+        .maybeSingle();
+
+      if (!error && data) {
+        setPayoutAccount(data as PayoutAccountData);
+      } else {
+        setPayoutAccount(null);
+      }
+    } catch (err) {
+      console.error("Error cargando cuenta bancaria privada:", err);
+    } finally {
+      setLoadingPayoutAccount(false);
+    }
   };
 
   const fetchSupportSummary = async () => {
@@ -741,12 +789,16 @@ export default function BabysitterHomeScreen() {
       } else {
         currentUserIdRef.current = user.id;
         setCurrentUserId(user.id);
+        if (user.email) setCurrentUserEmail(user.email);
       }
 
-      await fetchRequests();
-      await loadProfile();
-      await loadNotifications();
-      await fetchSupportSummary();
+      await Promise.all([
+        fetchRequests(),
+        loadProfile(),
+        loadNotifications(),
+        fetchSupportSummary(),
+        loadPayoutAccount(user?.id),
+      ]);
 
       if (user) {
         supabase.removeChannel(
@@ -1247,6 +1299,31 @@ export default function BabysitterHomeScreen() {
   ) => {
     setUpdatingId(requestId);
     try {
+      // Bloqueo de solapamiento horario antes de aceptar (#17 Fase 1)
+      if (newStatus === "accepted") {
+        const targetReq = requests.find((r) => r.id === requestId);
+        const win = targetReq ? resolveJobWindowDates(targetReq) : null;
+        if (win && currentUserIdRef.current) {
+          const { data: hasOverlap, error: overlapErr } = await supabase.rpc(
+            "check_babysitter_schedule_overlap",
+            {
+              p_babysitter_id: currentUserIdRef.current,
+              p_start: win.start.toISOString(),
+              p_end: win.end.toISOString(),
+              p_exclude_request_id: requestId,
+            },
+          );
+          if (!overlapErr && hasOverlap === true) {
+            showAlert(
+              "Horario superpuesto",
+              "Ya tienes otro turno aceptado que se cruza con este horario. No es posible aceptar dos turnos simultáneos.",
+            );
+            setUpdatingId(null);
+            return;
+          }
+        }
+      }
+
       const updateData: any = { status: newStatus };
       if (newStatus === "accepted") {
         updateData.payment_status = "held";
@@ -1255,6 +1332,7 @@ export default function BabysitterHomeScreen() {
         updateData.completed_by_role = "babysitter";
       } else if (newStatus === "rejected") {
         updateData.payment_status = "refunded";
+        updateData.cancelled_by_role = "babysitter";
       }
 
       const { data: updatedRow, error } = await supabase
@@ -1262,7 +1340,7 @@ export default function BabysitterHomeScreen() {
         .update(updateData)
         .eq("id", requestId)
         .select(
-          "id, status, payment_status, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role",
+          "id, status, payment_status, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, payout_reference, paid_out_at",
         )
         .maybeSingle();
 
@@ -1290,6 +1368,9 @@ export default function BabysitterHomeScreen() {
                   (newStatus === "completed"
                     ? "babysitter"
                     : req.completed_by_role),
+                payout_reference:
+                  updatedRow?.payout_reference ?? req.payout_reference,
+                paid_out_at: updatedRow?.paid_out_at ?? req.paid_out_at,
               }
             : req,
         ),
@@ -1299,7 +1380,9 @@ export default function BabysitterHomeScreen() {
         setConfirmCompleteTarget(null);
         showAlert(
           "¡Trabajo completado!",
-          "El servicio ha finalizado, tu ganancia pasó a liquidación y el turno se movió a tu Historial.",
+          payoutAccount
+            ? "El servicio ha finalizado, tu ganancia pasó a liquidación (24–48h hábiles) y el turno se movió a tu Historial."
+            : "El servicio ha finalizado. Recuerda ingresar tus datos bancarios en el banner o en 'Mi Perfil' para transferirte en 24–48h hábiles.",
         );
         await sendNotificationToParent(
           parentId,
@@ -1584,6 +1667,33 @@ export default function BabysitterHomeScreen() {
   ).length;
   const hasValidPhone = (phone || "").replace(/\D/g, "").length >= 8;
 
+  // ONBOARDING BANCARIO JUST-IN-TIME (#17 FASE 1)
+  const hasAcceptedOrCompletedShift = requests.some((r) => {
+    const s = String(r.status || "")
+      .toLowerCase()
+      .trim();
+    return s === "accepted" || s === "completed";
+  });
+  const readyForPayoutTotal = requests
+    .filter(
+      (r) =>
+        String(r.status || "")
+          .toLowerCase()
+          .trim() === "completed" && r.payment_status === "ready_for_payout",
+    )
+    .reduce((sum, r) => {
+      const total = Number(r.total_amount) || 0;
+      const net =
+        Number(r.babysitter_payout) ||
+        Math.round(total * (1 - PLATFORM_COMMISSION_RATE));
+      return sum + net;
+    }, 0);
+  const showBankJitBanner =
+    !loadingPayoutAccount &&
+    !payoutAccount &&
+    (hasAcceptedOrCompletedShift || readyForPayoutTotal > 0) &&
+    activeTab !== "profile";
+
   const allZonesSelected = AVAILABLE_ZONES.every((z) =>
     selectedZones.includes(z),
   );
@@ -1600,7 +1710,7 @@ export default function BabysitterHomeScreen() {
         };
       case "ready_for_payout":
         return {
-          label: "⏳ En proceso de transferencia a tu cuenta",
+          label: "⏳ En proceso de transferencia (24–48h hábiles)",
           color: "#2b6cb0",
           bg: "#ebf8ff",
         };
@@ -1609,6 +1719,24 @@ export default function BabysitterHomeScreen() {
           label: "✅ Pago transferido",
           color: "#22543d",
           bg: "#c6f6d5",
+        };
+      case "refund_pending":
+        return {
+          label: "⏳ Reembolso en proceso",
+          color: "#9c4221",
+          bg: "#feebc8",
+        };
+      case "refunded":
+        return {
+          label: "↩️ Reembolsado a la familia",
+          color: "#718096",
+          bg: "#edf2f7",
+        };
+      case "expired":
+        return {
+          label: "⌛ Plazo de pago expirado",
+          color: "#718096",
+          bg: "#edf2f7",
         };
       default:
         return {
@@ -1697,6 +1825,40 @@ export default function BabysitterHomeScreen() {
                 )}
               </TouchableOpacity>
             </View>
+          </View>
+        )}
+
+        {/* BANNER JUST-IN-TIME PARA DATOS BANCARIOS (#17 FASE 1) */}
+        {showBankJitBanner && (
+          <View
+            style={[
+              styles.bankJitBanner,
+              readyForPayoutTotal > 0 && styles.bankJitBannerUrgent,
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.bankJitTitle,
+                  readyForPayoutTotal > 0 && styles.bankJitTitleUrgent,
+                ]}
+              >
+                {readyForPayoutTotal > 0
+                  ? `💰 Tienes ${formatCLP(readyForPayoutTotal)} listos para transferir`
+                  : "🏦 Registra tu cuenta para recibir tus pagos"}
+              </Text>
+              <Text style={styles.bankJitSub}>
+                {readyForPayoutTotal > 0
+                  ? "Ingresa tu cuenta bancaria (CuentaRUT, Vista o Corriente) para transferirte en 24–48h hábiles."
+                  : "Tus ganancias líquidas (70%) se transfieren en 24–48h hábiles tras finalizar cada turno. Solo visible para ti y Administración."}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.bankJitBtn}
+              onPress={() => setShowBankModal(true)}
+            >
+              <Text style={styles.bankJitBtnText}>Ingresar cuenta</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -2011,7 +2173,7 @@ export default function BabysitterHomeScreen() {
                           <View style={styles.breakdownDivider} />
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownTotalLabel}>
-                              Monto a transferir:
+                              Monto a transferir (24–48h hábiles):
                             </Text>
                             <Text style={styles.breakdownTotalValue}>
                               {formatCLP(reqNet)}
@@ -2029,6 +2191,14 @@ export default function BabysitterHomeScreen() {
                               pagos, retención segura (Escrow), soporte y uso
                               tecnológico de la plataforma.
                             </Text>
+                            <TouchableOpacity
+                              onPress={() => setShowTermsModal(true)}
+                              style={{ marginTop: 6 }}
+                            >
+                              <Text style={styles.termsInlineLink}>
+                                Ver Términos de Pagos y Cancelación →
+                              </Text>
+                            </TouchableOpacity>
                           </View>
 
                           {isAccepted && (
@@ -2129,7 +2299,7 @@ export default function BabysitterHomeScreen() {
                                 </Text>
                               ) : null}
 
-                              {/* MAPA ESTÁTICO EXACTO CON PIN AL ACEPTAR (#28) */}
+                              {/* MAPA INTERACTIVO/ESTÁTICO EXACTO CON PIN AL ACEPTAR (#28) */}
                               {hasValidCoords(parentInfo) && (
                                 <ApproxLocationMap
                                   mode="exact"
@@ -2438,7 +2608,7 @@ export default function BabysitterHomeScreen() {
           <View style={styles.contentArea}>
             <Text style={styles.historyTitle}>Historial de Ganancias</Text>
             <Text style={styles.historySubtitle}>
-              Registro de servicios completados y cancelados.
+              Registro de servicios completados, comprobantes y cancelados.
             </Text>
             {loadingRequests ? (
               <ActivityIndicator
@@ -2640,6 +2810,21 @@ export default function BabysitterHomeScreen() {
                                   {payBadge.label}
                                 </Text>
                               </View>
+                            </View>
+                          )}
+
+                          {/* COMPROBANTE DE LIQUIDACIÓN TRANSFERIDA (#17 FASE 1) */}
+                          {req.payment_status === "paid_out" && (
+                            <View style={styles.payoutReceiptPill}>
+                              <Text style={styles.payoutReceiptText}>
+                                💸 Transferido
+                                {req.paid_out_at
+                                  ? ` el ${formatChileDateTime(req.paid_out_at)}`
+                                  : ""}
+                                {req.payout_reference
+                                  ? ` · Comp.: ${req.payout_reference}`
+                                  : ""}
+                              </Text>
                             </View>
                           )}
                         </>
@@ -2883,6 +3068,44 @@ export default function BabysitterHomeScreen() {
                 </>
               )}
             </View>
+
+            {/* TARJETA PRIVADA DE DATOS BANCARIOS PARA PAGOS (#17 FASE 1) */}
+            <View style={styles.profileCard}>
+              <Text style={styles.profileCardTitle}>
+                🏦 Datos Bancarios para Pagos (Privado)
+              </Text>
+              <Text style={styles.profileCardSubtitle}>
+                Solo visible para ti y Administración. Nunca se muestra a las
+                familias.
+              </Text>
+
+              {loadingPayoutAccount ? (
+                <ActivityIndicator
+                  size="small"
+                  color="#3182ce"
+                  style={{ marginVertical: 16 }}
+                />
+              ) : (
+                <PayoutAccountForm
+                  babysitterId={currentUserId}
+                  defaultHolderName={[firstName, lastName]
+                    .filter(Boolean)
+                    .join(" ")}
+                  defaultEmail={currentUserEmail}
+                  initialAccount={payoutAccount}
+                  onSaved={(saved) => setPayoutAccount(saved)}
+                />
+              )}
+
+              <TouchableOpacity
+                style={styles.profileTermsLinkBtn}
+                onPress={() => setShowTermsModal(true)}
+              >
+                <Text style={styles.termsInlineLink}>
+                  📄 Ver Términos de Pagos, Cancelación y Privacidad (Chile)
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
       </ScrollView>
@@ -2900,6 +3123,52 @@ export default function BabysitterHomeScreen() {
           )}
         </TouchableOpacity>
       </View>
+
+      {/* MODAL JUST-IN-TIME PARA CONFIGURAR CUENTA BANCARIA (#17 FASE 1) */}
+      <Modal
+        visible={showBankModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowBankModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.bankModalCard}>
+            <View style={styles.notificationsHeader}>
+              <Text style={styles.bankModalTitle}>
+                🏦 Tu Cuenta para Transferencias
+              </Text>
+              <TouchableOpacity onPress={() => setShowBankModal(false)}>
+                <Text style={{ fontSize: 24, color: "#718096" }}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <PayoutAccountForm
+                babysitterId={currentUserId}
+                defaultHolderName={[firstName, lastName]
+                  .filter(Boolean)
+                  .join(" ")}
+                defaultEmail={currentUserEmail}
+                initialAccount={payoutAccount}
+                startInEditMode={true}
+                onSaved={(saved) => {
+                  setPayoutAccount(saved);
+                  setShowBankModal(false);
+                }}
+                onCancel={() => setShowBankModal(false)}
+              />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE TÉRMINOS, PAGOS Y PRIVACIDAD (#17 FASE 1) */}
+      <TermsModal
+        visible={showTermsModal}
+        onClose={() => setShowTermsModal(false)}
+      />
 
       {/* MODAL CANAL DIRECTO CON SOPORTE MIBABYSITTER (#34 FASE 4) */}
       <DirectSupportChatModal
@@ -2958,12 +3227,14 @@ export default function BabysitterHomeScreen() {
               <View style={styles.confirmWarningBox}>
                 <Text style={styles.confirmWarningText}>
                   🔒 Al confirmar, este turno pasará a tu{" "}
-                  <Text style={{ fontWeight: "bold" }}>Historial</Text> y la{" "}
+                  <Text style={{ fontWeight: "bold" }}>Historial</Text>, tu
+                  liquidación se procesará en{" "}
+                  <Text style={{ fontWeight: "bold" }}>24–48h hábiles</Text> y
+                  la{" "}
                   <Text style={{ fontWeight: "bold" }}>
                     dirección exacta y WhatsApp de la familia se archivarán
                   </Text>{" "}
-                  por privacidad. Confirma solo cuando el servicio haya
-                  terminado.
+                  por privacidad.
                 </Text>
               </View>
 
@@ -3023,7 +3294,8 @@ export default function BabysitterHomeScreen() {
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
                   ↩️ Al cancelar, la reserva quedará anulada y los fondos
-                  retenidos en custodia se marcarán para reembolso a la familia.
+                  retenidos en custodia se marcarán para reembolso 100% a la
+                  familia.
                 </Text>
               </View>
 
@@ -3100,6 +3372,9 @@ export default function BabysitterHomeScreen() {
                     const isDirectSupportNotif = String(
                       notif.title || "",
                     ).includes("Mensaje directo de Soporte");
+                    const isPayoutNotif = String(notif.title || "").includes(
+                      "Transferencia realizada",
+                    );
                     return (
                       <TouchableOpacity
                         key={notif.id}
@@ -3112,6 +3387,9 @@ export default function BabysitterHomeScreen() {
                           setShowNotifications(false);
                           if (isDirectSupportNotif) {
                             setIsSupportChatOpen(true);
+                          } else if (isPayoutNotif) {
+                            setActiveTab("history");
+                            fetchRequests();
                           } else {
                             setActiveTab("requests");
                           }
@@ -3130,7 +3408,9 @@ export default function BabysitterHomeScreen() {
                           {new Date(notif.created_at).toLocaleString()} (
                           {isDirectSupportNotif
                             ? "Toca para abrir chat con Soporte"
-                            : "Toca para ver"}
+                            : isPayoutNotif
+                              ? "Toca para ver tu historial"
+                              : "Toca para ver"}
                           )
                         </Text>
                       </TouchableOpacity>
@@ -3395,6 +3675,90 @@ const styles = StyleSheet.create({
     borderColor: "#f7fafc",
   },
   badgeCountText: { color: "#fff", fontSize: 10, fontWeight: "bold" },
+
+  // BANNER BANCARIO JUST-IN-TIME (#17 FASE 1)
+  bankJitBanner: {
+    width: "90%",
+    maxWidth: 500,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#ebf8ff",
+    borderWidth: 1,
+    borderColor: "#90cdf4",
+    borderLeftWidth: 4,
+    borderLeftColor: "#3182ce",
+    borderRadius: 12,
+    padding: 13,
+    marginBottom: 16,
+  },
+  bankJitBannerUrgent: {
+    backgroundColor: "#f0fff4",
+    borderColor: "#68d391",
+    borderLeftColor: "#38a169",
+  },
+  bankJitTitle: {
+    fontSize: 13.5,
+    fontWeight: "bold",
+    color: "#2b6cb0",
+    marginBottom: 2,
+  },
+  bankJitTitleUrgent: {
+    color: "#22543d",
+  },
+  bankJitSub: {
+    fontSize: 12,
+    color: "#2d3748",
+    lineHeight: 16,
+  },
+  bankJitBtn: {
+    backgroundColor: "#3182ce",
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    borderRadius: 8,
+  },
+  bankJitBtnText: {
+    color: "#ffffff",
+    fontSize: 12,
+    fontWeight: "bold",
+  },
+  bankModalCard: {
+    backgroundColor: "#ffffff",
+    borderRadius: 16,
+    padding: 20,
+    width: "100%",
+    maxWidth: 480,
+    maxHeight: "88%",
+  },
+  bankModalTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#1a202c",
+  },
+  payoutReceiptPill: {
+    backgroundColor: "#f0fff4",
+    borderWidth: 1,
+    borderColor: "#9ae6b4",
+    borderRadius: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    marginBottom: 10,
+  },
+  payoutReceiptText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#22543d",
+  },
+  termsInlineLink: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#3182ce",
+    textDecorationLine: "underline",
+  },
+  profileTermsLinkBtn: {
+    marginTop: 12,
+    alignSelf: "flex-start",
+  },
 
   supportUnreadBanner: {
     width: "100%",
@@ -3686,7 +4050,7 @@ const styles = StyleSheet.create({
   },
   breakdownLabel: { fontSize: 13, color: "#4a5568" },
   breakdownValue: { fontSize: 13, fontWeight: "600", color: "#2d3748" },
-  breakdownTotalLabel: { fontSize: 14, fontWeight: "bold", color: "#1a202c" },
+  breakdownTotalLabel: { fontSize: 13.5, fontWeight: "bold", color: "#1a202c" },
   breakdownTotalValue: { fontSize: 15, fontWeight: "bold", color: "#2f855a" },
   breakdownDivider: {
     height: 1,
@@ -4079,7 +4443,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 20,
     elevation: 2,
-    marginBottom: 32,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
   },
   profileCardTitle: {
     fontSize: 18,

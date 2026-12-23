@@ -1,6 +1,12 @@
 import DirectSupportChatModal, {
   SupportChatTarget,
 } from "@/components/DirectSupportChatModal";
+import {
+  PayoutAccountData,
+  buildPayoutClipboardText,
+  formatRut,
+  maskAccountNumber,
+} from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
   formatChileDateTime,
@@ -442,6 +448,7 @@ const evaluateJobAlert = (req: any) => {
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const chatScrollRef = useRef<ScrollView | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Refs para Chat 2.0 en Torre de Control (#24 Fase 2)
   const adminUserIdRef = useRef<string | null>(null);
@@ -472,6 +479,16 @@ export default function AdminDashboardScreen() {
   const [emailStatusMap, setEmailStatusMap] = useState<{
     [key: string]: string;
   }>({});
+
+  // CUENTAS BANCARIAS Y LIQUIDACIONES AUDITABLES (ÍTEM #17 FASE 1)
+  const [payoutAccountsMap, setPayoutAccountsMap] = useState<{
+    [babysitterId: string]: PayoutAccountData;
+  }>({});
+  const [payoutReferenceMap, setPayoutReferenceMap] = useState<{
+    [reqId: string]: string;
+  }>({});
+  const [copiedPayoutId, setCopiedPayoutId] = useState<string | null>(null);
+  const [showPaidOutHistory, setShowPaidOutHistory] = useState<boolean>(false);
 
   // FILTROS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1 + #34)
   const [sitterStatusFilter, setSitterStatusFilter] = useState<
@@ -517,6 +534,12 @@ export default function AdminDashboardScreen() {
   const toggleBreakdown = (id: string) => {
     setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     isChatOpenRef.current = isChatOpen;
@@ -566,6 +589,76 @@ export default function AdminDashboardScreen() {
       missingFields: sitter.missingFields,
     });
     setDirectSupportOpen(true);
+  };
+
+  const handleOpenDirectSupportForBabysitterId = (
+    babysitterId: string,
+    fallbackName: string,
+    fallbackPhone?: string,
+  ) => {
+    const found = babysittersDirectory.find(
+      (s) => String(s.id) === String(babysitterId),
+    );
+    if (found) {
+      handleOpenDirectSupportChat(found);
+      return;
+    }
+    setDirectSupportTarget({
+      userId: String(babysitterId),
+      userName: fallbackName || "Niñera",
+      userRole: "babysitter",
+      contactLabel: fallbackPhone || `ID ${String(babysitterId).slice(0, 8)}`,
+    });
+    setDirectSupportOpen(true);
+  };
+
+  const handleCopyPayoutDetails = async (
+    req: any,
+    account: PayoutAccountData,
+    payoutAmt: number,
+  ) => {
+    const sitterName = [req.babysitter?.first_name, req.babysitter?.last_name]
+      .filter(Boolean)
+      .join(" ");
+    const fullText = buildPayoutClipboardText(account, {
+      sitterName,
+      amountCLP: payoutAmt,
+      jobDate: req.job_date,
+    });
+
+    let copied = false;
+    try {
+      const nav = (globalThis as any)?.navigator;
+      if (nav?.clipboard?.writeText) {
+        await nav.clipboard.writeText(fullText);
+        copied = true;
+      } else if (Platform.OS === "web") {
+        const doc = (globalThis as any)?.document;
+        if (doc?.createElement && doc?.body) {
+          const textarea = doc.createElement("textarea");
+          textarea.value = fullText;
+          textarea.style.position = "fixed";
+          textarea.style.opacity = "0";
+          doc.body.appendChild(textarea);
+          textarea.focus();
+          textarea.select();
+          copied = Boolean(doc.execCommand && doc.execCommand("copy"));
+          doc.body.removeChild(textarea);
+        }
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (copied) {
+      setCopiedPayoutId(String(req.id));
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedPayoutId(null);
+      }, 2400);
+    } else {
+      showAlert("Datos para transferir", fullText);
+    }
   };
 
   const markAdminChatAsRead = async (reqId: string) => {
@@ -1058,19 +1151,33 @@ export default function AdminDashboardScreen() {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      // Cargar solicitudes + directorio completo de niñeras + resumen de soporte en paralelo (#30 + #34)
-      const [reqsRes, allSittersRes, sitterMasterRes] = await Promise.all([
-        supabase
-          .from("job_requests")
-          .select("*")
-          .order("created_at", { ascending: false }),
-        supabase.from("babysitter_profiles").select("*"),
-        supabase.from("profiles").select("*").eq("role", "babysitter"),
-        fetchSupportThreadsSummary(),
-      ]);
+      // Cargar solicitudes + directorio de niñeras + cuentas bancarias privadas + soporte (#30 + #34 + #17)
+      const [reqsRes, allSittersRes, sitterMasterRes, payoutAccountsRes] =
+        await Promise.all([
+          supabase
+            .from("job_requests")
+            .select("*")
+            .order("created_at", { ascending: false }),
+          supabase.from("babysitter_profiles").select("*"),
+          supabase.from("profiles").select("*").eq("role", "babysitter"),
+          supabase.from("babysitter_payout_accounts").select("*"),
+          fetchSupportThreadsSummary(),
+        ]);
 
       if (reqsRes.error) throw reqsRes.error;
       const reqs = reqsRes.data || [];
+
+      const nextPayoutAccounts: { [babysitterId: string]: PayoutAccountData } =
+        {};
+      if (!payoutAccountsRes.error && payoutAccountsRes.data) {
+        payoutAccountsRes.data.forEach((acc: any) => {
+          if (acc?.babysitter_id) {
+            nextPayoutAccounts[String(acc.babysitter_id)] =
+              acc as PayoutAccountData;
+          }
+        });
+      }
+      setPayoutAccountsMap(nextPayoutAccounts);
 
       const allSittersList = allSittersRes.data || [];
       const sitterProfileMap: { [id: string]: any } = {};
@@ -1253,33 +1360,85 @@ export default function AdminDashboardScreen() {
     }
   };
 
-  const handleUpdatePaymentStatus = async (
-    requestId: string,
-    newStatus: string,
-  ) => {
-    setUpdatingId(requestId);
+  // LIQUIDACIÓN AUDITABLE CON COMPROBANTE OBLIGATORIO Y NOTIFICACIÓN (#17 FASE 1)
+  const executeMarkPaidOut = async (req: any, cleanReference: string) => {
+    setUpdatingId(req.id);
     try {
+      const nowIso = new Date().toISOString();
       const { error } = await supabase
         .from("job_requests")
-        .update({ payment_status: newStatus })
-        .eq("id", requestId);
+        .update({
+          payment_status: "paid_out",
+          payout_reference: cleanReference,
+          paid_out_at: nowIso,
+        })
+        .eq("id", req.id);
 
       if (error) throw error;
 
       setRequests((prev) =>
-        prev.map((req) =>
-          req.id === requestId ? { ...req, payment_status: newStatus } : req,
+        prev.map((item) =>
+          item.id === req.id
+            ? {
+                ...item,
+                payment_status: "paid_out",
+                payout_reference: cleanReference,
+                paid_out_at: nowIso,
+              }
+            : item,
         ),
       );
+      setPayoutReferenceMap((prev) => {
+        const next = { ...prev };
+        delete next[String(req.id)];
+        return next;
+      });
+
+      const { payout } = getRequestFinancials(req);
+      if (req.babysitter_id) {
+        await supabase.from("notifications").insert([
+          {
+            user_id: req.babysitter_id,
+            title: "💰 ¡Transferencia realizada!",
+            message: `Transferimos ${formatCLP(payout)} por tu turno del ${req.job_date || "servicio"}. Comprobante: ${cleanReference}.`,
+          },
+        ]);
+      }
+
       showAlert(
-        "Actualizado",
-        "El estado del pago ha sido actualizado correctamente.",
+        "Transferencia Registrada ✅",
+        `Pago liquidado con comprobante "${cleanReference}" y notificado a la niñera.`,
       );
     } catch (error: any) {
-      showAlert("Error", error.message);
+      showAlert("Error al registrar liquidación", error.message);
     } finally {
       setUpdatingId(null);
     }
+  };
+
+  const handleMarkPaidOut = (req: any) => {
+    const cleanRef = String(payoutReferenceMap[String(req.id)] || "").trim();
+    if (cleanRef.length < 3) {
+      showAlert(
+        "Comprobante obligatorio",
+        "Ingresa el número de comprobante o referencia de la transferencia (mínimo 3 caracteres) antes de marcar como transferido.",
+      );
+      return;
+    }
+
+    const sitterName =
+      [req.babysitter?.first_name, req.babysitter?.last_name]
+        .filter(Boolean)
+        .join(" ") || "la niñera";
+    const { payout } = getRequestFinancials(req);
+
+    confirmAction(
+      "Confirmar Liquidación Transferida",
+      `¿Confirmas que ya transferiste ${formatCLP(payout)} a ${sitterName} con el comprobante "${cleanRef}"? Se notificará automáticamente en su panel.`,
+      () => executeMarkPaidOut(req, cleanRef),
+      "Sí, marcar transferido",
+      false,
+    );
   };
 
   const executeForceCompletion = async (req: any) => {
@@ -1628,6 +1787,12 @@ export default function AdminDashboardScreen() {
   });
 
   const completedRequests = requests.filter((r) => r.status === "completed");
+  const pendingPayoutRequests = completedRequests.filter(
+    (r) => r.payment_status === "ready_for_payout",
+  );
+  const paidOutRequests = completedRequests.filter(
+    (r) => r.payment_status === "paid_out",
+  );
 
   // MÉTRICAS DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #31 TRASNOCHE + #34 SOPORTE)
   const scopedSitters = hideAdminTestAccounts
@@ -1752,9 +1917,10 @@ export default function AdminDashboardScreen() {
     (sum, r) => sum + (Number(r.platform_fee) || 0),
     0,
   );
-  const pendingPayouts = completedRequests
-    .filter((r) => r.payment_status === "ready_for_payout")
-    .reduce((sum, r) => sum + (Number(r.babysitter_payout) || 0), 0);
+  const pendingPayouts = pendingPayoutRequests.reduce(
+    (sum, r) => sum + (Number(r.babysitter_payout) || 0),
+    0,
+  );
 
   const conciergeTemplates = activeChatReq
     ? getConciergeTemplates(activeChatReq)
@@ -1963,7 +2129,7 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* PESTAÑA: OFERTA, DIRECTORIO DE NIÑERAS Y CHAT INTERNO SOPORTE (#30 + #31 + #34) */}
+            {/* PESTAÑA: OFERTA, DIRECTORIO DE NIÑERAS Y CHAT INTERNO SOPORTE (#30 + #31 + #34 + #17) */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
                 {/* KPIs DE SALUD DE OFERTA */}
@@ -2228,6 +2394,7 @@ export default function AdminDashboardScreen() {
                     const checkMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde Soporte MiBabysitter.cl 😊 Queríamos saludarte y confirmar si tus comunas y horarios en la app siguen al día para recibir solicitudes.`;
                     const supportInfo = supportSummaryMap[sitter.id];
                     const supportUnread = supportInfo?.unread_count || 0;
+                    const bankAcc = payoutAccountsMap[sitter.id];
 
                     return (
                       <View
@@ -2334,6 +2501,19 @@ export default function AdminDashboardScreen() {
                             {sitter.updatedAt
                               ? `  •  Act.: ${formatShortDate(sitter.updatedAt)}`
                               : ""}
+                          </Text>
+                          <Text style={styles.sitterDetailLine}>
+                            🏦 Cuenta pagos:{" "}
+                            <Text
+                              style={{
+                                fontWeight: "600",
+                                color: bankAcc ? "#22543d" : "#9c4221",
+                              }}
+                            >
+                              {bankAcc
+                                ? `${bankAcc.bank_name} · ${bankAcc.account_type} (${maskAccountNumber(bankAcc.account_number)})`
+                                : "Sin cuenta registrada (JIT)"}
+                            </Text>
                           </Text>
                         </View>
 
@@ -2510,6 +2690,12 @@ export default function AdminDashboardScreen() {
                     <Text style={[styles.financeValue, { color: "#2b6cb0" }]}>
                       {formatCLP(pendingPayouts)}
                     </Text>
+                    <Text style={styles.financeMicroNote}>
+                      {pendingPayoutRequests.length}{" "}
+                      {pendingPayoutRequests.length === 1
+                        ? "liquidación pendiente"
+                        : "liquidaciones pendientes"}
+                    </Text>
                   </View>
                   <View
                     style={[
@@ -2520,6 +2706,9 @@ export default function AdminDashboardScreen() {
                     <Text style={styles.financeLabel}>Ganancia Histórica</Text>
                     <Text style={[styles.financeValue, { color: "#2f855a" }]}>
                       {formatCLP(revenue)}
+                    </Text>
+                    <Text style={styles.financeMicroNote}>
+                      Comisión bruta 30% ({completedRequests.length} turnos)
                     </Text>
                   </View>
                 </View>
@@ -2739,146 +2928,352 @@ export default function AdminDashboardScreen() {
                 )}
 
                 <Text style={styles.sectionTitle}>
-                  Liquidaciones Pendientes (Payouts)
+                  Liquidaciones Pendientes (Payouts · SLA 24–48h hábiles)
                 </Text>
-                {completedRequests.filter(
-                  (r) => r.payment_status === "ready_for_payout",
-                ).length === 0 ? (
+                {pendingPayoutRequests.length === 0 ? (
                   <Text style={styles.emptyText}>
                     No hay pagos pendientes a niñeras.
                   </Text>
                 ) : (
-                  completedRequests
-                    .filter((r) => r.payment_status === "ready_for_payout")
-                    .map((req) => {
-                      const isHistExpanded = Boolean(
-                        expandedBreakdownIds["admin_payout_" + req.id],
-                      );
-                      const {
-                        total: totalAmt,
-                        fee: feeAmt,
-                        payout: payoutAmt,
-                      } = getRequestFinancials(req);
-                      const reqIsOvernight = isOvernightTimeRange(req.job_time);
+                  pendingPayoutRequests.map((req) => {
+                    const isHistExpanded = Boolean(
+                      expandedBreakdownIds["admin_payout_" + req.id],
+                    );
+                    const {
+                      total: totalAmt,
+                      fee: feeAmt,
+                      payout: payoutAmt,
+                    } = getRequestFinancials(req);
+                    const reqIsOvernight = isOvernightTimeRange(req.job_time);
+                    const sitterId = String(req.babysitter_id || "");
+                    const sitterFullName =
+                      [req.babysitter?.first_name, req.babysitter?.last_name]
+                        .filter(Boolean)
+                        .join(" ") || "Niñera";
+                    const bankAcc = payoutAccountsMap[sitterId] || null;
+                    const isCopied = copiedPayoutId === String(req.id);
+                    const currentRef = payoutReferenceMap[String(req.id)] || "";
+                    const hasValidRef = currentRef.trim().length >= 3;
+                    const hasSitterPhone = Boolean(
+                      req.babysitter?.phone &&
+                      String(req.babysitter.phone).replace(/\D/g, "").length >=
+                        8,
+                    );
 
-                      return (
-                        <View key={req.id} style={styles.payoutCard}>
-                          <View style={styles.payoutHeaderRow}>
-                            <Text style={{ fontWeight: "bold", fontSize: 16 }}>
-                              Pagar a: {req.babysitter.first_name}{" "}
-                              {req.babysitter.last_name}
-                            </Text>
-                            {reqIsOvernight && (
-                              <View style={styles.overnightPill}>
-                                <Text style={styles.overnightPillText}>
-                                  🌙 Trasnoche
-                                </Text>
-                              </View>
-                            )}
-                          </View>
-                          <Text
-                            style={{
-                              fontSize: 18,
-                              color: "#2b6cb0",
-                              fontWeight: "bold",
-                              marginVertical: 8,
-                            }}
-                          >
-                            {formatCLP(payoutAmt)}
+                    return (
+                      <View key={req.id} style={styles.payoutCard}>
+                        <View style={styles.payoutHeaderRow}>
+                          <Text style={{ fontWeight: "bold", fontSize: 16 }}>
+                            Pagar a: {sitterFullName}
                           </Text>
-                          <Text
-                            style={{
-                              fontSize: 12,
-                              color: "#718096",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Turno agendado: {req.job_date}
-                            {req.job_time ? ` (${req.job_time})` : ""}
-                          </Text>
-                          <Text style={styles.payoutAuditText}>
-                            🧾 Cerrado por:{" "}
-                            <Text
-                              style={{ fontWeight: "700", color: "#2d3748" }}
-                            >
-                              {formatCompletedByRole(req.completed_by_role)}
-                            </Text>
-                            {req.completed_at
-                              ? ` · ${formatChileDateTime(req.completed_at)} (CL)`
-                              : ""}
-                          </Text>
-
-                          <TouchableOpacity
-                            style={styles.breakdownToggleBtn}
-                            onPress={() =>
-                              toggleBreakdown("admin_payout_" + req.id)
-                            }
-                          >
-                            <Text style={styles.breakdownToggleText}>
-                              📊 Ver matemática del servicio
-                            </Text>
-                            <Text style={styles.breakdownToggleArrow}>
-                              {isHistExpanded ? "Ocultar ▲" : "Ver detalle ▼"}
-                            </Text>
-                          </TouchableOpacity>
-
-                          {isHistExpanded && (
-                            <View style={styles.breakdownCard}>
-                              <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>
-                                  Total cobrado al padre:
-                                </Text>
-                                <Text style={styles.breakdownValue}>
-                                  {formatCLP(totalAmt)}
-                                </Text>
-                              </View>
-                              <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>
-                                  Comisión App (30%):
-                                </Text>
-                                <Text
-                                  style={[
-                                    styles.breakdownValue,
-                                    { color: "#2f855a" },
-                                  ]}
-                                >
-                                  {formatCLP(feeAmt)}
-                                </Text>
-                              </View>
-                              <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>
-                                  Transferencia neta:
-                                </Text>
-                                <Text
-                                  style={[
-                                    styles.breakdownValue,
-                                    { fontWeight: "bold" },
-                                  ]}
-                                >
-                                  {formatCLP(payoutAmt)}
-                                </Text>
-                              </View>
+                          {reqIsOvernight && (
+                            <View style={styles.overnightPill}>
+                              <Text style={styles.overnightPillText}>
+                                🌙 Trasnoche
+                              </Text>
                             </View>
                           )}
-
-                          <TouchableOpacity
-                            style={[styles.payoutButton, { marginTop: 12 }]}
-                            onPress={() =>
-                              handleUpdatePaymentStatus(req.id, "paid_out")
-                            }
-                            disabled={updatingId === req.id}
-                          >
-                            {updatingId === req.id ? (
-                              <ActivityIndicator color="#fff" />
-                            ) : (
-                              <Text style={styles.payoutButtonText}>
-                                Marcar como Transferido ✅
-                              </Text>
-                            )}
-                          </TouchableOpacity>
                         </View>
-                      );
-                    })
+                        <Text
+                          style={{
+                            fontSize: 18,
+                            color: "#2b6cb0",
+                            fontWeight: "bold",
+                            marginVertical: 8,
+                          }}
+                        >
+                          {formatCLP(payoutAmt)}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            color: "#718096",
+                            marginBottom: 4,
+                          }}
+                        >
+                          Turno agendado: {req.job_date}
+                          {req.job_time ? ` (${req.job_time})` : ""}
+                        </Text>
+                        <Text style={styles.payoutAuditText}>
+                          🧾 Cerrado por:{" "}
+                          <Text style={{ fontWeight: "700", color: "#2d3748" }}>
+                            {formatCompletedByRole(req.completed_by_role)}
+                          </Text>
+                          {req.completed_at
+                            ? ` · ${formatChileDateTime(req.completed_at)} (CL)`
+                            : ""}
+                        </Text>
+
+                        {/* FICHA BANCARIA COPIABLE O ALERTA DE CUENTA FALTANTE (#17 FASE 1) */}
+                        {bankAcc ? (
+                          <View style={styles.bankBox}>
+                            <View style={styles.bankTitleRow}>
+                              <Text style={styles.bankBoxTitle}>
+                                🏦 Datos Bancarios de Transferencia
+                              </Text>
+                              <TouchableOpacity
+                                style={[
+                                  styles.bankCopyBtn,
+                                  isCopied && styles.bankCopyBtnCopied,
+                                ]}
+                                onPress={() =>
+                                  handleCopyPayoutDetails(
+                                    req,
+                                    bankAcc,
+                                    payoutAmt,
+                                  )
+                                }
+                              >
+                                <Text
+                                  style={[
+                                    styles.bankCopyBtnText,
+                                    isCopied && styles.bankCopyBtnTextCopied,
+                                  ]}
+                                >
+                                  {isCopied ? "✅ Copiado" : "📋 Copiar"}
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                            <Text style={styles.bankDetailLine}>
+                              Titular:{" "}
+                              <Text style={styles.bankDetailBold}>
+                                {bankAcc.account_holder_name}
+                              </Text>
+                              {bankAcc.is_third_party_holder
+                                ? " (Titular tercero autorizado)"
+                                : ""}
+                            </Text>
+                            <Text style={styles.bankDetailLine}>
+                              RUT:{" "}
+                              <Text style={styles.bankDetailBold}>
+                                {formatRut(bankAcc.rut)}
+                              </Text>
+                            </Text>
+                            <Text style={styles.bankDetailLine}>
+                              Banco:{" "}
+                              <Text style={styles.bankDetailBold}>
+                                {bankAcc.bank_name} ({bankAcc.account_type})
+                              </Text>
+                            </Text>
+                            <Text style={styles.bankDetailLine}>
+                              N° Cuenta:{" "}
+                              <Text style={styles.bankDetailBold}>
+                                {bankAcc.account_number}
+                              </Text>
+                            </Text>
+                            {bankAcc.payout_email ? (
+                              <Text style={styles.bankDetailLine}>
+                                Correo:{" "}
+                                <Text style={styles.bankDetailBold}>
+                                  {bankAcc.payout_email}
+                                </Text>
+                              </Text>
+                            ) : null}
+                          </View>
+                        ) : (
+                          <View style={styles.bankBoxMissing}>
+                            <Text style={styles.bankBoxMissingTitle}>
+                              ⚠️ Falta cuenta bancaria de {sitterFullName}
+                            </Text>
+                            <Text style={styles.bankBoxMissingSub}>
+                              La niñera aún no registra sus datos de
+                              transferencia en su perfil. Solicítalos antes de
+                              liquidar:
+                            </Text>
+                            <View style={styles.missingBankActionsRow}>
+                              <TouchableOpacity
+                                style={[
+                                  styles.actionBtnSupportChat,
+                                  { flex: 1, paddingVertical: 8 },
+                                ]}
+                                onPress={() =>
+                                  handleOpenDirectSupportForBabysitterId(
+                                    sitterId,
+                                    sitterFullName,
+                                    req.babysitter?.phone,
+                                  )
+                                }
+                              >
+                                <Text
+                                  style={[
+                                    styles.actionBtnSupportChatText,
+                                    { fontSize: 12.5 },
+                                  ]}
+                                >
+                                  💬 Pedir por Soporte
+                                </Text>
+                              </TouchableOpacity>
+                              {hasSitterPhone && (
+                                <TouchableOpacity
+                                  style={[
+                                    styles.actionBtnGreen,
+                                    { flex: 1, paddingVertical: 8 },
+                                  ]}
+                                  onPress={() =>
+                                    openWhatsApp(
+                                      req.babysitter.phone,
+                                      `¡Hola ${req.babysitter?.first_name || ""}! Tenemos listo tu pago de ${formatCLP(payoutAmt)} por el turno del ${req.job_date || ""} en MiBabysitter.cl 💰. Por favor ingresa tus datos bancarios en la sección "Mi Perfil" de la app para transferirte hoy.`,
+                                    )
+                                  }
+                                >
+                                  <Text
+                                    style={[
+                                      styles.actionBtnText,
+                                      { fontSize: 12.5 },
+                                    ]}
+                                  >
+                                    📲 WhatsApp
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                        )}
+
+                        <TouchableOpacity
+                          style={styles.breakdownToggleBtn}
+                          onPress={() =>
+                            toggleBreakdown("admin_payout_" + req.id)
+                          }
+                        >
+                          <Text style={styles.breakdownToggleText}>
+                            📊 Ver matemática del servicio
+                          </Text>
+                          <Text style={styles.breakdownToggleArrow}>
+                            {isHistExpanded ? "Ocultar ▲" : "Ver detalle ▼"}
+                          </Text>
+                        </TouchableOpacity>
+
+                        {isHistExpanded && (
+                          <View style={styles.breakdownCard}>
+                            <View style={styles.breakdownRow}>
+                              <Text style={styles.breakdownLabel}>
+                                Total cobrado al padre:
+                              </Text>
+                              <Text style={styles.breakdownValue}>
+                                {formatCLP(totalAmt)}
+                              </Text>
+                            </View>
+                            <View style={styles.breakdownRow}>
+                              <Text style={styles.breakdownLabel}>
+                                Comisión App (30%):
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.breakdownValue,
+                                  { color: "#2f855a" },
+                                ]}
+                              >
+                                {formatCLP(feeAmt)}
+                              </Text>
+                            </View>
+                            <View style={styles.breakdownRow}>
+                              <Text style={styles.breakdownLabel}>
+                                Transferencia neta:
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.breakdownValue,
+                                  { fontWeight: "bold" },
+                                ]}
+                              >
+                                {formatCLP(payoutAmt)}
+                              </Text>
+                            </View>
+                          </View>
+                        )}
+
+                        <Text style={styles.payoutRefLabel}>
+                          N° de comprobante / referencia bancaria *
+                        </Text>
+                        <TextInput
+                          style={styles.payoutRefInput}
+                          placeholder="Ej: TRF-984512 / BancoEstado #4421"
+                          placeholderTextColor="#a0aec0"
+                          value={currentRef}
+                          onChangeText={(txt) =>
+                            setPayoutReferenceMap((prev) => ({
+                              ...prev,
+                              [String(req.id)]: txt,
+                            }))
+                          }
+                        />
+
+                        <TouchableOpacity
+                          style={[
+                            styles.payoutButton,
+                            !hasValidRef && styles.payoutButtonDisabled,
+                          ]}
+                          onPress={() => handleMarkPaidOut(req)}
+                          disabled={updatingId === req.id}
+                        >
+                          {updatingId === req.id ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <Text style={styles.payoutButtonText}>
+                              Marcar como Transferido ✅
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })
+                )}
+
+                {/* REGISTRO AUDITABLE DE LIQUIDACIONES YA TRANSFERIDAS (#17 FASE 1) */}
+                {paidOutRequests.length > 0 && (
+                  <View style={{ marginTop: 8 }}>
+                    <TouchableOpacity
+                      style={styles.paidOutHistoryToggle}
+                      onPress={() => setShowPaidOutHistory((prev) => !prev)}
+                    >
+                      <Text style={styles.paidOutHistoryToggleText}>
+                        📜 Liquidaciones ya transferidas (
+                        {paidOutRequests.length})
+                      </Text>
+                      <Text style={styles.breakdownToggleArrow}>
+                        {showPaidOutHistory ? "Ocultar ▲" : "Ver historial ▼"}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {showPaidOutHistory &&
+                      paidOutRequests.slice(0, 15).map((req) => {
+                        const { payout } = getRequestFinancials(req);
+                        const sitterName =
+                          [
+                            req.babysitter?.first_name,
+                            req.babysitter?.last_name,
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || "Niñera";
+                        return (
+                          <View key={req.id} style={styles.paidOutHistoryCard}>
+                            <View style={styles.payoutHeaderRow}>
+                              <Text style={styles.paidOutHistoryName}>
+                                ✅ {sitterName}
+                              </Text>
+                              <Text style={styles.paidOutHistoryAmount}>
+                                {formatCLP(payout)}
+                              </Text>
+                            </View>
+                            <Text style={styles.paidOutHistoryMeta}>
+                              Turno: {req.job_date || "Sin fecha"} · Comp.:{" "}
+                              <Text
+                                style={{ fontWeight: "700", color: "#22543d" }}
+                              >
+                                {req.payout_reference || "Sin referencia"}
+                              </Text>
+                            </Text>
+                            {req.paid_out_at ? (
+                              <Text style={styles.paidOutHistoryMeta}>
+                                Liquidado:{" "}
+                                {formatChileDateTime(req.paid_out_at)} (CL)
+                              </Text>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                  </View>
                 )}
               </View>
             )}
@@ -3991,10 +4386,10 @@ const styles = StyleSheet.create({
   },
 
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "bold",
     color: "#2d3748",
-    marginBottom: 16,
+    marginBottom: 14,
   },
   payoutCard: {
     backgroundColor: "#fff",
@@ -4004,13 +4399,152 @@ const styles = StyleSheet.create({
     borderColor: "#cbd5e0",
     marginBottom: 16,
   },
+
+  // FICHA BANCARIA Y COMPROBANTE (#17 FASE 1)
+  bankBox: {
+    backgroundColor: "#f0fff4",
+    borderWidth: 1,
+    borderColor: "#9ae6b4",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+  },
+  bankTitleRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+    gap: 8,
+  },
+  bankBoxTitle: {
+    fontSize: 13,
+    fontWeight: "bold",
+    color: "#22543d",
+    flex: 1,
+  },
+  bankCopyBtn: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#68d391",
+    borderRadius: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+  },
+  bankCopyBtnCopied: {
+    backgroundColor: "#2f855a",
+    borderColor: "#2f855a",
+  },
+  bankCopyBtnText: {
+    fontSize: 12,
+    fontWeight: "bold",
+    color: "#22543d",
+  },
+  bankCopyBtnTextCopied: {
+    color: "#ffffff",
+  },
+  bankDetailLine: {
+    fontSize: 12.5,
+    color: "#2d3748",
+    marginBottom: 2,
+  },
+  bankDetailBold: {
+    fontWeight: "700",
+    color: "#1a202c",
+  },
+  bankBoxMissing: {
+    backgroundColor: "#fff5f5",
+    borderWidth: 1,
+    borderColor: "#feb2b2",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+  },
+  bankBoxMissingTitle: {
+    fontSize: 13,
+    fontWeight: "bold",
+    color: "#c53030",
+    marginBottom: 4,
+  },
+  bankBoxMissingSub: {
+    fontSize: 12,
+    color: "#9b2c2c",
+    lineHeight: 17,
+    marginBottom: 10,
+  },
+  missingBankActionsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  payoutRefLabel: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#2d3748",
+    marginBottom: 6,
+  },
+  payoutRefInput: {
+    backgroundColor: "#f8fafc",
+    borderWidth: 1,
+    borderColor: "#cbd5e0",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#1a202c",
+    marginBottom: 10,
+  },
   payoutButton: {
     backgroundColor: "#3182ce",
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: "center",
   },
+  payoutButtonDisabled: {
+    backgroundColor: "#a0aec0",
+  },
   payoutButtonText: { color: "#fff", fontWeight: "bold", fontSize: 15 },
+
+  paidOutHistoryToggle: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#edf2f7",
+    borderWidth: 1,
+    borderColor: "#cbd5e0",
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  paidOutHistoryToggleText: {
+    fontSize: 13.5,
+    fontWeight: "bold",
+    color: "#2d3748",
+  },
+  paidOutHistoryCard: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#c6f6d5",
+    borderLeftWidth: 4,
+    borderLeftColor: "#38a169",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 10,
+  },
+  paidOutHistoryName: {
+    fontSize: 14,
+    fontWeight: "bold",
+    color: "#1a202c",
+  },
+  paidOutHistoryAmount: {
+    fontSize: 14,
+    fontWeight: "bold",
+    color: "#22543d",
+  },
+  paidOutHistoryMeta: {
+    fontSize: 12,
+    color: "#4a5568",
+    marginTop: 3,
+  },
 
   emptyText: {
     fontSize: 16,
