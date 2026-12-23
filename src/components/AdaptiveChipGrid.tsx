@@ -1,3 +1,5 @@
+import { COLORS, FONTS, RADII } from "@/theme/tokens";
+import { ChevronDown, ChevronUp } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
@@ -77,7 +79,7 @@ export default function AdaptiveChipGrid({
           return (
             <TouchableOpacity
               key={option.value}
-              activeOpacity={0.75}
+              activeOpacity={0.78}
               accessibilityRole={mode === "multi" ? "checkbox" : "radio"}
               accessibilityState={
                 mode === "multi" ? { checked: active } : { selected: active }
@@ -106,7 +108,7 @@ export default function AdaptiveChipGrid({
 
         {canToggle && (hiddenCount > 0 || expanded) && (
           <TouchableOpacity
-            activeOpacity={0.75}
+            activeOpacity={0.78}
             style={[
               styles.toggleChip,
               shape === "rounded" ? styles.chipRounded : styles.chipPill,
@@ -114,13 +116,29 @@ export default function AdaptiveChipGrid({
             ]}
             onPress={() => setExpanded((prev) => !prev)}
           >
-            <Text
-              style={[styles.toggleChipText, compact && styles.chipTextCompact]}
-            >
-              {expanded
-                ? `${collapseLabel} ▲`
-                : `${expandLabel} (+${hiddenCount}) ▼`}
-            </Text>
+            <View style={styles.toggleInner}>
+              <Text
+                style={[
+                  styles.toggleChipText,
+                  compact && styles.chipTextCompact,
+                ]}
+              >
+                {expanded ? collapseLabel : `${expandLabel} (+${hiddenCount})`}
+              </Text>
+              {expanded ? (
+                <ChevronUp
+                  size={14}
+                  color={COLORS.brandIndigo}
+                  strokeWidth={2.2}
+                />
+              ) : (
+                <ChevronDown
+                  size={14}
+                  color={COLORS.brandIndigo}
+                  strokeWidth={2.2}
+                />
+              )}
+            </View>
           </TouchableOpacity>
         )}
       </View>
@@ -144,53 +162,59 @@ const styles = StyleSheet.create({
     minHeight: 40,
     paddingVertical: 9,
     paddingHorizontal: 14,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: "#E2E8F0",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1.25,
+    borderColor: COLORS.borderSubtle,
     justifyContent: "center",
   },
   chipPill: {
-    borderRadius: 999,
+    borderRadius: RADII.pill,
   },
   chipRounded: {
-    borderRadius: 10,
+    borderRadius: RADII.md,
   },
   chipCompact: {
-    minHeight: 38,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    minHeight: 36,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
   },
   chipActive: {
-    backgroundColor: "#3182CE",
-    borderColor: "#3182CE",
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
   },
   chipText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#2D3748",
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
     textAlign: "center",
   },
   chipTextCompact: {
-    fontSize: 13,
+    fontSize: 12.5,
   },
   chipTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "700",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
   },
   toggleChip: {
     minHeight: 40,
     paddingVertical: 9,
     paddingHorizontal: 14,
-    backgroundColor: "#F7FAF6",
-    borderWidth: 1.5,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1.25,
     borderStyle: "dashed",
-    borderColor: "#3182CE",
+    borderColor: COLORS.brandIndigoBorder,
     justifyContent: "center",
   },
+  toggleInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
   toggleChipText: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "700",
-    color: "#3182CE",
+    color: COLORS.brandIndigo,
     textAlign: "center",
   },
 });

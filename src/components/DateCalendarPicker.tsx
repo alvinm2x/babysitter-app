@@ -1,3 +1,5 @@
+import { COLORS, FONTS, RADII } from "@/theme/tokens";
+import { Calendar, ChevronLeft, ChevronRight } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
@@ -124,8 +126,6 @@ export default function DateCalendarPicker({
     setViewMonth(selectedDateObj.getMonth());
   }, [selectedDateObj]);
 
-  // Ventana de 7 días para la tira compacta:
-  // Por defecto Hoy..Hoy+6; si elige una fecha lejana, centra la ventana sin dejar días inválidos
   const weekStripDays = useMemo(() => {
     const selectedOffset = diffInDays(selectedDateObj, today);
     let startOffset = 0;
@@ -171,7 +171,6 @@ export default function DateCalendarPicker({
   const monthWeeks = useMemo(() => {
     const firstDayOfMonth = new Date(viewYear, viewMonth, 1);
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-    // Lunes = 0 ... Domingo = 6
     const leadingEmpty = (firstDayOfMonth.getDay() + 6) % 7;
 
     const cells: (Date | null)[] = [];
@@ -211,14 +210,11 @@ export default function DateCalendarPicker({
             disabled={!canGoPrevMonth}
             accessibilityLabel="Mes anterior"
           >
-            <Text
-              style={[
-                styles.monthArrowText,
-                !canGoPrevMonth && styles.monthArrowTextDisabled,
-              ]}
-            >
-              ‹
-            </Text>
+            <ChevronLeft
+              size={18}
+              color={canGoPrevMonth ? COLORS.textPrimary : COLORS.textMuted}
+              strokeWidth={2}
+            />
           </TouchableOpacity>
 
           <Text style={styles.calendarMonthTitle}>{calendarMonthLabel}</Text>
@@ -232,14 +228,11 @@ export default function DateCalendarPicker({
             disabled={!canGoNextMonth}
             accessibilityLabel="Mes siguiente"
           >
-            <Text
-              style={[
-                styles.monthArrowText,
-                !canGoNextMonth && styles.monthArrowTextDisabled,
-              ]}
-            >
-              ›
-            </Text>
+            <ChevronRight
+              size={18}
+              color={canGoNextMonth ? COLORS.textPrimary : COLORS.textMuted}
+              strokeWidth={2}
+            />
           </TouchableOpacity>
         </View>
 
@@ -273,7 +266,7 @@ export default function DateCalendarPicker({
                 return (
                   <View key={key} style={styles.dayCell}>
                     <TouchableOpacity
-                      activeOpacity={0.75}
+                      activeOpacity={0.78}
                       disabled={isDisabled}
                       onPress={() => handleSelectDay(day)}
                       style={[
@@ -320,6 +313,7 @@ export default function DateCalendarPicker({
           <TouchableOpacity
             style={styles.doneButton}
             onPress={() => setIsCalendarOpen(false)}
+            activeOpacity={0.85}
           >
             <Text style={styles.doneButtonText}>Listo</Text>
           </TouchableOpacity>
@@ -341,7 +335,11 @@ export default function DateCalendarPicker({
               <Text style={styles.jumpTodayText}>Ir a hoy</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity onPress={() => setIsCalendarOpen(true)}>
+          <TouchableOpacity
+            onPress={() => setIsCalendarOpen(true)}
+            style={styles.toggleCalendarBtn}
+          >
+            <Calendar size={14} color={COLORS.brandIndigo} strokeWidth={2} />
             <Text style={styles.toggleCalendarLink}>Ver calendario</Text>
           </TouchableOpacity>
         </View>
@@ -357,7 +355,7 @@ export default function DateCalendarPicker({
           return (
             <TouchableOpacity
               key={key}
-              activeOpacity={0.75}
+              activeOpacity={0.78}
               onPress={() => handleSelectDay(day)}
               accessibilityRole="radio"
               accessibilityState={{ selected: isSelected }}
@@ -414,30 +412,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   stripMonthText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#2D3748",
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
   },
   stripActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
   },
   jumpTodayBtn: {
-    paddingVertical: 2,
-    paddingHorizontal: 8,
-    borderRadius: 999,
-    backgroundColor: "#EBF8FF",
+    paddingVertical: 3,
+    paddingHorizontal: 9,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
   },
   jumpTodayText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#2B6CB0",
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.brandIndigo,
+  },
+  toggleCalendarBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
   },
   toggleCalendarLink: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#3182CE",
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
   },
   stripRow: {
     flexDirection: "row",
@@ -449,48 +454,49 @@ const styles = StyleSheet.create({
     minHeight: 68,
     paddingVertical: 8,
     paddingHorizontal: 2,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: "#E2E8F0",
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1.25,
+    borderColor: COLORS.borderSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
   stripTileToday: {
-    borderColor: "#90CDF4",
-    backgroundColor: "#F7FAFC",
+    borderColor: COLORS.brandIndigoBorder,
+    backgroundColor: COLORS.brandIndigoSoft,
   },
   stripTileSelected: {
-    backgroundColor: "#3182CE",
-    borderColor: "#3182CE",
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
   },
   stripWeekdayText: {
+    fontFamily: FONTS.bold,
     fontSize: 10,
-    fontWeight: "700",
-    color: "#718096",
+    color: COLORS.textMuted,
     letterSpacing: 0.3,
     marginBottom: 2,
   },
   stripWeekdayTextSelected: {
-    color: "#EBF8FF",
+    color: "#CFD5EB",
   },
   stripNumberText: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#1A202C",
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 17,
+    color: COLORS.textPrimary,
     lineHeight: 22,
   },
   stripNumberTextSelected: {
-    color: "#FFFFFF",
+    color: COLORS.textInverse,
   },
   stripSubTag: {
+    fontFamily: FONTS.bold,
     fontSize: 10,
-    fontWeight: "700",
-    color: "#3182CE",
+    color: COLORS.brandIndigo,
     marginTop: 2,
   },
   stripSubTagSelected: {
-    color: "#EBF8FF",
+    color: "#CFD5EB",
   },
   stripSubTagHidden: {
     opacity: 0,
@@ -498,10 +504,10 @@ const styles = StyleSheet.create({
 
   calendarBox: {
     width: "100%",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.md,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: COLORS.borderSubtle,
     padding: 12,
   },
   calendarHeader: {
@@ -511,31 +517,22 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   calendarMonthTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 15,
-    fontWeight: "bold",
-    color: "#1A202C",
+    color: COLORS.textPrimary,
   },
   monthArrowBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#F7FAFC",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: COLORS.borderSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
   monthArrowBtnDisabled: {
     opacity: 0.35,
-  },
-  monthArrowText: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2D3748",
-    lineHeight: 22,
-  },
-  monthArrowTextDisabled: {
-    color: "#A0AEC0",
   },
   weekdayRow: {
     flexDirection: "row",
@@ -547,9 +544,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   weekdayText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#718096",
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
   },
   weeksContainer: {
     gap: 4,
@@ -572,39 +569,40 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   dayCircleToday: {
-    backgroundColor: "#EBF8FF",
-    borderWidth: 1.5,
-    borderColor: "#90CDF4",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1.25,
+    borderColor: COLORS.brandIndigoBorder,
   },
   dayCircleSelected: {
-    backgroundColor: "#3182CE",
+    backgroundColor: COLORS.brandIndigo,
   },
   dayNumberText: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
     fontSize: 14,
-    fontWeight: "600",
-    color: "#1A202C",
+    color: COLORS.textPrimary,
   },
   dayNumberDisabled: {
-    color: "#CBD5E0",
-    fontWeight: "400",
+    color: COLORS.borderStrong,
+    fontFamily: FONTS.regular,
   },
   dayNumberToday: {
-    color: "#2B6CB0",
-    fontWeight: "700",
+    color: COLORS.brandIndigo,
+    fontFamily: FONTS.bold,
   },
   dayNumberSelected: {
-    color: "#FFFFFF",
-    fontWeight: "700",
+    color: COLORS.textInverse,
+    fontFamily: FONTS.bold,
   },
   availabilityDot: {
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#3182CE",
+    backgroundColor: COLORS.brandSage,
     marginTop: 1,
   },
   availabilityDotSelected: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: COLORS.textInverse,
   },
   calendarFooter: {
     flexDirection: "row",
@@ -613,31 +611,32 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: "#EDF2F7",
+    borderTopColor: COLORS.bgSubtle,
     gap: 10,
   },
   calendarFooterInfo: {
     flex: 1,
   },
   calendarSelectedHint: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "700",
-    color: "#2D3748",
+    color: COLORS.textPrimary,
   },
   calendarHorizonHint: {
+    fontFamily: FONTS.regular,
     fontSize: 11,
-    color: "#718096",
+    color: COLORS.textMuted,
     marginTop: 2,
   },
   doneButton: {
-    backgroundColor: "#3182CE",
+    backgroundColor: COLORS.brandIndigo,
     paddingVertical: 9,
     paddingHorizontal: 20,
-    borderRadius: 10,
+    borderRadius: RADII.md,
   },
   doneButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "bold",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 13.5,
   },
 });

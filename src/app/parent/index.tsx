@@ -2,12 +2,21 @@ import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import AddressAutocompleteInput, {
   ResolvedPlaceData,
 } from "@/components/AddressAutocompleteInput";
+import BrandLogo from "@/components/BrandLogo";
 import DateCalendarPicker, {
   buildDateInfo,
   SelectedDateInfo,
 } from "@/components/DateCalendarPicker";
 import TermsModal from "@/components/TermsModal";
 import TimeRangePicker from "@/components/TimeRangePicker";
+import {
+  BADGE_TONES,
+  BUTTON_STYLES,
+  COLORS,
+  FONTS,
+  RADII,
+  SHADOWS,
+} from "@/theme/tokens";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
@@ -29,6 +38,32 @@ import {
   timeToMinutes,
 } from "@/utils/timeUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  AlertTriangle,
+  Bell,
+  Briefcase,
+  Calendar,
+  CalendarPlus,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  FileText,
+  Lock,
+  LogOut,
+  MapPin,
+  MessageCircle,
+  Moon,
+  Phone,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  SlidersHorizontal,
+  Star,
+  X,
+} from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -126,6 +161,12 @@ const formatMsgTime = (iso?: string) => {
 
 const stripSupportPrefix = (content?: string) => {
   return String(content || "").replace(/^\[Soporte[^\]]*\]:\s*/i, "");
+};
+
+const getInitials = (first?: string, last?: string) => {
+  const a = String(first || "").trim()[0] || "";
+  const b = String(last || "").trim()[0] || "";
+  return (a + b).toUpperCase() || "M";
 };
 
 export default function ParentHomeScreen() {
@@ -851,7 +892,7 @@ export default function ParentHomeScreen() {
 
           const label =
             payload.role === "admin"
-              ? "🛡️ Soporte MiBabysitter está escribiendo..."
+              ? "Soporte MiBabysitter está escribiendo..."
               : `${payload.name || activeChatSitter?.first_name || "La niñera"} está escribiendo...`;
           setTypingIndicatorText(label);
 
@@ -1149,7 +1190,6 @@ export default function ParentHomeScreen() {
       rows.forEach((req) => {
         if (req.id) reqIds.push(String(req.id));
         const existing = requestsMap[req.babysitter_id];
-        // Prioriza mostrar una reserva aceptada sobre una pendiente si existen varias con la misma niñera
         if (
           !existing ||
           (existing.status !== "accepted" && req.status === "accepted")
@@ -1435,8 +1475,6 @@ export default function ParentHomeScreen() {
       } = await supabase.auth.getUser();
       if (!user) throw new Error("No hay sesión activa");
 
-      // Solo reutilizamos si existe una solicitud 'pending' vigente sin responder;
-      // NUNCA sobrescribimos turnos históricos (completed/rejected/dismissed) ni aceptados.
       const { data: existingPending, error: checkError } = await supabase
         .from("job_requests")
         .select("id")
@@ -1605,7 +1643,7 @@ export default function ParentHomeScreen() {
     const msg = encodeURIComponent(
       "Hola " +
         sitter.first_name +
-        ", vi tu perfil y me gustaría coordinar los detalles de la solicitud.",
+        ", vi tu perfil en MiBabysitter y me gustaría coordinar los detalles de la solicitud.",
     );
     Linking.openURL(
       "https://api.whatsapp.com/send?phone=" + cleanPhone + "&text=" + msg,
@@ -1810,41 +1848,38 @@ export default function ParentHomeScreen() {
     switch (paymentStatus) {
       case "held":
         return {
-          label: "🔒 Pago Retenido en Garantía (Escrow)",
-          color: "#c05621",
-          bg: "#feebc8",
+          label: "Pago Protegido en Custodia (Escrow)",
+          ...BADGE_TONES.escrow,
         };
       case "ready_for_payout":
         return {
-          label: "⏳ En proceso de liberación a niñera (24–48h hábiles)",
-          color: "#2b6cb0",
-          bg: "#ebf8ff",
+          label: "En proceso de liberación (24–48h hábiles)",
+          ...BADGE_TONES.overnight,
         };
       case "paid_out":
         return {
-          label: "✅ Liquidado a la niñera",
-          color: "#22543d",
-          bg: "#c6f6d5",
+          label: "Liquidado a la niñera",
+          ...BADGE_TONES.verified,
         };
       case "refund_pending":
         return {
-          label: "⏳ Reembolso en proceso",
-          color: "#9c4221",
-          bg: "#feebc8",
+          label: "Reembolso en proceso",
+          ...BADGE_TONES.warning,
         };
       case "refunded":
-        return { label: "↩️ Reembolsado", color: "#718096", bg: "#edf2f7" };
+        return {
+          label: "Reembolsado",
+          ...BADGE_TONES.neutral,
+        };
       case "expired":
         return {
-          label: "⌛ Plazo de pago expirado",
-          color: "#718096",
-          bg: "#edf2f7",
+          label: "Plazo de pago expirado",
+          ...BADGE_TONES.neutral,
         };
       default:
         return {
-          label: "💳 Pendiente de cobro / retención",
-          color: "#744210",
-          bg: "#fefcbf",
+          label: "Pendiente de cobro / retención",
+          ...BADGE_TONES.warning,
         };
     }
   };
@@ -1855,85 +1890,122 @@ export default function ParentHomeScreen() {
         ref={mainScrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={styles.container}
-        stickyHeaderIndices={[2]}
+        stickyHeaderIndices={[1]}
         keyboardShouldPersistTaps="handled"
       >
+        {/* CABECERA EDITORIAL RUTA C */}
         <View style={styles.headerContainer}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Panel de Padres 👨‍👩‍👧</Text>
-            <Text style={styles.subtitle}>
-              Encuentra a la niñera ideal para ti.
-            </Text>
+          <BrandLogo
+            variant="horizontal"
+            size={30}
+            subtitle="Panel de Familias"
+          />
+
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={styles.iconActionButton}
+              onPress={() => setShowNotifications(true)}
+              accessibilityLabel="Ver notificaciones"
+              activeOpacity={0.8}
+            >
+              <Bell size={19} color={COLORS.textPrimary} strokeWidth={1.9} />
+              {unreadNotificationsCount > 0 && (
+                <View style={styles.badgeCount}>
+                  <Text style={styles.badgeCountText}>
+                    {unreadNotificationsCount > 9
+                      ? "9+"
+                      : unreadNotificationsCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.iconActionButton}
+              onPress={handleSignOut}
+              disabled={loadingAuth}
+              accessibilityLabel="Cerrar sesión"
+              activeOpacity={0.8}
+            >
+              {loadingAuth ? (
+                <ActivityIndicator size="small" color={COLORS.brandIndigo} />
+              ) : (
+                <LogOut
+                  size={18}
+                  color={COLORS.textSecondary}
+                  strokeWidth={1.9}
+                />
+              )}
+            </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            style={styles.bellButton}
-            onPress={() => setShowNotifications(true)}
-          >
-            <Text style={styles.bellIcon}>🔔</Text>
-            {unreadNotificationsCount > 0 && (
-              <View style={styles.badgeCount}>
-                <Text style={styles.badgeCountText}>
-                  {unreadNotificationsCount}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
         </View>
 
-        <View style={{ height: 16 }} />
-
-        <View style={styles.tabsContainer}>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "nannies" && styles.activeTab]}
-            onPress={() => setActiveTab("nannies")}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "nannies" && styles.activeTabText,
-              ]}
+        {/* TABS PEGAJOSAS */}
+        <View style={styles.stickyTabsWrapper}>
+          <View style={styles.tabsContainer}>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "nannies" && styles.activeTab]}
+              onPress={() => setActiveTab("nannies")}
+              activeOpacity={0.85}
             >
-              Buscar Niñeras
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "history" && styles.activeTab]}
-            onPress={() => {
-              setActiveTab("history");
-              loadHistoryRequests();
-            }}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "history" && styles.activeTabText,
-              ]}
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "nannies" && styles.activeTabText,
+                ]}
+              >
+                Buscar Niñeras
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "history" && styles.activeTab]}
+              onPress={() => {
+                setActiveTab("history");
+                loadHistoryRequests();
+              }}
+              activeOpacity={0.85}
             >
-              Historial
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, activeTab === "profile" && styles.activeTab]}
-            onPress={() => setActiveTab("profile")}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "profile" && styles.activeTabText,
-              ]}
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "history" && styles.activeTabText,
+                ]}
+              >
+                Historial
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === "profile" && styles.activeTab]}
+              onPress={() => setActiveTab("profile")}
+              activeOpacity={0.85}
             >
-              Mi Perfil
-            </Text>
-          </TouchableOpacity>
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "profile" && styles.activeTabText,
+                ]}
+              >
+                Mi Perfil
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {activeTab === "nannies" && (
           <View style={styles.contentArea}>
             <View style={styles.filtersContainer}>
               <View style={styles.filtersHeaderRow}>
-                <Text style={styles.filtersHeaderTitle}>
-                  🔍 Filtros de búsqueda
-                </Text>
+                <View style={styles.filtersHeaderLeft}>
+                  <SlidersHorizontal
+                    size={16}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={2}
+                  />
+                  <Text style={styles.filtersHeaderTitle}>
+                    Filtros de búsqueda
+                  </Text>
+                </View>
+
                 <View style={styles.filtersHeaderActions}>
                   <View
                     style={[
@@ -1941,6 +2013,19 @@ export default function ParentHomeScreen() {
                       isSelectedOvernight && styles.activeFilterBadgeNight,
                     ]}
                   >
+                    {isSelectedOvernight ? (
+                      <Moon
+                        size={12}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2}
+                      />
+                    ) : (
+                      <Clock
+                        size={12}
+                        color={COLORS.brandPeachDark}
+                        strokeWidth={2}
+                      />
+                    )}
                     <Text
                       style={[
                         styles.activeFilterBadgeText,
@@ -1948,7 +2033,6 @@ export default function ParentHomeScreen() {
                           styles.activeFilterBadgeTextNight,
                       ]}
                     >
-                      {isSelectedOvernight ? "🌙" : "⏱️"}{" "}
                       {selectedDurationLabel}
                     </Text>
                   </View>
@@ -1976,7 +2060,7 @@ export default function ParentHomeScreen() {
 
               <View style={styles.filterSection}>
                 <Text style={styles.filterLabel}>
-                  2. Horario (Mín. 2 hrs · Máx. 12 hrs)
+                  2. Horario (mín. 2 hrs · máx. 12 hrs)
                 </Text>
                 <TimeRangePicker
                   startTime={selectedGlobalStartTime}
@@ -1994,8 +2078,13 @@ export default function ParentHomeScreen() {
 
                 {isSelectedOvernight && (
                   <View style={styles.overnightFilterBanner}>
+                    <Moon
+                      size={14}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
                     <Text style={styles.overnightFilterBannerText}>
-                      🌙 Turno trasnoche: {sameDayShortLabel}{" "}
+                      Turno trasnoche: {sameDayShortLabel}{" "}
                       {selectedGlobalStartTime} → {nextDayShortLabel}{" "}
                       {selectedGlobalEndTime} ({selectedDurationLabel})
                     </Text>
@@ -2006,10 +2095,7 @@ export default function ParentHomeScreen() {
               <View style={[styles.filterSection, { marginBottom: 0 }]}>
                 <Text style={styles.filterLabel}>3. ¿En qué comuna?</Text>
                 <AdaptiveChipGrid
-                  options={FILTER_ZONES.map((zone) => ({
-                    label: zone === "Todas" ? "🌎 Todas" : `📍 ${zone}`,
-                    value: zone,
-                  }))}
+                  options={FILTER_ZONES}
                   mode="single"
                   selected={selectedZone}
                   onSelect={setSelectedZone}
@@ -2024,7 +2110,7 @@ export default function ParentHomeScreen() {
             {loadingData ? (
               <ActivityIndicator
                 size="large"
-                color="#3182ce"
+                color={COLORS.brandIndigo}
                 style={{ marginVertical: 32 }}
               />
             ) : babysitters.length === 0 ? (
@@ -2046,7 +2132,7 @@ export default function ParentHomeScreen() {
                       onPress={() => setSelectedZone("Todas")}
                     >
                       <Text style={styles.emptyPrimaryBtnText}>
-                        🌎 Ver todas las comunas
+                        Ver todas las comunas
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -2055,8 +2141,13 @@ export default function ParentHomeScreen() {
                       style={styles.emptySecondaryBtn}
                       onPress={handleResetFilters}
                     >
+                      <RefreshCw
+                        size={14}
+                        color={COLORS.textPrimary}
+                        strokeWidth={2}
+                      />
                       <Text style={styles.emptySecondaryBtnText}>
-                        🔄 Restablecer filtros
+                        Restablecer filtros
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -2064,15 +2155,32 @@ export default function ParentHomeScreen() {
               </View>
             ) : (
               <View style={styles.listContainer}>
-                <Text style={styles.resultsSummary}>
-                  {isSelectedOvernight ? "🌙" : "✨"} Mostrando niñeras
-                  disponibles para el {selectedGlobalDate.label} de{" "}
-                  {selectedGlobalStartTime} a {selectedGlobalEndTime}
-                  {isSelectedOvernight
-                    ? ` (${nextDayShortLabel} · +1 día)`
-                    : ""}
-                  {selectedZone !== "Todas" ? ` en ${selectedZone}` : ""}
-                </Text>
+                <View style={styles.resultsSummaryRow}>
+                  {isSelectedOvernight ? (
+                    <Moon
+                      size={14}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                  ) : (
+                    <Calendar
+                      size={14}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                  )}
+                  <Text style={styles.resultsSummary}>
+                    {babysitters.length}{" "}
+                    {babysitters.length === 1
+                      ? "niñera disponible"
+                      : "niñeras disponibles"}{" "}
+                    · {selectedGlobalDate.label}, {selectedGlobalStartTime}–
+                    {selectedGlobalEndTime}
+                    {isSelectedOvernight ? " (+1d)" : ""}
+                    {selectedZone !== "Todas" ? ` en ${selectedZone}` : ""}
+                  </Text>
+                </View>
+
                 {babysitters.map((sitter) => {
                   const reqData = myRequests[sitter.id];
                   const requestStatus = reqData?.status;
@@ -2123,6 +2231,10 @@ export default function ParentHomeScreen() {
                     reqData?.payment_status,
                   );
 
+                  const estimatedForSearch = Math.round(
+                    selectedDurationHours * reqRate,
+                  );
+
                   return (
                     <View
                       key={sitter.id}
@@ -2140,33 +2252,55 @@ export default function ParentHomeScreen() {
                       {isHighlighted && (
                         <View style={styles.highlightBanner}>
                           <Text style={styles.highlightBannerText}>
-                            ✨ Turno seleccionado desde tu correo
+                            Turno seleccionado desde tu correo
                           </Text>
                           <TouchableOpacity
                             onPress={() => setHighlightedRequestId(null)}
                           >
-                            <Text style={styles.highlightDismissText}>✕</Text>
+                            <X
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2.2}
+                            />
                           </TouchableOpacity>
                         </View>
                       )}
 
                       <TouchableOpacity
-                        activeOpacity={0.7}
+                        activeOpacity={0.78}
                         onPress={() => handleOpenSitterModal(sitter)}
                       >
                         <View style={styles.cardHeaderRow}>
-                          <View style={{ flex: 1 }}>
+                          <View style={styles.sitterAvatarSmall}>
+                            <Text style={styles.sitterAvatarSmallText}>
+                              {getInitials(sitter.first_name, sitter.last_name)}
+                            </Text>
+                          </View>
+
+                          <View style={{ flex: 1, paddingRight: 8 }}>
                             <Text style={styles.cardName}>
                               {sitter.first_name} {sitter.last_name}
                             </Text>
-                            <Text style={styles.cardZone}>
-                              📍 {sitter.location_zone}
-                            </Text>
+                            <View style={styles.zoneInlineRow}>
+                              <MapPin
+                                size={13}
+                                color={COLORS.textMuted}
+                                strokeWidth={1.9}
+                              />
+                              <Text style={styles.cardZone} numberOfLines={2}>
+                                {sitter.location_zone}
+                              </Text>
+                            </View>
                           </View>
+
                           <View style={styles.ratingBadge}>
-                            <Text style={styles.ratingText}>
-                              ⭐ {ratingLabel}
-                            </Text>
+                            <Star
+                              size={12}
+                              color={COLORS.statusWarn}
+                              fill={COLORS.statusWarn}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.ratingText}>{ratingLabel}</Text>
                           </View>
                         </View>
 
@@ -2191,27 +2325,65 @@ export default function ParentHomeScreen() {
                       </TouchableOpacity>
 
                       <View style={styles.cardFooter}>
-                        <Text style={styles.cardRate}>
-                          {formatCLP(sitter.hourly_rate)}/hr
-                        </Text>
-                        <Text style={styles.cardExp}>
-                          ⭐ {sitter.experience_years} años exp.
-                        </Text>
+                        <View>
+                          <Text style={styles.cardRate}>
+                            {formatCLP(sitter.hourly_rate)}
+                            <Text style={styles.cardRateUnit}> /hr</Text>
+                          </Text>
+                          {!requestStatus && (
+                            <Text style={styles.cardEstimatedSub}>
+                              {selectedDurationLabel} ·{" "}
+                              {formatCLP(estimatedForSearch)}
+                            </Text>
+                          )}
+                        </View>
+
+                        <View style={styles.cardFooterRight}>
+                          <View style={styles.expInlineRow}>
+                            <Briefcase
+                              size={13}
+                              color={COLORS.textMuted}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.cardExp}>
+                              {sitter.experience_years} años exp.
+                            </Text>
+                          </View>
+                          {Boolean(requestStatus) && (
+                            <TouchableOpacity
+                              onPress={() => handleOpenSitterModal(sitter)}
+                              style={styles.inlineProfileLinkBtn}
+                            >
+                              <Text style={styles.inlineProfileLinkText}>
+                                Ver perfil
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
                       </View>
 
-                      <TouchableOpacity
-                        style={styles.viewProfileButton}
-                        onPress={() => handleOpenSitterModal(sitter)}
-                      >
-                        <Text style={styles.viewProfileButtonText}>
-                          🔍 Ver Perfil y Confirmar Reserva
-                        </Text>
-                      </TouchableOpacity>
+                      {/* 1 SOLO CTA PRIMARIO SI NO HAY RESERVA ACTIVA */}
+                      {!requestStatus && (
+                        <TouchableOpacity
+                          style={BUTTON_STYLES.primary}
+                          onPress={() => handleOpenSitterModal(sitter)}
+                          activeOpacity={0.85}
+                        >
+                          <View style={styles.btnContentRow}>
+                            <Text style={BUTTON_STYLES.primaryText}>
+                              Ver perfil y reservar
+                            </Text>
+                            <ChevronRight
+                              size={17}
+                              color={COLORS.textInverse}
+                              strokeWidth={2.2}
+                            />
+                          </View>
+                        </TouchableOpacity>
+                      )}
 
                       {requestStatus === "accepted" && phaseInfo ? (
-                        <View
-                          style={[styles.statusBox, styles.statusBoxAccepted]}
-                        >
+                        <View style={styles.statusBoxAccepted}>
                           <View style={styles.acceptedBanner}>
                             <View
                               style={[
@@ -2231,50 +2403,82 @@ export default function ParentHomeScreen() {
                                 {phaseInfo.badgeLabel}
                               </Text>
                             </View>
-                            <Text style={styles.acceptedBannerTitle}>
-                              🎉 ¡Servicio Confirmado!
-                            </Text>
-                            <Text style={styles.acceptedBannerSub}>
-                              Agendado para el{" "}
-                              <Text style={{ fontWeight: "bold" }}>
-                                {reqData?.job_date || "día indicado"}
-                              </Text>{" "}
-                              de{" "}
-                              <Text style={{ fontWeight: "bold" }}>
-                                {reqData?.job_time || "horario indicado"}
+
+                            <View style={styles.acceptedTitleRow}>
+                              <CheckCircle2
+                                size={17}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2.1}
+                              />
+                              <Text style={styles.acceptedBannerTitle}>
+                                Servicio confirmado
                               </Text>
-                              .
+                            </View>
+
+                            <Text style={styles.acceptedBannerSub}>
+                              {reqData?.job_date || "Día indicado"} ·{" "}
+                              <Text style={styles.acceptedBannerBold}>
+                                {reqData?.job_time || "Horario indicado"}
+                              </Text>
                             </Text>
+
                             {reqIsOvernight && (
                               <View style={styles.overnightTagPill}>
+                                <Moon
+                                  size={11}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={2}
+                                />
                                 <Text style={styles.overnightTagPillText}>
-                                  🌙 Turno Trasnoche (+1 día)
+                                  Turno Trasnoche (+1 día)
                                 </Text>
                               </View>
                             )}
                           </View>
 
+                          {/* ACORDEÓN PAGO PROTEGIDO */}
                           <TouchableOpacity
                             style={styles.breakdownToggleBtn}
                             onPress={() =>
                               reqData?.id && toggleBreakdown(reqData.id)
                             }
+                            activeOpacity={0.8}
                           >
-                            <Text style={styles.breakdownToggleText}>
-                              💳 Total a Pagar: {formatCLP(reqTotal)}
-                            </Text>
-                            <Text style={styles.breakdownToggleArrow}>
-                              {isExpanded
-                                ? "Ocultar detalle ▲"
-                                : "Ver detalle ▼"}
-                            </Text>
+                            <View style={styles.breakdownToggleLeft}>
+                              <Lock
+                                size={14}
+                                color={COLORS.brandPeachDark}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.breakdownToggleText}>
+                                Total: {formatCLP(reqTotal)}
+                              </Text>
+                            </View>
+                            <View style={styles.breakdownToggleRight}>
+                              <Text style={styles.breakdownToggleArrow}>
+                                {isExpanded ? "Ocultar" : "Detalle"}
+                              </Text>
+                              {isExpanded ? (
+                                <ChevronUp
+                                  size={15}
+                                  color={COLORS.brandPeachDark}
+                                  strokeWidth={2}
+                                />
+                              ) : (
+                                <ChevronDown
+                                  size={15}
+                                  color={COLORS.brandPeachDark}
+                                  strokeWidth={2}
+                                />
+                              )}
+                            </View>
                           </TouchableOpacity>
 
                           {isExpanded && (
                             <View style={styles.breakdownCard}>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Tarifa por hora:
+                                  Tarifa por hora
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqRate)}
@@ -2282,16 +2486,16 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Duración agendada:
+                                  Duración agendada
                                 </Text>
                                 <Text style={styles.breakdownValue}>
-                                  {reqHoursLabel} ({reqData?.job_time})
+                                  {reqHoursLabel}
                                 </Text>
                               </View>
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Pago líquido a {sitter.first_name} (70%):
+                                  Pago líquido a {sitter.first_name} (70%)
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqNet)}
@@ -2299,7 +2503,7 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión y Garantía App (30%):
+                                  Comisión y custodia App (30%)
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -2308,7 +2512,7 @@ export default function ParentHomeScreen() {
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownTotalLabel}>
-                                  Total del Servicio:
+                                  Total del servicio
                                 </Text>
                                 <Text style={styles.breakdownTotalValue}>
                                   {formatCLP(reqTotal)}
@@ -2317,13 +2521,16 @@ export default function ParentHomeScreen() {
                               <View
                                 style={[
                                   styles.paymentStatusPill,
-                                  { backgroundColor: payBadge.bg },
+                                  {
+                                    backgroundColor: payBadge.bg,
+                                    borderColor: payBadge.border,
+                                  },
                                 ]}
                               >
                                 <Text
                                   style={[
                                     styles.paymentStatusPillText,
-                                    { color: payBadge.color },
+                                    { color: payBadge.text },
                                   ]}
                                 >
                                   {payBadge.label}
@@ -2332,73 +2539,119 @@ export default function ParentHomeScreen() {
                             </View>
                           )}
 
-                          <TouchableOpacity
-                            style={styles.chatAppButton}
-                            onPress={() =>
-                              openChatForSitter(sitter, reqData?.id)
-                            }
-                          >
-                            <View style={styles.chatBtnContentRow}>
-                              <Text style={styles.chatAppButtonText}>
-                                💬 Chat en la App
-                              </Text>
-                              {unreadInfo.count > 0 && (
-                                <View style={styles.chatUnreadPill}>
-                                  <Text style={styles.chatUnreadPillText}>
-                                    {unreadInfo.count}
-                                  </Text>
-                                </View>
-                              )}
-                              {unreadInfo.hasSupport && (
-                                <View style={styles.chatSupportAlertPill}>
-                                  <Text style={styles.chatSupportAlertText}>
-                                    🛡️ Soporte
-                                  </Text>
-                                </View>
-                              )}
-                            </View>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            style={styles.calendarButton}
-                            onPress={() =>
-                              handleAddToCalendar(
-                                "Servicio de Niñera: " + sitter.first_name,
-                                reqData?.job_date,
-                                reqData?.job_time,
-                                [
-                                  parentProfile.address,
-                                  parentProfile.address_detail,
-                                ]
-                                  .filter(Boolean)
-                                  .join(", "),
-                              )
-                            }
-                          >
-                            <Text style={styles.calendarButtonText}>
-                              📅 Agregar a Google Calendar
-                            </Text>
-                          </TouchableOpacity>
-
-                          {Boolean(rawPhone) && (
+                          {/* ACCIONES SECUNDARIAS CONTORNEADAS (SIN ARCOÍRIS) */}
+                          <View style={styles.secondaryActionsRow}>
                             <TouchableOpacity
                               style={[
-                                styles.contactButton,
-                                styles.whatsappButton,
+                                BUTTON_STYLES.secondary,
+                                styles.secondaryActionFlex,
                               ]}
                               onPress={() =>
-                                handleOpenWhatsApp(sitter, rawPhone)
+                                openChatForSitter(sitter, reqData?.id)
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.chatBtnContentRow}>
+                                <MessageCircle
+                                  size={16}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={1.9}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  Chat
+                                </Text>
+                                {unreadInfo.count > 0 && (
+                                  <View style={styles.chatUnreadPill}>
+                                    <Text style={styles.chatUnreadPillText}>
+                                      {unreadInfo.count}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[
+                                BUTTON_STYLES.secondary,
+                                styles.secondaryActionFlex,
+                              ]}
+                              onPress={() =>
+                                handleAddToCalendar(
+                                  "Servicio de Niñera: " + sitter.first_name,
+                                  reqData?.job_date,
+                                  reqData?.job_time,
+                                  [
+                                    parentProfile.address,
+                                    parentProfile.address_detail,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(", "),
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.chatBtnContentRow}>
+                                <CalendarPlus
+                                  size={16}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={1.9}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  Calendario
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+
+                          {unreadInfo.hasSupport && (
+                            <TouchableOpacity
+                              style={styles.supportUnreadNotice}
+                              onPress={() =>
+                                openChatForSitter(sitter, reqData?.id)
                               }
                             >
-                              <Text style={styles.contactButtonText}>
-                                📱 WhatsApp
+                              <ShieldCheck
+                                size={14}
+                                color={COLORS.brandPeachDark}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.supportUnreadNoticeText}>
+                                Nuevo mensaje de Soporte MiBabysitter en el chat
                               </Text>
                             </TouchableOpacity>
                           )}
 
+                          {Boolean(rawPhone) && (
+                            <TouchableOpacity
+                              style={[
+                                BUTTON_STYLES.secondary,
+                                styles.fullWidthSecondaryBtn,
+                              ]}
+                              onPress={() =>
+                                handleOpenWhatsApp(sitter, rawPhone)
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <View style={styles.chatBtnContentRow}>
+                                <Phone
+                                  size={15}
+                                  color={COLORS.brandSage}
+                                  strokeWidth={2}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  Coordinar por WhatsApp
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+                          )}
+
+                          {/* 1 SOLO CTA PRIMARIO SÓLIDO */}
                           {phaseInfo.canComplete ? (
                             <TouchableOpacity
-                              style={styles.completeButton}
+                              style={[
+                                BUTTON_STYLES.primary,
+                                styles.fullWidthPrimaryBtn,
+                              ]}
                               onPress={() =>
                                 setConfirmCompleteTarget({
                                   sitter,
@@ -2409,13 +2662,27 @@ export default function ParentHomeScreen() {
                                 })
                               }
                               disabled={isBusyThis}
+                              activeOpacity={0.85}
                             >
                               {isBusyThis ? (
-                                <ActivityIndicator color="#fff" size="small" />
+                                <ActivityIndicator
+                                  color={COLORS.textInverse}
+                                  size="small"
+                                />
                               ) : (
-                                <Text style={styles.completeButtonText}>
-                                  {phaseInfo.completeButtonLabel}
-                                </Text>
+                                <View style={styles.btnContentRow}>
+                                  <CheckCircle2
+                                    size={17}
+                                    color={COLORS.textInverse}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.primaryText}>
+                                    {phaseInfo.completeButtonLabel.replace(
+                                      /^[^\wÁÉÍÓÚÑáéíóúñ]+/,
+                                      "",
+                                    )}
+                                  </Text>
+                                </View>
                               )}
                             </TouchableOpacity>
                           ) : (
@@ -2431,14 +2698,25 @@ export default function ParentHomeScreen() {
                               }
                               disabled={isBusyThis}
                             >
-                              <Text style={styles.completeButtonLockedText}>
-                                {phaseInfo.completeButtonLabel}
-                              </Text>
+                              <View style={styles.btnContentRow}>
+                                <Lock
+                                  size={14}
+                                  color={COLORS.textMuted}
+                                  strokeWidth={2}
+                                />
+                                <Text style={styles.completeButtonLockedText}>
+                                  {phaseInfo.completeButtonLabel.replace(
+                                    /^[^\wÁÉÍÓÚÑáéíóúñ]+/,
+                                    "",
+                                  )}
+                                </Text>
+                              </View>
                             </TouchableOpacity>
                           )}
 
+                          {/* ACCIÓN DESTRUCTIVA DISCRETA */}
                           <TouchableOpacity
-                            style={styles.cancelAcceptedButton}
+                            style={BUTTON_STYLES.ghostDanger}
                             onPress={() =>
                               setConfirmCancelTarget({
                                 sitter,
@@ -2448,20 +2726,26 @@ export default function ParentHomeScreen() {
                             }
                             disabled={isBusyThis}
                           >
-                            <Text style={styles.cancelAcceptedButtonText}>
-                              Cerrar / Cancelar
+                            <Text style={BUTTON_STYLES.ghostDangerText}>
+                              Cancelar reserva
                             </Text>
                           </TouchableOpacity>
                         </View>
                       ) : requestStatus === "pending" ? (
-                        <View
-                          style={[styles.statusBox, styles.statusBoxPending]}
-                        >
-                          <Text style={styles.statusBoxTextPending}>
-                            ⏳ Solicitud enviada (
-                            {reqData?.job_date || "Pendiente"} •{" "}
-                            {reqData?.job_time || ""})
-                          </Text>
+                        <View style={styles.statusBoxPending}>
+                          <View style={styles.pendingHeaderRow}>
+                            <Clock
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.statusBoxTextPending}>
+                              Solicitud enviada ·{" "}
+                              {reqData?.job_date || "Pendiente"} (
+                              {reqData?.job_time || ""})
+                            </Text>
+                          </View>
+
                           {reqIsOvernight && (
                             <View
                               style={[
@@ -2469,30 +2753,48 @@ export default function ParentHomeScreen() {
                                 { marginBottom: 8 },
                               ]}
                             >
+                              <Moon
+                                size={11}
+                                color={COLORS.brandIndigo}
+                                strokeWidth={2}
+                              />
                               <Text style={styles.overnightTagPillText}>
-                                🌙 Turno Trasnoche (+1 día)
+                                Turno Trasnoche (+1 día)
                               </Text>
                             </View>
                           )}
-                          <Text style={styles.pendingPrivacyHint}>
-                            🔒 Tu dirección exacta y teléfono permanecen ocultos
-                            hasta que {sitter.first_name} acepte y el pago quede
-                            confirmado.
-                          </Text>
+
+                          <View style={styles.pendingPrivacyRow}>
+                            <Lock
+                              size={12}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.pendingPrivacyHint}>
+                              Tu dirección exacta y WhatsApp permanecen ocultos
+                              hasta que {sitter.first_name} acepte y el pago
+                              quede protegido.
+                            </Text>
+                          </View>
 
                           {unreadInfo.count > 0 && (
                             <TouchableOpacity
                               style={[
-                                styles.chatAppButton,
-                                { marginBottom: 8 },
+                                BUTTON_STYLES.secondary,
+                                { width: "100%", marginBottom: 8 },
                               ]}
                               onPress={() =>
                                 openChatForSitter(sitter, reqData?.id)
                               }
                             >
                               <View style={styles.chatBtnContentRow}>
-                                <Text style={styles.chatAppButtonText}>
-                                  💬 Ver mensajes del turno
+                                <MessageCircle
+                                  size={15}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={2}
+                                />
+                                <Text style={BUTTON_STYLES.secondaryText}>
+                                  Ver mensajes del turno
                                 </Text>
                                 <View style={styles.chatUnreadPill}>
                                   <Text style={styles.chatUnreadPillText}>
@@ -2502,7 +2804,7 @@ export default function ParentHomeScreen() {
                                 {unreadInfo.hasSupport && (
                                   <View style={styles.chatSupportAlertPill}>
                                     <Text style={styles.chatSupportAlertText}>
-                                      🛡️ Soporte
+                                      Soporte
                                     </Text>
                                   </View>
                                 )}
@@ -2513,31 +2815,33 @@ export default function ParentHomeScreen() {
                           <TouchableOpacity
                             style={[
                               styles.breakdownToggleBtn,
-                              {
-                                backgroundColor: "#fffaf0",
-                                borderColor: "#fbd38d",
-                              },
+                              { backgroundColor: COLORS.bgSurface },
                             ]}
                             onPress={() =>
                               reqData?.id && toggleBreakdown(reqData.id)
                             }
                           >
-                            <Text
-                              style={[
-                                styles.breakdownToggleText,
-                                { color: "#9c4221" },
-                              ]}
-                            >
-                              💳 Total estimado: {formatCLP(reqTotal)}
+                            <Text style={styles.breakdownToggleText}>
+                              Total estimado: {formatCLP(reqTotal)}
                             </Text>
-                            <Text
-                              style={[
-                                styles.breakdownToggleArrow,
-                                { color: "#c05621" },
-                              ]}
-                            >
-                              {isExpanded ? "Ocultar ▲" : "Ver detalle ▼"}
-                            </Text>
+                            <View style={styles.breakdownToggleRight}>
+                              <Text style={styles.breakdownToggleArrow}>
+                                {isExpanded ? "Ocultar" : "Detalle"}
+                              </Text>
+                              {isExpanded ? (
+                                <ChevronUp
+                                  size={15}
+                                  color={COLORS.brandPeachDark}
+                                  strokeWidth={2}
+                                />
+                              ) : (
+                                <ChevronDown
+                                  size={15}
+                                  color={COLORS.brandPeachDark}
+                                  strokeWidth={2}
+                                />
+                              )}
+                            </View>
                           </TouchableOpacity>
 
                           {isExpanded && (
@@ -2545,7 +2849,7 @@ export default function ParentHomeScreen() {
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
                                   Cálculo ({reqHoursLabel} ×{" "}
-                                  {formatCLP(reqRate)}):
+                                  {formatCLP(reqRate)})
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqTotal)}
@@ -2553,7 +2857,7 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Incluye Garantía y Soporte App (30%):
+                                  Comisión y custodia App (30%)
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -2561,7 +2865,7 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Monto para la niñera (70%):
+                                  Monto líquido para la niñera (70%)
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqNet)}
@@ -2571,14 +2875,14 @@ export default function ParentHomeScreen() {
                           )}
 
                           <TouchableOpacity
-                            style={styles.cancelButton}
+                            style={BUTTON_STYLES.ghostDanger}
                             onPress={() =>
                               handleCancelRequest(sitter.id, reqData?.id)
                             }
                             disabled={isBusyThis}
                           >
-                            <Text style={styles.cancelButtonText}>
-                              Cancelar Solicitud
+                            <Text style={BUTTON_STYLES.ghostDangerText}>
+                              Cancelar solicitud
                             </Text>
                           </TouchableOpacity>
                         </View>
@@ -2593,22 +2897,24 @@ export default function ParentHomeScreen() {
 
         {activeTab === "history" && (
           <View style={styles.contentArea}>
-            <Text style={styles.sectionTitle}>Historial de Servicios</Text>
-            <Text style={styles.sectionSubtitle}>
-              Consulta aquí los servicios completados, sus cobros y
-              calificaciones.
-            </Text>
+            <View style={styles.sectionHeaderBlock}>
+              <Text style={styles.sectionTitle}>Historial de servicios</Text>
+              <Text style={styles.sectionSubtitle}>
+                Consulta aquí tus turnos completados, desgloses de pago y
+                calificaciones.
+              </Text>
+            </View>
 
             {loadingHistory ? (
               <ActivityIndicator
                 size="large"
-                color="#3182ce"
+                color={COLORS.brandIndigo}
                 style={{ marginVertical: 32 }}
               />
             ) : historyRequests.length === 0 ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyText}>
-                  No tienes servicios en tu historial todavía.
+                  Aún no tienes servicios en tu historial.
                 </Text>
               </View>
             ) : (
@@ -2652,59 +2958,103 @@ export default function ParentHomeScreen() {
                       {isHighlighted && (
                         <View style={styles.highlightBanner}>
                           <Text style={styles.highlightBannerText}>
-                            ✨ Turno seleccionado desde tu correo
+                            Turno seleccionado desde tu correo
                           </Text>
                           <TouchableOpacity
                             onPress={() => setHighlightedRequestId(null)}
                           >
-                            <Text style={styles.highlightDismissText}>✕</Text>
+                            <X
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2.2}
+                            />
                           </TouchableOpacity>
                         </View>
                       )}
 
                       <View style={styles.cardHeaderRow}>
-                        <View style={{ flex: 1 }}>
+                        <View style={styles.sitterAvatarSmall}>
+                          <Text style={styles.sitterAvatarSmallText}>
+                            {getInitials(sitter.first_name, sitter.last_name)}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1, paddingRight: 8 }}>
                           <Text style={styles.cardName}>
                             {sitter.first_name || "Niñera"}{" "}
                             {sitter.last_name || ""}
                           </Text>
-                          <Text style={styles.cardZone}>
-                            📍 {sitter.location_zone || "Sin zona"}
-                          </Text>
+                          <View style={styles.zoneInlineRow}>
+                            <MapPin
+                              size={13}
+                              color={COLORS.textMuted}
+                              strokeWidth={1.9}
+                            />
+                            <Text style={styles.cardZone}>
+                              {sitter.location_zone || "Sin zona"}
+                            </Text>
+                          </View>
                         </View>
-                        <Text
+                        <View
                           style={[
-                            styles.badge,
+                            styles.statusPillBadge,
                             isCompleted
-                              ? styles.badgeAccepted
-                              : styles.badgeRejected,
+                              ? styles.statusPillCompleted
+                              : styles.statusPillMuted,
                           ]}
                         >
-                          {isCompleted
-                            ? "Completado"
-                            : isRejected
-                              ? "Rechazado"
-                              : "Cancelado"}
-                        </Text>
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              isCompleted
+                                ? styles.statusPillTextCompleted
+                                : styles.statusPillTextMuted,
+                            ]}
+                          >
+                            {isCompleted
+                              ? "Completado"
+                              : isRejected
+                                ? "Rechazado"
+                                : "Cancelado"}
+                          </Text>
+                        </View>
                       </View>
 
                       <View style={styles.jobDetailsBox}>
-                        <Text style={styles.jobDetailsText}>
-                          📅 Fecha: {item.job_date || "No especificado"}
-                        </Text>
-                        <Text style={styles.jobDetailsText}>
-                          ⏰ Horario: {item.job_time || "No especificado"} (
-                          {histHoursLabel})
-                        </Text>
+                        <View style={styles.jobDetailRow}>
+                          <Calendar
+                            size={14}
+                            color={COLORS.brandIndigo}
+                            strokeWidth={1.9}
+                          />
+                          <Text style={styles.jobDetailsText}>
+                            {item.job_date || "Fecha no especificada"}
+                          </Text>
+                        </View>
+                        <View style={styles.jobDetailRow}>
+                          <Clock
+                            size={14}
+                            color={COLORS.brandIndigo}
+                            strokeWidth={1.9}
+                          />
+                          <Text style={styles.jobDetailsText}>
+                            {item.job_time || "Horario no especificado"} (
+                            {histHoursLabel})
+                          </Text>
+                        </View>
                         {histIsOvernight && (
                           <View
                             style={[
                               styles.overnightTagPill,
-                              { alignSelf: "flex-start", marginTop: 6 },
+                              { alignSelf: "flex-start", marginTop: 4 },
                             ]}
                           >
+                            <Moon
+                              size={11}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={2}
+                            />
                             <Text style={styles.overnightTagPillText}>
-                              🌙 Turno Trasnoche (+1 día)
+                              Turno Trasnoche (+1 día)
                             </Text>
                           </View>
                         )}
@@ -2714,21 +3064,41 @@ export default function ParentHomeScreen() {
                         style={styles.breakdownToggleBtn}
                         onPress={() => toggleBreakdown("hist_" + item.id)}
                       >
-                        <Text style={styles.breakdownToggleText}>
-                          💳 Monto del Servicio: {formatCLP(histTotal)}
-                        </Text>
-                        <Text style={styles.breakdownToggleArrow}>
-                          {isHistExpanded
-                            ? "Ocultar detalle ▲"
-                            : "Ver desglose ▼"}
-                        </Text>
+                        <View style={styles.breakdownToggleLeft}>
+                          <Lock
+                            size={14}
+                            color={COLORS.brandPeachDark}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.breakdownToggleText}>
+                            Monto: {formatCLP(histTotal)}
+                          </Text>
+                        </View>
+                        <View style={styles.breakdownToggleRight}>
+                          <Text style={styles.breakdownToggleArrow}>
+                            {isHistExpanded ? "Ocultar" : "Desglose"}
+                          </Text>
+                          {isHistExpanded ? (
+                            <ChevronUp
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2}
+                            />
+                          ) : (
+                            <ChevronDown
+                              size={15}
+                              color={COLORS.brandPeachDark}
+                              strokeWidth={2}
+                            />
+                          )}
+                        </View>
                       </TouchableOpacity>
 
                       {isHistExpanded && (
                         <View style={styles.breakdownCard}>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Tarifa hora × {histHoursLabel}:
+                              Tarifa hora × {histHoursLabel}
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histTotal)}
@@ -2736,7 +3106,7 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Pago líquido niñera (70%):
+                              Pago líquido niñera (70%)
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histNet)}
@@ -2744,7 +3114,7 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Comisión Plataforma (30%):
+                              Comisión plataforma (30%)
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histFee)}
@@ -2753,13 +3123,16 @@ export default function ParentHomeScreen() {
                           <View
                             style={[
                               styles.paymentStatusPill,
-                              { backgroundColor: payBadge.bg },
+                              {
+                                backgroundColor: payBadge.bg,
+                                borderColor: payBadge.border,
+                              },
                             ]}
                           >
                             <Text
                               style={[
                                 styles.paymentStatusPillText,
-                                { color: payBadge.color },
+                                { color: payBadge.text },
                               ]}
                             >
                               {payBadge.label}
@@ -2769,26 +3142,44 @@ export default function ParentHomeScreen() {
                       )}
 
                       {isCompleted && Boolean(item.completed_at) && (
-                        <Text style={styles.auditMetaText}>
-                          ✅ Finalizado por{" "}
-                          {formatCompletedByRole(item.completed_by_role)} ·{" "}
-                          {formatChileDateTime(item.completed_at)}
-                        </Text>
+                        <View style={styles.auditMetaRow}>
+                          <CheckCircle2
+                            size={13}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.auditMetaText}>
+                            Finalizado por{" "}
+                            {formatCompletedByRole(item.completed_by_role)} ·{" "}
+                            {formatChileDateTime(item.completed_at)}
+                          </Text>
+                        </View>
                       )}
 
                       <Text style={styles.dateText}>
-                        Registrado el:{" "}
-                        {new Date(item.created_at).toLocaleDateString()}
+                        Registrado el{" "}
+                        {new Date(item.created_at).toLocaleDateString("es-CL")}
                       </Text>
 
                       {isCompleted && (
                         <TouchableOpacity
-                          style={styles.reviewButton}
+                          style={[
+                            BUTTON_STYLES.primary,
+                            { width: "100%", marginTop: 4 },
+                          ]}
                           onPress={() => setReviewingSitter(item)}
+                          activeOpacity={0.85}
                         >
-                          <Text style={styles.reviewButtonText}>
-                            ⭐ Calificar o Recalificar Niñera
-                          </Text>
+                          <View style={styles.btnContentRow}>
+                            <Star
+                              size={16}
+                              color={COLORS.textInverse}
+                              strokeWidth={2}
+                            />
+                            <Text style={BUTTON_STYLES.primaryText}>
+                              Calificar niñera
+                            </Text>
+                          </View>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -2802,17 +3193,27 @@ export default function ParentHomeScreen() {
         {activeTab === "profile" && (
           <View style={styles.contentArea}>
             <View style={styles.profileCard}>
-              <Text style={styles.sectionTitle}>Tus Datos de Contacto</Text>
+              <Text style={styles.sectionTitle}>Tus datos de contacto</Text>
+              <Text style={styles.sectionSubtitle}>
+                Esta información permite coordinar cada turno con seguridad.
+              </Text>
 
               <View style={styles.privacyInfoBox}>
-                <Text style={styles.privacyInfoTitle}>
-                  🔒 Privacidad protegida
-                </Text>
+                <View style={styles.privacyHeaderRow}>
+                  <Lock
+                    size={14}
+                    color={COLORS.brandPeachDark}
+                    strokeWidth={2}
+                  />
+                  <Text style={styles.privacyInfoTitle}>
+                    Privacidad protegida
+                  </Text>
+                </View>
                 <Text style={styles.privacyInfoText}>
                   Antes de confirmar el pago, la niñera solo ve tu{" "}
-                  <Text style={{ fontWeight: "bold" }}>comuna</Text>. Tu
-                  dirección exacta y WhatsApp se revelan únicamente cuando la
-                  reserva queda confirmada con pago protegido.
+                  <Text style={styles.boldText}>comuna</Text>. Tu dirección
+                  exacta y WhatsApp se revelan únicamente cuando la reserva
+                  queda confirmada con pago protegido.
                 </Text>
               </View>
 
@@ -2820,6 +3221,7 @@ export default function ParentHomeScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="+56 9 1234 5678"
+                placeholderTextColor={COLORS.textMuted}
                 value={parentProfile.phone}
                 onChangeText={(text) =>
                   setParentProfile({ ...parentProfile, phone: text })
@@ -2865,16 +3267,18 @@ export default function ParentHomeScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="Ej: Depto 402, Torre B, tocar citófono 402"
+                placeholderTextColor={COLORS.textMuted}
                 value={parentProfile.address_detail}
                 onChangeText={(text) =>
                   setParentProfile({ ...parentProfile, address_detail: text })
                 }
               />
 
-              <Text style={styles.inputLabel}>Información de los Niños</Text>
+              <Text style={styles.inputLabel}>Información de los niños</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
                 placeholder="Ej: 2 niños (3 y 5 años). El mayor es alérgico al maní."
+                placeholderTextColor={COLORS.textMuted}
                 value={parentProfile.children_info}
                 onChangeText={(text) =>
                   setParentProfile({ ...parentProfile, children_info: text })
@@ -2882,12 +3286,14 @@ export default function ParentHomeScreen() {
                 multiline
                 numberOfLines={3}
               />
+
               <Text style={styles.inputLabel}>
-                Contacto de Emergencia (Obligatorio en turnos trasnoche)
+                Contacto de emergencia (obligatorio en turnos trasnoche)
               </Text>
               <TextInput
                 style={styles.input}
                 placeholder="Nombre y teléfono de un familiar"
+                placeholderTextColor={COLORS.textMuted}
                 value={parentProfile.emergency_contact}
                 onChangeText={(text) =>
                   setParentProfile({
@@ -2899,18 +3305,31 @@ export default function ParentHomeScreen() {
 
               <TouchableOpacity
                 style={[
-                  styles.saveButton,
+                  BUTTON_STYLES.primary,
+                  { marginTop: 6 },
                   profileSaveSuccess && styles.saveButtonSuccess,
                 ]}
                 onPress={handleSaveProfile}
                 disabled={profileLoading}
+                activeOpacity={0.85}
               >
                 {profileLoading ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
-                  <Text style={styles.saveButtonText}>
-                    {profileSaveSuccess ? "¡Guardado! ✅" : "Guardar Perfil"}
-                  </Text>
+                  <View style={styles.btnContentRow}>
+                    {profileSaveSuccess && (
+                      <Check
+                        size={17}
+                        color={COLORS.textInverse}
+                        strokeWidth={2.4}
+                      />
+                    )}
+                    <Text style={BUTTON_STYLES.primaryText}>
+                      {profileSaveSuccess
+                        ? "Perfil guardado"
+                        : "Guardar perfil"}
+                    </Text>
+                  </View>
                 )}
               </TouchableOpacity>
 
@@ -2918,29 +3337,38 @@ export default function ParentHomeScreen() {
                 style={styles.profileTermsLinkBtn}
                 onPress={() => openTermsModal()}
               >
+                <FileText
+                  size={14}
+                  color={COLORS.brandIndigo}
+                  strokeWidth={1.9}
+                />
                 <Text style={styles.termsInlineLink}>
-                  📄 Ver Términos de Servicio, Pagos y Política de Cancelación (
-                  {TERMS_VERSION})
+                  Términos de Servicio, Pagos y Cancelación ({TERMS_VERSION})
                 </Text>
+              </TouchableOpacity>
+
+              <View style={styles.profileSignOutDivider} />
+
+              <TouchableOpacity
+                style={BUTTON_STYLES.ghostDanger}
+                onPress={handleSignOut}
+                disabled={loadingAuth}
+              >
+                <View style={styles.btnContentRow}>
+                  <LogOut
+                    size={15}
+                    color={COLORS.statusDanger}
+                    strokeWidth={2}
+                  />
+                  <Text style={BUTTON_STYLES.ghostDangerText}>
+                    Cerrar sesión
+                  </Text>
+                </View>
               </TouchableOpacity>
             </View>
           </View>
         )}
       </ScrollView>
-
-      <View style={styles.footerContainer}>
-        <TouchableOpacity
-          style={styles.signOutButton}
-          onPress={handleSignOut}
-          disabled={loadingAuth}
-        >
-          {loadingAuth ? (
-            <ActivityIndicator color="#fff" size="small" />
-          ) : (
-            <Text style={styles.signOutButtonText}>Cerrar Sesión</Text>
-          )}
-        </TouchableOpacity>
-      </View>
 
       {/* MODAL LEGAL DE TÉRMINOS, MANDATO Y CANCELACIÓN (#17 FASE 1) */}
       <TermsModal
@@ -2959,14 +3387,21 @@ export default function ParentHomeScreen() {
         >
           <View style={styles.modalOverlay}>
             <View style={styles.confirmModalCard}>
+              <View style={styles.confirmIconCircleSage}>
+                <CheckCircle2
+                  size={26}
+                  color={COLORS.statusSuccess}
+                  strokeWidth={1.9}
+                />
+              </View>
               <Text style={styles.confirmModalTitle}>
                 {confirmCompleteTarget.isEarlyClose
-                  ? "🏁 ¿Finalizar servicio antes de término?"
-                  : "🏁 ¿Confirmar término del servicio?"}
+                  ? "¿Finalizar antes de término?"
+                  : "¿Confirmar término del servicio?"}
               </Text>
               <Text style={styles.confirmModalSub}>
                 Estás finalizando el turno con{" "}
-                <Text style={{ fontWeight: "bold", color: "#1a202c" }}>
+                <Text style={styles.boldText}>
                   {confirmCompleteTarget.sitter.first_name}{" "}
                   {confirmCompleteTarget.sitter.last_name}
                 </Text>
@@ -2975,15 +3410,14 @@ export default function ParentHomeScreen() {
 
               <View style={styles.confirmSummaryBox}>
                 <Text style={styles.confirmSummaryLine}>
-                  📅{" "}
                   {confirmCompleteTarget.reqData?.job_date || "Fecha agendada"}
                 </Text>
                 <Text style={styles.confirmSummaryLine}>
-                  ⏰ {confirmCompleteTarget.reqData?.job_time || "Horario"} (
+                  {confirmCompleteTarget.reqData?.job_time || "Horario"} (
                   {confirmCompleteTarget.reqHoursLabel})
                 </Text>
                 <Text style={styles.confirmSummaryMoney}>
-                  💳 Monto que pasa a liberación:{" "}
+                  Monto que pasa a liberación:{" "}
                   {formatCLP(confirmCompleteTarget.reqTotal)}
                 </Text>
               </View>
@@ -2991,11 +3425,11 @@ export default function ParentHomeScreen() {
               {confirmCompleteTarget.isEarlyClose && (
                 <View style={styles.confirmEarlyCloseBox}>
                   <Text style={styles.confirmEarlyCloseTitle}>
-                    ℹ️ Regreso anticipado
+                    Regreso anticipado
                   </Text>
                   <Text style={styles.confirmEarlyCloseText}>
                     Al finalizar antes del horario pactado se respeta el{" "}
-                    <Text style={{ fontWeight: "bold" }}>
+                    <Text style={styles.boldText}>
                       100% del monto reservado (
                       {formatCLP(confirmCompleteTarget.reqTotal)})
                     </Text>
@@ -3007,14 +3441,14 @@ export default function ParentHomeScreen() {
 
               <View style={styles.confirmInfoBox}>
                 <Text style={styles.confirmInfoText}>
-                  ⭐ Al confirmar, el pago pasará a liquidación para la niñera
-                  (24–48h hábiles) y podrás calificar su atención inmediatamente
-                  en tu <Text style={{ fontWeight: "bold" }}>Historial</Text>.
+                  Al confirmar, el pago pasará a liquidación para la niñera
+                  (24–48h hábiles) y podrás calificar su atención en tu{" "}
+                  <Text style={styles.boldText}>Historial</Text>.
                 </Text>
               </View>
 
               <TouchableOpacity
-                style={styles.confirmPrimaryBtn}
+                style={[BUTTON_STYLES.primary, { marginBottom: 8 }]}
                 onPress={() =>
                   handleCompleteRequest(
                     confirmCompleteTarget.sitter.id,
@@ -3030,10 +3464,10 @@ export default function ParentHomeScreen() {
                 {actionBusyId ===
                 (confirmCompleteTarget.reqData?.id ||
                   confirmCompleteTarget.sitter.id) ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
-                  <Text style={styles.confirmPrimaryBtnText}>
-                    ✅ Sí, finalizar y liberar pago
+                  <Text style={BUTTON_STYLES.primaryText}>
+                    Sí, finalizar y liberar pago
                   </Text>
                 )}
               </TouchableOpacity>
@@ -3064,30 +3498,34 @@ export default function ParentHomeScreen() {
         >
           <View style={styles.modalOverlay}>
             <View style={styles.confirmModalCard}>
+              <View style={styles.confirmIconCircleDanger}>
+                <AlertTriangle
+                  size={24}
+                  color={COLORS.statusDanger}
+                  strokeWidth={1.9}
+                />
+              </View>
               <Text style={styles.confirmModalTitle}>
                 {confirmCancelTarget.hasStarted
-                  ? "⚠️ Turno ya iniciado"
-                  : "⚠️ ¿Cancelar reserva confirmada?"}
+                  ? "Turno ya iniciado"
+                  : "¿Cancelar reserva confirmada?"}
               </Text>
               <Text style={styles.confirmModalSub}>
                 {confirmCancelTarget.hasStarted
-                  ? `Tu turno con ${confirmCancelTarget.sitter.first_name} ya comenzó. Si hubo algún inconveniente, te recomendamos escribir primero por el chat o a Soporte MiBabysitter antes de cancelar.`
+                  ? `Tu turno con ${confirmCancelTarget.sitter.first_name} ya comenzó. Si hubo algún inconveniente, te recomendamos escribir primero por el chat antes de cancelar.`
                   : `Vas a cancelar la reserva confirmada del ${confirmCancelTarget.reqData?.job_date || ""} con ${confirmCancelTarget.sitter.first_name}.`}
               </Text>
 
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
-                  ↩️{" "}
-                  <Text style={{ fontWeight: "bold" }}>
-                    Política de Cancelación:
-                  </Text>{" "}
+                  <Text style={styles.boldText}>Política de Cancelación:</Text>{" "}
                   con ≥12h de anticipación (o dentro de los primeros 15 min tras
                   pagar) aplica reembolso 100%; con menos de 12h aplica
                   retención del 50% por bloqueo de agenda.
                 </Text>
                 <TouchableOpacity
                   onPress={() => openTermsModal("cancellation")}
-                  style={{ marginTop: 6 }}
+                  style={{ marginTop: 8 }}
                 >
                   <Text style={styles.termsInlineLink}>
                     Ver detalle de Política de Cancelación →
@@ -3096,7 +3534,7 @@ export default function ParentHomeScreen() {
               </View>
 
               <TouchableOpacity
-                style={styles.confirmDangerBtn}
+                style={[BUTTON_STYLES.solidDanger, { marginBottom: 8 }]}
                 onPress={() =>
                   handleCancelRequest(
                     confirmCancelTarget.sitter.id,
@@ -3112,9 +3550,9 @@ export default function ParentHomeScreen() {
                 {actionBusyId ===
                 (confirmCancelTarget.reqData?.id ||
                   confirmCancelTarget.sitter.id) ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
-                  <Text style={styles.confirmPrimaryBtnText}>
+                  <Text style={BUTTON_STYLES.primaryText}>
                     Sí, cancelar reserva
                   </Text>
                 )}
@@ -3148,30 +3586,62 @@ export default function ParentHomeScreen() {
         >
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
+              <TouchableOpacity
+                style={styles.modalCornerClose}
+                onPress={() => setSelectedSitter(null)}
+                accessibilityLabel="Cerrar"
+              >
+                <X size={18} color={COLORS.textSecondary} strokeWidth={2.2} />
+              </TouchableOpacity>
+
               <ScrollView showsVerticalScrollIndicator={false}>
                 <View style={styles.modalHeader}>
                   <View style={styles.avatarPlaceholder}>
                     <Text style={styles.avatarText}>
-                      {selectedSitter.first_name?.[0]?.toUpperCase() || "👩‍🍼"}
+                      {getInitials(
+                        selectedSitter.first_name,
+                        selectedSitter.last_name,
+                      )}
                     </Text>
                   </View>
                   <Text style={styles.modalName}>
                     {selectedSitter.first_name} {selectedSitter.last_name}
                   </Text>
-                  <Text style={styles.modalZone}>
-                    📍 {selectedSitter.location_zone}
-                  </Text>
+                  <View style={styles.modalZoneRow}>
+                    <MapPin
+                      size={14}
+                      color={COLORS.textMuted}
+                      strokeWidth={1.9}
+                    />
+                    <Text style={styles.modalZone}>
+                      {selectedSitter.location_zone}
+                    </Text>
+                  </View>
                   <View style={styles.modalStatsRow}>
-                    <Text style={styles.modalStatItem}>
-                      ⭐{" "}
-                      {selectedSitter.rating
-                        ? Number(selectedSitter.rating).toFixed(1)
-                        : "Nuevo"}{" "}
-                      ({selectedSitter.reviews_count || 0})
-                    </Text>
-                    <Text style={styles.modalStatItem}>
-                      💼 {selectedSitter.experience_years} años exp.
-                    </Text>
+                    <View style={styles.modalStatChip}>
+                      <Star
+                        size={13}
+                        color={COLORS.statusWarn}
+                        fill={COLORS.statusWarn}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.modalStatItem}>
+                        {selectedSitter.rating
+                          ? Number(selectedSitter.rating).toFixed(1)
+                          : "Nuevo"}{" "}
+                        ({selectedSitter.reviews_count || 0})
+                      </Text>
+                    </View>
+                    <View style={styles.modalStatChip}>
+                      <Briefcase
+                        size={13}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={1.9}
+                      />
+                      <Text style={styles.modalStatItem}>
+                        {selectedSitter.experience_years} años exp.
+                      </Text>
+                    </View>
                   </View>
                 </View>
 
@@ -3188,7 +3658,7 @@ export default function ParentHomeScreen() {
                       {selectedSitter.skills.map(
                         (skill: string, index: number) => (
                           <View key={index} style={styles.skillBadge}>
-                            <Text style={styles.skillText}>✨ {skill}</Text>
+                            <Text style={styles.skillText}>{skill}</Text>
                           </View>
                         ),
                       )}
@@ -3202,14 +3672,14 @@ export default function ParentHomeScreen() {
 
                 <View style={styles.modalSection}>
                   <Text style={styles.modalSectionTitle}>
-                    💰 Resumen y Confirmación de Reserva
+                    Resumen de reserva
                   </Text>
                   <TouchableOpacity
                     style={styles.modalPriceSummaryBox}
                     onPress={() =>
                       setShowModalPriceBreakdown(!showModalPriceBreakdown)
                     }
-                    activeOpacity={0.8}
+                    activeOpacity={0.82}
                   >
                     <View
                       style={{
@@ -3219,41 +3689,27 @@ export default function ParentHomeScreen() {
                       }}
                     >
                       <View style={{ flex: 1, paddingRight: 8 }}>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            color: "#4a5568",
-                            fontWeight: "bold",
-                          }}
-                        >
-                          📅 {selectedGlobalDate.label}
+                        <Text style={styles.modalSummaryDate}>
+                          {selectedGlobalDate.label} · {modalDurationLabel}
                         </Text>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            color: "#4a5568",
-                            fontWeight: "600",
-                          }}
-                        >
-                          ⏰ {modalDurationLabel} (
+                        <Text style={styles.modalSummaryTime}>
                           {formatJobTimeRange(
                             selectedGlobalStartTime,
                             selectedGlobalEndTime,
                           )}
-                          )
                         </Text>
                         {isSelectedOvernight && (
-                          <Text
-                            style={{
-                              fontSize: 12,
-                              color: "#2b6cb0",
-                              fontWeight: "700",
-                              marginTop: 2,
-                            }}
-                          >
-                            🌙 {sameDayShortLabel} {selectedGlobalStartTime} →{" "}
-                            {nextDayShortLabel} {selectedGlobalEndTime}
-                          </Text>
+                          <View style={styles.modalOvernightRow}>
+                            <Moon
+                              size={12}
+                              color={COLORS.brandIndigo}
+                              strokeWidth={2}
+                            />
+                            <Text style={styles.modalOvernightText}>
+                              {sameDayShortLabel} {selectedGlobalStartTime} →{" "}
+                              {nextDayShortLabel} {selectedGlobalEndTime}
+                            </Text>
+                          </View>
                         )}
                         <Text style={styles.modalPriceText}>
                           {formatCLP(modalTotalAmount)}
@@ -3261,10 +3717,21 @@ export default function ParentHomeScreen() {
                       </View>
                       <View style={styles.expandPill}>
                         <Text style={styles.expandPillText}>
-                          {showModalPriceBreakdown
-                            ? "Ocultar ▲"
-                            : "Ver detalle ▼"}
+                          {showModalPriceBreakdown ? "Ocultar" : "Detalle"}
                         </Text>
+                        {showModalPriceBreakdown ? (
+                          <ChevronUp
+                            size={14}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2}
+                          />
+                        ) : (
+                          <ChevronDown
+                            size={14}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2}
+                          />
+                        )}
                       </View>
                     </View>
 
@@ -3273,7 +3740,7 @@ export default function ParentHomeScreen() {
                         <View style={styles.breakdownDivider} />
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Tarifa por hora de {selectedSitter.first_name}:
+                            Tarifa por hora de {selectedSitter.first_name}
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalHourlyRate)}/hr
@@ -3281,7 +3748,7 @@ export default function ParentHomeScreen() {
                         </View>
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Pago directo a la niñera (70%):
+                            Pago directo a la niñera (70%)
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalSitterNet)}
@@ -3289,18 +3756,24 @@ export default function ParentHomeScreen() {
                         </View>
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Comisión Gestión y Garantía Escrow (30%):
+                            Comisión y custodia Escrow (30%)
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalPlatformFee)}
                           </Text>
                         </View>
-                        <Text style={styles.escrowHelperText}>
-                          🛡️ No se realiza ningún cobro al solicitar. Solo pagas
-                          cuando {selectedSitter.first_name} acepte el turno; el
-                          pago queda en custodia (Escrow) y se libera al
-                          finalizar el servicio.
-                        </Text>
+                        <View style={styles.escrowHelperBox}>
+                          <ShieldCheck
+                            size={14}
+                            color={COLORS.brandPeachDark}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.escrowHelperText}>
+                            No se cobra al solicitar. Solo pagas cuando{" "}
+                            {selectedSitter.first_name} acepte; el monto queda
+                            protegido en custodia hasta el término del turno.
+                          </Text>
+                        </View>
                       </View>
                     )}
                   </TouchableOpacity>
@@ -3308,9 +3781,8 @@ export default function ParentHomeScreen() {
 
                 <View style={styles.legalDisclaimerBox}>
                   <Text style={styles.legalDisclaimerText}>
-                    📝{" "}
-                    <Text style={{ fontWeight: "bold" }}>
-                      Resumen Legal y Cancelación:
+                    <Text style={styles.boldText}>
+                      Resumen legal y cancelación:
                     </Text>{" "}
                     MiBabysitter.cl actúa como intermediario tecnológico con
                     mandato de recaudación por cuenta de terceros. Cancelación
@@ -3340,12 +3812,16 @@ export default function ParentHomeScreen() {
                     ]}
                   >
                     {acceptedTermsInModal && (
-                      <Text style={styles.termsCheckboxTick}>✓</Text>
+                      <Check
+                        size={13}
+                        color={COLORS.textInverse}
+                        strokeWidth={3}
+                      />
                     )}
                   </View>
                   <Text style={styles.termsCheckboxLabel}>
                     Acepto los{" "}
-                    <Text style={{ fontWeight: "bold", color: "#1a202c" }}>
+                    <Text style={styles.boldText}>
                       Términos de Servicio, Mandato de Recaudación y Política de
                       Cancelación
                     </Text>{" "}
@@ -3357,7 +3833,7 @@ export default function ParentHomeScreen() {
               <View style={styles.modalActions}>
                 <TouchableOpacity
                   style={[
-                    styles.requestButton,
+                    BUTTON_STYLES.primary,
                     (requestingId === selectedSitter.id ||
                       !acceptedTermsInModal) &&
                       styles.requestButtonDisabled,
@@ -3366,12 +3842,13 @@ export default function ParentHomeScreen() {
                     handleInitiateRequestBabysitter(selectedSitter.id)
                   }
                   disabled={requestingId === selectedSitter.id}
+                  activeOpacity={0.85}
                 >
                   {requestingId === selectedSitter.id ? (
-                    <ActivityIndicator color="#fff" />
+                    <ActivityIndicator color={COLORS.textInverse} />
                   ) : (
-                    <Text style={styles.requestButtonText}>
-                      ✨ Solicitar por {formatCLP(modalTotalAmount)}
+                    <Text style={BUTTON_STYLES.primaryText}>
+                      Solicitar por {formatCLP(modalTotalAmount)}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -3402,31 +3879,30 @@ export default function ParentHomeScreen() {
                 keyboardShouldPersistTaps="handled"
               >
                 <Text style={styles.modalName}>
-                  📍 ¡Último paso para tu solicitud!
+                  Último paso para tu solicitud
                 </Text>
-                <Text
-                  style={{
-                    textAlign: "center",
-                    color: "#4a5568",
-                    fontSize: 14,
-                    marginBottom: 12,
-                    lineHeight: 20,
-                  }}
-                >
+                <Text style={styles.gateIntroText}>
                   Completa estos datos una sola vez para que{" "}
-                  <Text style={{ fontWeight: "bold" }}>
+                  <Text style={styles.boldText}>
                     {selectedSitter?.first_name || "la niñera"}
                   </Text>{" "}
                   evalúe su traslado y pueda confirmar tu turno:
                 </Text>
 
                 <View style={styles.privacyInfoBox}>
-                  <Text style={styles.privacyInfoTitle}>
-                    🔒 Tu privacidad está protegida
-                  </Text>
+                  <View style={styles.privacyHeaderRow}>
+                    <Lock
+                      size={14}
+                      color={COLORS.brandPeachDark}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.privacyInfoTitle}>
+                      Tu privacidad está protegida
+                    </Text>
+                  </View>
                   <Text style={styles.privacyInfoText}>
                     La niñera solo verá tu{" "}
-                    <Text style={{ fontWeight: "bold" }}>comuna</Text> antes de
+                    <Text style={styles.boldText}>comuna</Text> antes de
                     aceptar. Tu dirección exacta y WhatsApp se desbloquean
                     únicamente al confirmarse la reserva con pago protegido.
                   </Text>
@@ -3434,13 +3910,20 @@ export default function ParentHomeScreen() {
 
                 {isSelectedOvernight && (
                   <View style={styles.overnightGateNotice}>
-                    <Text style={styles.overnightGateNoticeTitle}>
-                      🌙 Resguardo para turno trasnoche
-                    </Text>
+                    <View style={styles.privacyHeaderRow}>
+                      <Moon
+                        size={14}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.overnightGateNoticeTitle}>
+                        Resguardo para turno trasnoche
+                      </Text>
+                    </View>
                     <Text style={styles.overnightGateNoticeText}>
                       Como tu turno cruza la medianoche (término{" "}
                       {selectedGlobalEndTime} +1 día), requerimos un{" "}
-                      <Text style={{ fontWeight: "bold" }}>
+                      <Text style={styles.boldText}>
                         Contacto de Emergencia
                       </Text>{" "}
                       para mayor tranquilidad de tu familia y de la niñera.
@@ -3486,6 +3969,7 @@ export default function ParentHomeScreen() {
                 <TextInput
                   style={styles.input}
                   placeholder="Ej: Depto 402, Torre B, citófono 402"
+                  placeholderTextColor={COLORS.textMuted}
                   value={parentProfile.address_detail}
                   onChangeText={(text) =>
                     setParentProfile({ ...parentProfile, address_detail: text })
@@ -3493,11 +3977,12 @@ export default function ParentHomeScreen() {
                 />
 
                 <Text style={styles.inputLabel}>
-                  3. Tu Teléfono (WhatsApp) *
+                  3. Tu teléfono (WhatsApp) *
                 </Text>
                 <TextInput
                   style={styles.input}
                   placeholder="+56 9 1234 5678"
+                  placeholderTextColor={COLORS.textMuted}
                   value={parentProfile.phone}
                   onChangeText={(text) =>
                     setParentProfile({ ...parentProfile, phone: text })
@@ -3506,11 +3991,12 @@ export default function ParentHomeScreen() {
                 />
 
                 <Text style={styles.inputLabel}>
-                  4. Niños a cuidar (Cantidad y edades) *
+                  4. Niños a cuidar (cantidad y edades) *
                 </Text>
                 <TextInput
                   style={[styles.input, { height: 76 }]}
                   placeholder="Ej: 2 niños (3 y 6 años). Sin alergias."
+                  placeholderTextColor={COLORS.textMuted}
                   value={parentProfile.children_info}
                   onChangeText={(text) =>
                     setParentProfile({ ...parentProfile, children_info: text })
@@ -3526,6 +4012,7 @@ export default function ParentHomeScreen() {
                 <TextInput
                   style={styles.input}
                   placeholder="Nombre y teléfono de un familiar"
+                  placeholderTextColor={COLORS.textMuted}
                   value={parentProfile.emergency_contact}
                   onChangeText={(text) =>
                     setParentProfile({
@@ -3539,18 +4026,18 @@ export default function ParentHomeScreen() {
               <View style={styles.modalActions}>
                 <TouchableOpacity
                   style={[
-                    styles.requestButton,
-                    { backgroundColor: "#d69e2e" },
+                    BUTTON_STYLES.primary,
                     savingGateProfile && styles.requestButtonDisabled,
                   ]}
                   onPress={handleSaveGateAndSubmitRequest}
                   disabled={savingGateProfile}
+                  activeOpacity={0.85}
                 >
                   {savingGateProfile ? (
-                    <ActivityIndicator color="#fff" />
+                    <ActivityIndicator color={COLORS.textInverse} />
                   ) : (
-                    <Text style={styles.requestButtonText}>
-                      ✅ Guardar y Enviar Solicitud Ahora
+                    <Text style={BUTTON_STYLES.primaryText}>
+                      Guardar y enviar solicitud
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -3566,6 +4053,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
+      {/* MODAL CALIFICACIÓN */}
       {reviewingSitter && (
         <Modal
           visible={!!reviewingSitter}
@@ -3576,29 +4064,35 @@ export default function ParentHomeScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
               <ScrollView showsVerticalScrollIndicator={false}>
-                <Text style={styles.modalName}>Calificar Niñera</Text>
-                <Text
-                  style={{
-                    textAlign: "center",
-                    color: "#718096",
-                    marginBottom: 20,
-                  }}
-                >
+                <Text style={styles.modalName}>Calificar niñera</Text>
+                <Text style={styles.gateIntroText}>
                   ¿Cómo fue tu experiencia con el servicio?
                 </Text>
                 <View style={styles.modalSection}>
                   <Text style={styles.modalSectionTitle}>
-                    Selecciona tu Calificación
+                    Selecciona tu calificación
                   </Text>
                   <View style={styles.starsRow}>
                     {[1, 2, 3, 4, 5].map((star) => (
                       <TouchableOpacity
                         key={star}
                         onPress={() => setReviewRating(star)}
+                        style={{ padding: 4 }}
                       >
-                        <Text style={{ fontSize: 32 }}>
-                          {star <= reviewRating ? "⭐" : "☆"}
-                        </Text>
+                        <Star
+                          size={32}
+                          color={
+                            star <= reviewRating
+                              ? COLORS.statusWarn
+                              : COLORS.borderStrong
+                          }
+                          fill={
+                            star <= reviewRating
+                              ? COLORS.statusWarn
+                              : "transparent"
+                          }
+                          strokeWidth={1.8}
+                        />
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -3610,6 +4104,7 @@ export default function ParentHomeScreen() {
                   <TextInput
                     style={[styles.input, styles.textArea]}
                     placeholder="Ej: Muy atenta y puntual..."
+                    placeholderTextColor={COLORS.textMuted}
                     value={reviewComment}
                     onChangeText={setReviewComment}
                     multiline
@@ -3618,15 +4113,16 @@ export default function ParentHomeScreen() {
               </ScrollView>
               <View style={styles.modalActions}>
                 <TouchableOpacity
-                  style={[styles.requestButton, { backgroundColor: "#38a169" }]}
+                  style={BUTTON_STYLES.primary}
                   onPress={submitReview}
                   disabled={submittingReview}
+                  activeOpacity={0.85}
                 >
                   {submittingReview ? (
-                    <ActivityIndicator color="#fff" />
+                    <ActivityIndicator color={COLORS.textInverse} />
                   ) : (
-                    <Text style={styles.requestButtonText}>
-                      Publicar Calificación
+                    <Text style={BUTTON_STYLES.primaryText}>
+                      Publicar calificación
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -3642,6 +4138,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
+      {/* MODAL NOTIFICACIONES */}
       {showNotifications && (
         <Modal
           visible={showNotifications}
@@ -3652,9 +4149,17 @@ export default function ParentHomeScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.notificationsModal}>
               <View style={styles.notificationsHeader}>
-                <Text style={styles.modalName}>Notificaciones 🔔</Text>
-                <TouchableOpacity onPress={() => setShowNotifications(false)}>
-                  <Text style={{ fontSize: 24, color: "#718096" }}>×</Text>
+                <View style={styles.filtersHeaderLeft}>
+                  <Bell size={18} color={COLORS.brandIndigo} strokeWidth={2} />
+                  <Text style={styles.notificationsModalTitle}>
+                    Notificaciones
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.modalClosePill}
+                  onPress={() => setShowNotifications(false)}
+                >
+                  <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
               {unreadNotificationsCount > 0 && (
@@ -3662,7 +4167,7 @@ export default function ParentHomeScreen() {
                   onPress={markAllNotificationsAsRead}
                   style={{ marginBottom: 12, alignSelf: "flex-end" }}
                 >
-                  <Text style={{ color: "#3182ce", fontWeight: "bold" }}>
+                  <Text style={styles.markAllReadText}>
                     Marcar todas como leídas
                   </Text>
                 </TouchableOpacity>
@@ -3699,8 +4204,7 @@ export default function ParentHomeScreen() {
                         {notif.message}
                       </Text>
                       <Text style={styles.notificationDate}>
-                        {new Date(notif.created_at).toLocaleString()} (Toca para
-                        ver)
+                        {new Date(notif.created_at).toLocaleString("es-CL")}
                       </Text>
                     </TouchableOpacity>
                   ))
@@ -3711,6 +4215,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
+      {/* MODAL CHAT 2.0 EN RUTA C */}
       {isChatOpen && (
         <Modal
           visible={isChatOpen}
@@ -3721,18 +4226,35 @@ export default function ParentHomeScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.chatModalContent}>
               <View style={styles.chatHeader}>
-                <View>
-                  <Text style={styles.chatModalName}>
-                    Chat con {activeChatSitter?.first_name}
-                  </Text>
-                  <Text style={{ fontSize: 12, color: "#38a169" }}>
-                    ● Conectado en tiempo real
-                  </Text>
+                <View style={styles.chatHeaderLeft}>
+                  <View style={styles.chatAvatarSmall}>
+                    <Text style={styles.chatAvatarSmallText}>
+                      {getInitials(
+                        activeChatSitter?.first_name,
+                        activeChatSitter?.last_name,
+                      )}
+                    </Text>
+                  </View>
+                  <View>
+                    <Text style={styles.chatModalName}>
+                      Chat con {activeChatSitter?.first_name}
+                    </Text>
+                    <View style={styles.onlineStatusRow}>
+                      <View style={styles.onlineDot} />
+                      <Text style={styles.onlineStatusText}>
+                        Conectado en tiempo real
+                      </Text>
+                    </View>
+                  </View>
                 </View>
-                <TouchableOpacity onPress={() => setIsChatOpen(false)}>
-                  <Text style={{ fontSize: 24, color: "#718096" }}>×</Text>
+                <TouchableOpacity
+                  style={styles.modalClosePill}
+                  onPress={() => setIsChatOpen(false)}
+                >
+                  <X size={17} color={COLORS.textSecondary} strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
+
               <ScrollView
                 ref={chatScrollRef}
                 style={styles.chatScroll}
@@ -3742,8 +4264,9 @@ export default function ParentHomeScreen() {
                 }
               >
                 {messages.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    No hay mensajes en esta conversación. ¡Di hola!
+                  <Text style={styles.emptyChatText}>
+                    Aún no hay mensajes en esta conversación. Escribe para
+                    coordinar los detalles del turno.
                   </Text>
                 ) : (
                   messages.map((msg, idx) => {
@@ -3762,9 +4285,16 @@ export default function ParentHomeScreen() {
                           ]}
                         >
                           <View style={styles.supportHeaderRow}>
-                            <Text style={styles.supportBadgeText}>
-                              🛡️ Soporte MiBabysitter
-                            </Text>
+                            <View style={styles.supportBadgeRow}>
+                              <ShieldCheck
+                                size={13}
+                                color={COLORS.brandPeachDark}
+                                strokeWidth={2.1}
+                              />
+                              <Text style={styles.supportBadgeText}>
+                                Soporte MiBabysitter
+                              </Text>
+                            </View>
                             {Boolean(timeStr) && (
                               <Text style={styles.msgTimeSupport}>
                                 {timeStr}
@@ -3824,7 +4354,7 @@ export default function ParentHomeScreen() {
                               }
                             >
                               {msg._optimistic
-                                ? "🕒"
+                                ? "..."
                                 : isReadByCounterpart
                                   ? "✓✓"
                                   : "✓"}
@@ -3840,7 +4370,7 @@ export default function ParentHomeScreen() {
               {Boolean(typingIndicatorText) && (
                 <View style={styles.typingIndicatorBar}>
                   <Text style={styles.typingIndicatorText}>
-                    ✍️ {typingIndicatorText}
+                    {typingIndicatorText}
                   </Text>
                 </View>
               )}
@@ -3849,6 +4379,7 @@ export default function ParentHomeScreen() {
                 <TextInput
                   style={styles.chatInput}
                   placeholder="Escribe un mensaje..."
+                  placeholderTextColor={COLORS.textMuted}
                   value={newMessage}
                   onChangeText={handleChatTextChange}
                   onSubmitEditing={sendMessage}
@@ -3858,11 +4389,19 @@ export default function ParentHomeScreen() {
                   style={styles.chatSendButton}
                   onPress={sendMessage}
                   disabled={sendingMessage}
+                  activeOpacity={0.85}
                 >
                   {sendingMessage ? (
-                    <ActivityIndicator color="#fff" size="small" />
+                    <ActivityIndicator
+                      color={COLORS.textInverse}
+                      size="small"
+                    />
                   ) : (
-                    <Text style={styles.chatSendButtonText}>Enviar</Text>
+                    <Send
+                      size={17}
+                      color={COLORS.textInverse}
+                      strokeWidth={2}
+                    />
                   )}
                 </TouchableOpacity>
               </View>
@@ -3875,90 +4414,141 @@ export default function ParentHomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  mainWrapper: { flex: 1, backgroundColor: "#f7fafc" },
+  mainWrapper: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
   container: {
     flexGrow: 1,
     alignItems: "center",
-    padding: 24,
-    paddingBottom: 40,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 44,
+  },
+  boldText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
   },
 
+  // HEADER
   headerContainer: {
     flexDirection: "row",
     width: "100%",
-    maxWidth: 500,
+    maxWidth: 520,
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginTop: 16,
+    alignItems: "center",
+    marginBottom: 14,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#1a202c",
-    marginBottom: 4,
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
-  subtitle: { fontSize: 15, color: "#718096", marginBottom: 8 },
-
-  bellButton: {
+  iconActionButton: {
     position: "relative",
-    padding: 8,
-    backgroundColor: "#edf2f7",
+    width: 40,
+    height: 40,
     borderRadius: 20,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOWS.subtle,
   },
-  bellIcon: { fontSize: 20 },
   badgeCount: {
     position: "absolute",
-    top: -2,
-    right: -4,
-    backgroundColor: "#e53e3e",
+    top: -3,
+    right: -3,
+    backgroundColor: COLORS.statusDanger,
     borderRadius: 10,
-    width: 20,
-    height: 20,
+    minWidth: 19,
+    height: 19,
+    paddingHorizontal: 4,
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 2,
-    borderColor: "#f7fafc",
+    borderColor: COLORS.bgCanvas,
   },
-  badgeCountText: { color: "#fff", fontSize: 10, fontWeight: "bold" },
+  badgeCountText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 10,
+  },
 
+  // TABS PEGAJOSAS
+  stickyTabsWrapper: {
+    width: "100%",
+    alignItems: "center",
+    backgroundColor: COLORS.bgCanvas,
+    paddingVertical: 6,
+    marginBottom: 14,
+  },
   tabsContainer: {
     flexDirection: "row",
-    backgroundColor: "#e2e8f0",
-    borderRadius: 8,
+    backgroundColor: COLORS.bgSubtle,
+    borderRadius: RADII.md,
     padding: 4,
-    marginBottom: 24,
     width: "100%",
-    maxWidth: 500,
+    maxWidth: 520,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
   },
-  tab: { flex: 1, paddingVertical: 10, alignItems: "center", borderRadius: 6 },
-  activeTab: { backgroundColor: "#ffffff", elevation: 2 },
-  tabText: { fontSize: 14, fontWeight: "600", color: "#718096" },
-  activeTabText: { color: "#2b6cb0" },
-  contentArea: { width: "100%", maxWidth: 500, alignItems: "center" },
+  tab: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: RADII.sm,
+  },
+  activeTab: {
+    backgroundColor: COLORS.bgSurface,
+    ...SHADOWS.subtle,
+  },
+  tabText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+  },
+  activeTabText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandIndigo,
+  },
+  contentArea: {
+    width: "100%",
+    maxWidth: 520,
+    alignItems: "center",
+  },
 
+  // FILTROS
   filtersContainer: {
     width: "100%",
-    backgroundColor: "#ffffff",
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 14,
+    backgroundColor: COLORS.bgSurface,
+    padding: 18,
+    borderRadius: RADII.lg,
+    marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.card,
   },
   filtersHeaderRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 14,
-    paddingBottom: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
+    borderBottomColor: COLORS.bgSubtle,
+    gap: 8,
+  },
+  filtersHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   filtersHeaderTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 15,
-    fontWeight: "bold",
-    color: "#1a202c",
+    color: COLORS.textPrimary,
   },
   filtersHeaderActions: {
     flexDirection: "row",
@@ -3966,321 +4556,450 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   activeFilterBadge: {
-    backgroundColor: "#fefcbf",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#d69e2e",
-    borderRadius: 999,
-    paddingVertical: 3,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.pill,
+    paddingVertical: 4,
     paddingHorizontal: 10,
   },
   activeFilterBadgeNight: {
-    backgroundColor: "#ebf8ff",
-    borderColor: "#90cdf4",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   activeFilterBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#975a16",
+    color: COLORS.brandPeachDark,
   },
   activeFilterBadgeTextNight: {
-    color: "#2b6cb0",
+    color: COLORS.brandIndigo,
   },
   clearFiltersBtn: {
     paddingVertical: 4,
     paddingHorizontal: 10,
-    borderRadius: 999,
-    backgroundColor: "#edf2f7",
-    borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSubtle,
   },
   clearFiltersBtnText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "700",
-    color: "#2b6cb0",
+    color: COLORS.brandIndigo,
   },
-  filterSection: { marginBottom: 16 },
+  filterSection: {
+    marginBottom: 16,
+  },
   filterLabel: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#4a5568",
-    marginBottom: 10,
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginBottom: 9,
     paddingHorizontal: 2,
   },
   overnightFilterBanner: {
     marginTop: 10,
-    backgroundColor: "#ebf8ff",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    backgroundColor: COLORS.brandIndigoSoft,
     borderWidth: 1,
-    borderColor: "#90cdf4",
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.md,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
   },
   overnightFilterBannerText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#2b6cb0",
-    textAlign: "center",
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+    flexShrink: 1,
   },
   overnightTagPill: {
     marginTop: 6,
-    backgroundColor: "#ebf8ff",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.brandIndigoSoft,
     borderWidth: 1,
-    borderColor: "#90cdf4",
-    borderRadius: 999,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.pill,
     paddingVertical: 3,
     paddingHorizontal: 10,
   },
   overnightTagPillText: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#2b6cb0",
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.brandIndigo,
   },
   overnightGateNotice: {
-    backgroundColor: "#f0f5ff",
+    backgroundColor: COLORS.brandIndigoSoft,
     borderWidth: 1,
-    borderColor: "#90cdf4",
-    borderRadius: 8,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.md,
     padding: 12,
     marginBottom: 16,
   },
   overnightGateNoticeTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#2b6cb0",
-    marginBottom: 2,
+    color: COLORS.brandIndigo,
   },
   overnightGateNoticeText: {
-    fontSize: 12,
-    color: "#2c5282",
-    lineHeight: 17,
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 18,
+    marginTop: 4,
   },
 
+  // PRIVACIDAD
   privacyInfoBox: {
-    backgroundColor: "#ebf8ff",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#bee3f8",
-    borderRadius: 8,
-    padding: 12,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
+    padding: 13,
     marginBottom: 16,
+  },
+  privacyHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
   },
   privacyInfoTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: "bold",
-    color: "#2b6cb0",
-    marginBottom: 2,
+    color: COLORS.brandPeachDark,
   },
   privacyInfoText: {
-    fontSize: 12,
-    color: "#2c5282",
-    lineHeight: 17,
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 18,
+  },
+  pendingPrivacyRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    marginBottom: 10,
   },
   pendingPrivacyHint: {
+    flex: 1,
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#744210",
-    textAlign: "center",
-    marginBottom: 10,
-    lineHeight: 16,
+    color: COLORS.brandPeachDark,
+    lineHeight: 17,
   },
 
-  resultsSummary: {
-    fontSize: 13,
-    color: "#3182ce",
-    fontWeight: "bold",
-    marginBottom: 16,
-    alignSelf: "flex-start",
+  // RESULTADOS Y CARDS
+  resultsSummaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginBottom: 12,
     paddingHorizontal: 4,
   },
-
-  listContainer: { width: "100%", marginBottom: 32 },
+  resultsSummary: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    flex: 1,
+  },
+  listContainer: {
+    width: "100%",
+    marginBottom: 24,
+  },
   card: {
     width: "100%",
-    backgroundColor: "#fff",
-    padding: 20,
-    borderRadius: 12,
-    marginBottom: 16,
+    backgroundColor: COLORS.bgSurface,
+    padding: 18,
+    borderRadius: RADII.lg,
+    marginBottom: 14,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.card,
   },
   cardHighlighted: {
-    borderColor: "#d69e2e",
-    borderWidth: 2.5,
-    backgroundColor: "#fffff0",
+    borderColor: COLORS.brandPeach,
+    borderWidth: 2,
+    backgroundColor: COLORS.brandPeachSoft,
   },
   highlightBanner: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#fefcbf",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#f6e05e",
-    borderRadius: 8,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.sm,
     paddingVertical: 6,
     paddingHorizontal: 10,
     marginBottom: 12,
   },
   highlightBannerText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#975a16",
-  },
-  highlightDismissText: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#975a16",
-    paddingHorizontal: 4,
+    color: COLORS.brandPeachDark,
   },
   cardHeaderRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: 12,
+    marginBottom: 10,
+  },
+  sitterAvatarSmall: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sitterAvatarSmallText: {
+    fontFamily: FONTS.bold,
+    fontSize: 16,
+    color: COLORS.brandIndigo,
   },
   cardName: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 4,
+    fontFamily: FONTS.bold,
+    fontSize: 17.5,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.2,
+    marginBottom: 2,
   },
-  cardZone: { fontSize: 14, color: "#718096", marginBottom: 12 },
+  zoneInlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  cardZone: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    flexShrink: 1,
+  },
   ratingBadge: {
-    backgroundColor: "#fffaf0",
-    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.statusWarnSoft,
+    paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: RADII.pill,
     borderWidth: 1,
-    borderColor: "#fbd38d",
+    borderColor: COLORS.statusWarnBorder,
   },
-  ratingText: { fontSize: 13, fontWeight: "bold", color: "#dd6b20" },
-  cardBio: { fontSize: 15, color: "#4a5568", marginBottom: 12, lineHeight: 22 },
+  ratingText: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 12.5,
+    color: COLORS.statusWarn,
+  },
+  cardBio: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    marginBottom: 10,
+    lineHeight: 20,
+  },
   cardSkillsPreview: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   skillMiniBadge: {
-    backgroundColor: "#e6fffa",
+    backgroundColor: COLORS.bgSubtle,
     paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: "#b2f5ea",
+    paddingHorizontal: 9,
+    borderRadius: RADII.pill,
   },
-  skillMiniText: { color: "#285e61", fontSize: 12, fontWeight: "600" },
+  skillMiniText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textSecondary,
+    fontSize: 11.5,
+  },
   cardFooter: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
+    borderTopColor: COLORS.bgSubtle,
     paddingTop: 12,
     paddingBottom: 12,
   },
-  cardRate: { fontSize: 16, fontWeight: "bold", color: "#38a169" },
-  cardExp: { fontSize: 14, color: "#4a5568", fontWeight: "500" },
-
-  viewProfileButton: {
-    backgroundColor: "#edf2f7",
-    paddingVertical: 10,
-    borderRadius: 8,
+  cardRate: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+  },
+  cardRateUnit: {
+    fontFamily: FONTS.medium,
+    fontSize: 13,
+    color: COLORS.textMuted,
+  },
+  cardEstimatedSub: {
+    fontFamily: FONTS.medium,
+    fontVariant: ["tabular-nums"],
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  cardFooterRight: {
+    alignItems: "flex-end",
+    gap: 4,
+  },
+  expInlineRow: {
+    flexDirection: "row",
     alignItems: "center",
-    marginBottom: 8,
+    gap: 5,
+  },
+  cardExp: {
+    fontFamily: FONTS.medium,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  inlineProfileLinkBtn: {
+    paddingVertical: 2,
+  },
+  inlineProfileLinkText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+  },
+
+  btnContentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  requestButtonDisabled: {
+    opacity: 0.55,
+  },
+
+  // ESTADO PENDIENTE
+  statusBoxPending: {
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-  },
-  viewProfileButtonText: { color: "#2b6cb0", fontSize: 14, fontWeight: "bold" },
-
-  requestButton: {
-    backgroundColor: "#4299e1",
-    paddingVertical: 14,
-    borderRadius: 10,
-    alignItems: "center",
-    elevation: 2,
-    marginTop: 4,
-  },
-  requestButtonDisabled: { opacity: 0.65 },
-  requestButtonText: {
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: "bold",
-    letterSpacing: 0.3,
-  },
-
-  statusBox: {
-    padding: 16,
-    borderRadius: 8,
+    borderColor: COLORS.brandPeachBorder,
+    padding: 14,
+    borderRadius: RADII.md,
     alignItems: "center",
     marginTop: 4,
     width: "100%",
   },
-  statusBoxPending: { backgroundColor: "#feebc8" },
-  statusBoxTextPending: {
-    color: "#c05621",
-    fontWeight: "600",
-    fontSize: 14,
+  pendingHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
     marginBottom: 6,
-    textAlign: "center",
   },
-  cancelButton: {
-    backgroundColor: "#e53e3e",
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 6,
-    marginTop: 8,
+  statusBoxTextPending: {
+    fontFamily: FONTS.bold,
+    color: COLORS.brandPeachDark,
+    fontSize: 13.5,
+    flexShrink: 1,
   },
-  cancelButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 13 },
 
-  statusBoxAccepted: { backgroundColor: "#ffffff", padding: 0 },
+  // ESTADO ACEPTADO
+  statusBoxAccepted: {
+    width: "100%",
+    marginTop: 4,
+  },
   acceptedBanner: {
-    backgroundColor: "#c6f6d5",
+    backgroundColor: COLORS.brandSageSoft,
     borderWidth: 1,
-    borderColor: "#9ae6b4",
-    padding: 12,
-    borderRadius: 8,
+    borderColor: COLORS.brandSageBorder,
+    padding: 13,
+    borderRadius: RADII.md,
     marginBottom: 10,
     alignItems: "center",
     width: "100%",
   },
   phaseBadgePill: {
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingVertical: 3,
     paddingHorizontal: 10,
     marginBottom: 6,
   },
   phaseBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 11.5,
-    fontWeight: "bold",
+  },
+  acceptedTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 3,
   },
   acceptedBannerTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#22543d",
-    marginBottom: 4,
+    fontFamily: FONTS.bold,
+    fontSize: 15.5,
+    color: COLORS.statusSuccess,
   },
-  acceptedBannerSub: { fontSize: 14, color: "#2f855a", textAlign: "center" },
+  acceptedBannerSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.brandSageDark,
+    textAlign: "center",
+  },
+  acceptedBannerBold: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textPrimary,
+  },
 
+  // DESGLOSE FINANCIERO
   breakdownToggleBtn: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     width: "100%",
-    backgroundColor: "#ebf8ff",
+    backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
-    borderColor: "#bee3f8",
+    borderColor: COLORS.brandPeachBorder,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 8,
-    marginBottom: 8,
+    borderRadius: RADII.md,
+    marginBottom: 10,
   },
-  breakdownToggleText: { fontSize: 14, fontWeight: "bold", color: "#2b6cb0" },
-  breakdownToggleArrow: { fontSize: 12, fontWeight: "600", color: "#3182ce" },
+  breakdownToggleLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  breakdownToggleRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  breakdownToggleText: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 13.5,
+    color: COLORS.brandPeachDark,
+  },
+  breakdownToggleArrow: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.brandPeachDark,
+  },
   breakdownCard: {
     width: "100%",
-    backgroundColor: "#f8fafc",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 8,
-    padding: 12,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 13,
     marginBottom: 10,
   },
   breakdownRow: {
@@ -4288,415 +5007,247 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     marginVertical: 3,
+    gap: 8,
   },
-  breakdownLabel: { fontSize: 13, color: "#4a5568" },
-  breakdownValue: { fontSize: 13, fontWeight: "600", color: "#2d3748" },
-  breakdownTotalLabel: { fontSize: 14, fontWeight: "bold", color: "#1a202c" },
-  breakdownTotalValue: { fontSize: 15, fontWeight: "bold", color: "#2f855a" },
+  breakdownLabel: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    flexShrink: 1,
+  },
+  breakdownValue: {
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  breakdownTotalLabel: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+  },
+  breakdownTotalValue: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 15,
+    color: COLORS.brandIndigo,
+  },
   breakdownDivider: {
     height: 1,
-    backgroundColor: "#e2e8f0",
-    marginVertical: 6,
+    backgroundColor: COLORS.borderSubtle,
+    marginVertical: 7,
   },
   paymentStatusPill: {
     marginTop: 8,
     paddingVertical: 6,
     paddingHorizontal: 10,
-    borderRadius: 6,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
     alignItems: "center",
   },
-  paymentStatusPillText: { fontSize: 12, fontWeight: "bold" },
-
-  modalPriceSummaryBox: {
-    backgroundColor: "#f0fff4",
-    borderWidth: 1,
-    borderColor: "#9ae6b4",
-    borderRadius: 10,
-    padding: 14,
-  },
-  expandPill: {
-    backgroundColor: "#c6f6d5",
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-  },
-  expandPillText: { fontSize: 12, fontWeight: "bold", color: "#22543d" },
-  modalBreakdownInner: { marginTop: 8 },
-  escrowHelperText: {
+  paymentStatusPillText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    color: "#2f855a",
-    marginTop: 8,
-    lineHeight: 17,
-    backgroundColor: "#e6fffa",
-    padding: 8,
-    borderRadius: 6,
   },
 
-  legalDisclaimerBox: {
-    backgroundColor: "#f7fafc",
-    padding: 12,
-    borderRadius: 8,
-    marginTop: 12,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-  },
-  legalDisclaimerText: {
-    fontSize: 12,
-    color: "#4a5568",
-    lineHeight: 17,
-  },
-  termsInlineLink: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#3182ce",
-    textDecorationLine: "underline",
-  },
-  profileTermsLinkBtn: {
-    marginTop: 14,
-    alignSelf: "center",
-  },
-  termsCheckboxRow: {
+  // BOTONES SECUNDARIOS LIMPIOS EN TARJETA ACTIVA
+  secondaryActionsRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1,
-    borderColor: "#bee3f8",
-    borderRadius: 10,
-    padding: 11,
-    marginTop: 12,
+    gap: 8,
+    width: "100%",
     marginBottom: 8,
   },
-  termsCheckboxBox: {
-    width: 21,
-    height: 21,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: "#3182ce",
-    backgroundColor: "#ffffff",
+  secondaryActionFlex: {
+    flex: 1,
+  },
+  fullWidthSecondaryBtn: {
+    width: "100%",
+    marginBottom: 8,
+  },
+  fullWidthPrimaryBtn: {
+    width: "100%",
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  supportUnreadNotice: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 1,
+    gap: 6,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.sm,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    marginBottom: 8,
   },
-  termsCheckboxBoxChecked: {
-    backgroundColor: "#3182ce",
-  },
-  termsCheckboxTick: {
-    color: "#ffffff",
-    fontSize: 13,
-    fontWeight: "bold",
-  },
-  termsCheckboxLabel: {
-    flex: 1,
-    fontSize: 12.5,
-    color: "#2c5282",
-    lineHeight: 17,
-  },
-
-  chatAppButton: {
-    backgroundColor: "#805ad5",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: "center",
-    marginTop: 4,
-    width: "100%",
+  supportUnreadNoticeText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.brandPeachDark,
   },
   chatBtnContentRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    flexWrap: "wrap",
+    gap: 7,
   },
   chatUnreadPill: {
-    backgroundColor: "#e53e3e",
+    backgroundColor: COLORS.statusDanger,
     borderRadius: 10,
-    minWidth: 20,
-    height: 20,
-    paddingHorizontal: 6,
+    minWidth: 19,
+    height: 19,
+    paddingHorizontal: 5,
     justifyContent: "center",
     alignItems: "center",
   },
   chatUnreadPillText: {
-    color: "#ffffff",
-    fontSize: 11,
-    fontWeight: "bold",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 10.5,
   },
   chatSupportAlertPill: {
-    backgroundColor: "#fefcbf",
-    borderRadius: 10,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderRadius: RADII.pill,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderWidth: 1,
-    borderColor: "#d69e2e",
+    borderColor: COLORS.brandPeachBorder,
   },
   chatSupportAlertText: {
-    color: "#975a16",
-    fontSize: 11,
-    fontWeight: "bold",
-  },
-  chatAppButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-
-  calendarButton: {
-    backgroundColor: "#ecc94b",
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-    marginBottom: 8,
-    width: "100%",
-    alignItems: "center",
-    marginTop: 8,
-  },
-  calendarButtonText: { color: "#744210", fontWeight: "bold", fontSize: 14 },
-
-  contactButton: {
-    backgroundColor: "#25D366",
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-    marginBottom: 8,
-    width: "100%",
-    alignItems: "center",
-  },
-  whatsappButton: {},
-  contactButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-
-  completeButton: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 11,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-    marginBottom: 8,
-    width: "100%",
-    alignItems: "center",
-  },
-  completeButtonText: {
-    color: "#ffffff",
-    fontWeight: "bold",
-    fontSize: 14,
-    textAlign: "center",
+    fontFamily: FONTS.bold,
+    color: COLORS.brandPeachDark,
+    fontSize: 10.5,
   },
   completeButtonLocked: {
-    backgroundColor: "#edf2f7",
+    backgroundColor: COLORS.bgSubtle,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    paddingVertical: 11,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 12,
     paddingHorizontal: 14,
-    borderRadius: 6,
-    marginBottom: 8,
+    borderRadius: RADII.md,
+    marginTop: 2,
+    marginBottom: 4,
     width: "100%",
     alignItems: "center",
   },
   completeButtonLockedText: {
-    color: "#718096",
-    fontWeight: "bold",
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textMuted,
     fontSize: 13,
     textAlign: "center",
   },
-  auditMetaText: {
-    fontSize: 12,
-    color: "#2b6cb0",
-    fontWeight: "600",
-    marginTop: 4,
-  },
 
-  // MODALES DE DOBLE CONFIRMACIÓN (#29 FASE 1)
-  confirmModalCard: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 22,
+  // HISTORIAL
+  sectionHeaderBlock: {
     width: "100%",
-    maxWidth: 440,
+    marginBottom: 14,
+    paddingHorizontal: 2,
   },
-  confirmModalTitle: {
-    fontSize: 19,
-    fontWeight: "bold",
-    color: "#1a202c",
-    textAlign: "center",
-    marginBottom: 8,
+  sectionTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 20,
+    color: COLORS.textPrimary,
+    letterSpacing: -0.3,
+    marginBottom: 4,
   },
-  confirmModalSub: {
-    fontSize: 14,
-    color: "#4a5568",
-    textAlign: "center",
-    lineHeight: 20,
+  sectionSubtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
     marginBottom: 14,
   },
-  confirmSummaryBox: {
-    backgroundColor: "#f0fff4",
-    borderWidth: 1,
-    borderColor: "#9ae6b4",
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
-    gap: 4,
-  },
-  confirmSummaryLine: {
-    fontSize: 13.5,
-    color: "#2d3748",
-    fontWeight: "600",
-  },
-  confirmSummaryMoney: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#22543d",
-    marginTop: 4,
-  },
-  confirmEarlyCloseBox: {
-    backgroundColor: "#fffaf0",
-    borderWidth: 1,
-    borderColor: "#fbd38d",
-    borderRadius: 10,
-    padding: 11,
-    marginBottom: 12,
-  },
-  confirmEarlyCloseTitle: {
-    fontSize: 13,
-    fontWeight: "bold",
-    color: "#9c4221",
-    marginBottom: 3,
-  },
-  confirmEarlyCloseText: {
-    fontSize: 12.5,
-    color: "#744210",
-    lineHeight: 18,
-  },
-  confirmInfoBox: {
-    backgroundColor: "#ebf8ff",
-    borderWidth: 1,
-    borderColor: "#bee3f8",
-    borderRadius: 10,
-    padding: 11,
-    marginBottom: 16,
-  },
-  confirmInfoText: {
-    fontSize: 12.5,
-    color: "#2c5282",
-    lineHeight: 18,
-  },
-  confirmDangerBox: {
-    backgroundColor: "#fff5f5",
-    borderWidth: 1,
-    borderColor: "#feb2b2",
-    borderRadius: 10,
-    padding: 11,
-    marginBottom: 16,
-  },
-  confirmDangerText: {
-    fontSize: 12.5,
-    color: "#9b2c2c",
-    lineHeight: 18,
-  },
-  confirmPrimaryBtn: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  confirmDangerBtn: {
-    backgroundColor: "#e53e3e",
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  confirmPrimaryBtnText: {
-    color: "#ffffff",
-    fontSize: 15,
-    fontWeight: "bold",
-  },
-  confirmSecondaryBtn: {
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  confirmSecondaryBtnText: {
-    color: "#718096",
-    fontSize: 14,
-    fontWeight: "bold",
-  },
-
-  reviewButton: {
-    backgroundColor: "#d69e2e",
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-    marginBottom: 8,
-    width: "100%",
-    alignItems: "center",
-  },
-  reviewButtonText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
-  starsRow: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: 10,
-    marginVertical: 10,
-  },
-
-  cancelAcceptedButton: {
-    backgroundColor: "#c53030",
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    width: "100%",
-    alignItems: "center",
-  },
-  cancelAcceptedButtonText: {
-    color: "#ffffff",
-    fontWeight: "bold",
-    fontSize: 12,
-  },
-  statusBoxRejected: { backgroundColor: "#fed7d7" },
-  statusBoxTextRejected: {
-    color: "#9b2c2c",
-    fontWeight: "600",
-    fontSize: 14,
-    textAlign: "center",
-    marginBottom: 8,
-  },
-
-  badge: {
+  statusPillBadge: {
     paddingVertical: 4,
     paddingHorizontal: 10,
-    borderRadius: 12,
-    fontSize: 12,
-    fontWeight: "bold",
-    overflow: "hidden",
+    borderRadius: RADII.pill,
+    borderWidth: 1,
   },
-  badgeAccepted: { backgroundColor: "#c6f6d5", color: "#22543d" },
-  badgeRejected: { backgroundColor: "#fed7d7", color: "#9b2c2c" },
+  statusPillCompleted: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
+  },
+  statusPillMuted: {
+    backgroundColor: COLORS.bgSubtle,
+    borderColor: COLORS.borderSubtle,
+  },
+  statusPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+  },
+  statusPillTextCompleted: {
+    color: COLORS.statusSuccess,
+  },
+  statusPillTextMuted: {
+    color: COLORS.textSecondary,
+  },
   jobDetailsBox: {
-    backgroundColor: "#ebf8ff",
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     padding: 12,
-    borderRadius: 8,
+    borderRadius: RADII.md,
     marginBottom: 10,
+    gap: 5,
   },
-  jobDetailsText: { fontSize: 14, color: "#2b6cb0", fontWeight: "600" },
-  dateText: { fontSize: 13, color: "#718096", marginBottom: 12, marginTop: 4 },
+  jobDetailRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  jobDetailsText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  auditMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 2,
+  },
+  auditMetaText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.statusSuccess,
+    flex: 1,
+  },
+  dateText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginBottom: 10,
+    marginTop: 4,
+  },
 
+  // EMPTY STATE
   emptyState: {
     width: "100%",
     alignItems: "center",
-    marginTop: 12,
-    padding: 20,
-    backgroundColor: "#ffffff",
-    borderRadius: 12,
+    marginTop: 8,
+    padding: 24,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: COLORS.borderSubtle,
+    ...SHADOWS.subtle,
   },
   emptyText: {
-    fontSize: 16,
-    color: "#2d3748",
-    fontWeight: "bold",
+    fontFamily: FONTS.bold,
+    fontSize: 15.5,
+    color: COLORS.textPrimary,
     textAlign: "center",
     marginBottom: 6,
   },
   emptySubText: {
-    fontSize: 14,
-    color: "#718096",
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
     textAlign: "center",
-    marginBottom: 14,
+    lineHeight: 20,
+    marginBottom: 16,
   },
   emptyActionsRow: {
     flexDirection: "row",
@@ -4705,266 +5256,687 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   emptyPrimaryBtn: {
-    backgroundColor: "#3182ce",
+    backgroundColor: COLORS.brandIndigo,
     paddingVertical: 10,
     paddingHorizontal: 16,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
   },
   emptyPrimaryBtnText: {
-    color: "#ffffff",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
     fontSize: 13,
-    fontWeight: "bold",
   },
   emptySecondaryBtn: {
-    backgroundColor: "#edf2f7",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
+    borderColor: COLORS.borderSubtle,
     paddingVertical: 10,
     paddingHorizontal: 16,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
   },
   emptySecondaryBtnText: {
-    color: "#2d3748",
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textPrimary,
     fontSize: 13,
-    fontWeight: "bold",
   },
 
+  // PERFIL
   profileCard: {
     width: "100%",
-    backgroundColor: "#ffffff",
-    padding: 24,
-    borderRadius: 12,
+    backgroundColor: COLORS.bgSurface,
+    padding: 22,
+    borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    marginBottom: 32,
+    borderColor: COLORS.borderSubtle,
+    marginBottom: 24,
+    ...SHADOWS.card,
   },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2d3748",
-    marginBottom: 12,
-  },
-  sectionSubtitle: { fontSize: 14, color: "#718096", marginBottom: 24 },
   inputLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#4a5568",
-    marginBottom: 8,
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginBottom: 7,
   },
   input: {
-    backgroundColor: "#ffffff",
+    backgroundColor: COLORS.bgCanvas,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 8,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
     paddingHorizontal: 14,
     paddingVertical: 12,
+    fontFamily: FONTS.regular,
     fontSize: 15,
-    color: "#2d3748",
-    marginBottom: 16,
+    color: COLORS.textPrimary,
+    marginBottom: 15,
   },
-  textArea: { height: 100, textAlignVertical: "top" },
-  saveButton: {
-    backgroundColor: "#3182ce",
-    paddingVertical: 14,
-    borderRadius: 8,
+  textArea: {
+    height: 96,
+    textAlignVertical: "top",
+  },
+  saveButtonSuccess: {
+    backgroundColor: COLORS.brandSage,
+  },
+  profileTermsLinkBtn: {
+    marginTop: 16,
+    flexDirection: "row",
     alignItems: "center",
-    marginTop: 8,
+    justifyContent: "center",
+    gap: 6,
   },
-  saveButtonSuccess: { backgroundColor: "#38a169" },
-  saveButtonText: { color: "#ffffff", fontSize: 16, fontWeight: "bold" },
+  termsInlineLink: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+    textDecorationLine: "underline",
+  },
+  profileSignOutDivider: {
+    height: 1,
+    backgroundColor: COLORS.bgSubtle,
+    marginVertical: 16,
+  },
 
-  footerContainer: {
-    padding: 16,
-    backgroundColor: "#ffffff",
-    borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
-    alignItems: "center",
-    width: "100%",
-  },
-  signOutButton: {
-    backgroundColor: "#e53e3e",
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-    width: "100%",
-    maxWidth: 500,
-    alignItems: "center",
-  },
-  signOutButtonText: { color: "#ffffff", fontSize: 16, fontWeight: "bold" },
-
+  // MODALES GENERALES
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 16,
   },
   modalContent: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 24,
+    position: "relative",
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 22,
     width: "100%",
     maxWidth: 480,
     maxHeight: "88%",
+    ...SHADOWS.modal,
   },
-  modalHeader: { alignItems: "center", marginBottom: 20 },
+  modalCornerClose: {
+    position: "absolute",
+    top: 14,
+    right: 14,
+    zIndex: 5,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.bgSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalClosePill: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.bgSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalHeader: {
+    alignItems: "center",
+    marginBottom: 18,
+    marginTop: 4,
+  },
   avatarPlaceholder: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: "#ebf8ff",
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: COLORS.brandIndigoSoft,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 12,
-    borderWidth: 2,
-    borderColor: "#3182ce",
+    marginBottom: 10,
+    borderWidth: 1.5,
+    borderColor: COLORS.brandIndigoBorder,
   },
-  avatarText: { fontSize: 28, fontWeight: "bold", color: "#3182ce" },
+  avatarText: {
+    fontFamily: FONTS.bold,
+    fontSize: 24,
+    color: COLORS.brandIndigo,
+  },
   modalName: {
-    fontSize: 22,
-    fontWeight: "bold",
-    color: "#2d3748",
+    fontFamily: FONTS.bold,
+    fontSize: 21,
+    color: COLORS.textPrimary,
     marginBottom: 4,
     textAlign: "center",
+    letterSpacing: -0.2,
+  },
+  modalZoneRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    marginBottom: 12,
   },
   modalZone: {
-    fontSize: 14,
-    color: "#718096",
-    marginBottom: 12,
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
     textAlign: "center",
   },
   modalStatsRow: {
     flexDirection: "row",
-    gap: 12,
-    backgroundColor: "#edf2f7",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    gap: 10,
     flexWrap: "wrap",
     justifyContent: "center",
   },
-  modalStatItem: { fontSize: 13, fontWeight: "600", color: "#4a5568" },
-  modalSection: { marginBottom: 18 },
+  modalStatChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.bgSubtle,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+  },
+  modalStatItem: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+  },
+  modalSection: {
+    marginBottom: 16,
+  },
   modalSectionTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#2d3748",
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
     marginBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
-    paddingBottom: 4,
+    borderBottomColor: COLORS.bgSubtle,
+    paddingBottom: 5,
   },
-  modalBioText: { fontSize: 15, color: "#4a5568", lineHeight: 22 },
-  modalEmptySkills: { fontSize: 14, color: "#a0aec0", fontStyle: "italic" },
-
-  skillsContainer: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  modalBioText: {
+    fontFamily: FONTS.regular,
+    fontSize: 14.5,
+    color: COLORS.textSecondary,
+    lineHeight: 21,
+  },
+  modalEmptySkills: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textMuted,
+    fontStyle: "italic",
+  },
+  skillsContainer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 7,
+  },
   skillBadge: {
-    backgroundColor: "#e6fffa",
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    backgroundColor: COLORS.brandSageSoft,
+    paddingVertical: 5,
+    paddingHorizontal: 11,
+    borderRadius: RADII.pill,
     borderWidth: 1,
-    borderColor: "#319795",
+    borderColor: COLORS.brandSageBorder,
   },
-  skillText: { color: "#285e61", fontSize: 13, fontWeight: "600" },
-  modalPriceText: {
-    fontSize: 22,
-    fontWeight: "bold",
-    color: "#2f855a",
+  skillText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.brandSageDark,
+    fontSize: 12.5,
+  },
+  modalPriceSummaryBox: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    padding: 14,
+  },
+  modalSummaryDate: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  modalSummaryTime: {
+    fontFamily: FONTS.medium,
+    fontSize: 13,
+    color: COLORS.textSecondary,
     marginTop: 2,
+  },
+  modalOvernightRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 4,
+  },
+  modalOvernightText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.brandIndigo,
+  },
+  modalPriceText: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 22,
+    color: COLORS.brandIndigo,
+    marginTop: 4,
+  },
+  expandPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: RADII.pill,
+  },
+  expandPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.statusSuccess,
+  },
+  modalBreakdownInner: {
+    marginTop: 8,
+  },
+  escrowHelperBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 7,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandPeachBorder,
+    padding: 9,
+    borderRadius: RADII.sm,
+    marginTop: 8,
+  },
+  escrowHelperText: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.brandPeachDark,
+    lineHeight: 17,
+  },
+  legalDisclaimerBox: {
+    backgroundColor: COLORS.bgCanvas,
+    padding: 12,
+    borderRadius: RADII.md,
+    marginTop: 4,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  legalDisclaimerText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+  },
+  termsCheckboxRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  termsCheckboxBox: {
+    width: 21,
+    height: 21,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: COLORS.brandIndigo,
+    backgroundColor: COLORS.bgSurface,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
+  termsCheckboxBoxChecked: {
+    backgroundColor: COLORS.brandIndigo,
+  },
+  termsCheckboxLabel: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+    lineHeight: 18,
+  },
+  gateIntroText: {
+    fontFamily: FONTS.regular,
+    textAlign: "center",
+    color: COLORS.textSecondary,
+    fontSize: 14,
+    marginBottom: 14,
+    lineHeight: 20,
   },
   modalActions: {
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
+    borderTopColor: COLORS.bgSubtle,
     paddingTop: 12,
+    marginTop: 6,
+  },
+  closeModalButton: {
+    paddingVertical: 10,
+    alignItems: "center",
     marginTop: 4,
   },
-  closeModalButton: { paddingVertical: 10, alignItems: "center", marginTop: 4 },
-  closeModalText: { color: "#718096", fontSize: 15, fontWeight: "bold" },
+  closeModalText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textSecondary,
+    fontSize: 14,
+  },
 
+  // MODALES DE CONFIRMACIÓN (#29)
+  confirmModalCard: {
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 22,
+    width: "100%",
+    maxWidth: 440,
+    ...SHADOWS.modal,
+  },
+  confirmIconCircleSage: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+    marginBottom: 12,
+  },
+  confirmIconCircleDanger: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.statusDangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusDangerBorder,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+    marginBottom: 12,
+  },
+  confirmModalTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 19,
+    color: COLORS.textPrimary,
+    textAlign: "center",
+    marginBottom: 6,
+  },
+  confirmModalSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  confirmSummaryBox: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    padding: 12,
+    marginBottom: 12,
+    gap: 4,
+  },
+  confirmSummaryLine: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  confirmSummaryMoney: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 14.5,
+    color: COLORS.statusSuccess,
+    marginTop: 4,
+  },
+  confirmEarlyCloseBox: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandPeachBorder,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 12,
+  },
+  confirmEarlyCloseTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.brandPeachDark,
+    marginBottom: 3,
+  },
+  confirmEarlyCloseText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 18,
+  },
+  confirmInfoBox: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 16,
+  },
+  confirmInfoText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    lineHeight: 18,
+  },
+  confirmDangerBox: {
+    backgroundColor: COLORS.statusDangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusDangerBorder,
+    borderRadius: RADII.md,
+    padding: 12,
+    marginBottom: 16,
+  },
+  confirmDangerText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.statusDanger,
+    lineHeight: 18,
+  },
+  confirmSecondaryBtn: {
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  confirmSecondaryBtnText: {
+    fontFamily: FONTS.semiBold,
+    color: COLORS.textSecondary,
+    fontSize: 14,
+  },
+
+  starsRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 8,
+    marginVertical: 10,
+  },
+
+  // NOTIFICACIONES
   notificationsModal: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 24,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 20,
     width: "100%",
     maxWidth: 480,
     maxHeight: "80%",
+    ...SHADOWS.modal,
   },
   notificationsHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
+    borderBottomColor: COLORS.bgSubtle,
     paddingBottom: 12,
   },
+  notificationsModalTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 18,
+    color: COLORS.textPrimary,
+  },
+  markAllReadText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.brandIndigo,
+  },
   notificationCard: {
-    padding: 12,
-    backgroundColor: "#f7fafc",
-    borderRadius: 8,
+    padding: 13,
+    backgroundColor: COLORS.bgCanvas,
+    borderRadius: RADII.md,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: "#edf2f7",
+    borderColor: COLORS.borderSubtle,
   },
-  notificationUnread: { backgroundColor: "#ebf8ff", borderColor: "#bee3f8" },
+  notificationUnread: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
+  },
   notificationHeaderRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 4,
   },
-  notificationTitle: { fontSize: 15, fontWeight: "bold", color: "#2d3748" },
-  unreadDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: "#3182ce",
+  notificationTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
   },
-  notificationMessage: { fontSize: 14, color: "#4a5568", marginBottom: 6 },
-  notificationDate: { fontSize: 12, color: "#a0aec0" },
+  unreadDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: COLORS.brandIndigo,
+  },
+  notificationMessage: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
+    marginBottom: 5,
+  },
+  notificationDate: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+  },
 
+  // CHAT 2.0 EN RUTA C
   chatModalContent: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     width: "100%",
     maxWidth: 480,
-    height: "80%",
-    display: "flex",
-    flexDirection: "column",
+    height: "82%",
+    overflow: "hidden",
+    ...SHADOWS.modal,
   },
   chatHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#edf2f7",
+    borderBottomColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
   },
-  chatModalName: { fontSize: 18, fontWeight: "bold", color: "#2d3748" },
-  chatScroll: { flex: 1, backgroundColor: "#f7fafc" },
+  chatHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  chatAvatarSmall: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatAvatarSmallText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.brandIndigo,
+  },
+  chatModalName: {
+    fontFamily: FONTS.bold,
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+  },
+  onlineStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 1,
+  },
+  onlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.brandSage,
+  },
+  onlineStatusText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: COLORS.brandSageDark,
+  },
+  chatScroll: {
+    flex: 1,
+    backgroundColor: COLORS.bgCanvas,
+  },
+  emptyChatText: {
+    fontFamily: FONTS.regular,
+    fontSize: 14,
+    color: COLORS.textMuted,
+    textAlign: "center",
+    marginTop: 28,
+    lineHeight: 20,
+  },
   messageBubble: {
-    maxWidth: "80%",
-    padding: 12,
-    borderRadius: 12,
+    maxWidth: "82%",
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: RADII.lg,
     marginBottom: 8,
   },
   messageMe: {
     alignSelf: "flex-end",
-    backgroundColor: "#805ad5",
+    backgroundColor: COLORS.brandIndigo,
     borderBottomRightRadius: 4,
   },
   messageThem: {
     alignSelf: "flex-start",
-    backgroundColor: "#e2e8f0",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     borderBottomLeftRadius: 4,
   },
   messageSupport: {
     alignSelf: "stretch",
-    backgroundColor: "#fffaf0",
-    borderWidth: 1.5,
-    borderColor: "#d69e2e",
-    borderRadius: 12,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderWidth: 1.25,
+    borderColor: COLORS.brandPeach,
+    borderRadius: RADII.md,
     padding: 12,
     marginBottom: 10,
   },
@@ -4974,19 +5946,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 4,
   },
+  supportBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
   supportBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 12,
-    fontWeight: "bold",
-    color: "#9c4221",
+    color: COLORS.brandPeachDark,
   },
   supportMessageText: {
-    fontSize: 14,
-    color: "#744210",
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    lineHeight: 19,
+  },
+  messageText: {
+    fontFamily: FONTS.regular,
+    fontSize: 14.5,
     lineHeight: 20,
   },
-  messageText: { fontSize: 15 },
-  messageTextMe: { color: "#ffffff" },
-  messageTextThem: { color: "#2d3748" },
+  messageTextMe: {
+    color: COLORS.textInverse,
+  },
+  messageTextThem: {
+    color: COLORS.textPrimary,
+  },
   msgMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -4995,63 +5981,70 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   msgTimeMe: {
+    fontFamily: FONTS.regular,
     fontSize: 10,
-    color: "#e9d8fd",
+    color: "#CFD5EB",
   },
   msgTimeThem: {
+    fontFamily: FONTS.regular,
     fontSize: 10,
-    color: "#718096",
+    color: COLORS.textMuted,
   },
   msgTimeSupport: {
+    fontFamily: FONTS.medium,
     fontSize: 10,
-    color: "#975a16",
+    color: COLORS.brandPeachDark,
   },
   msgCheckSent: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    color: "#e9d8fd",
-    fontWeight: "bold",
+    color: "#CFD5EB",
   },
   msgCheckRead: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    color: "#90cdf4",
-    fontWeight: "bold",
+    color: "#7AC1AE",
   },
   typingIndicatorBar: {
     paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: "#f7fafc",
+    paddingVertical: 7,
+    backgroundColor: COLORS.bgCanvas,
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
+    borderTopColor: COLORS.borderSubtle,
   },
   typingIndicatorText: {
+    fontFamily: FONTS.medium,
     fontSize: 12,
     fontStyle: "italic",
-    color: "#805ad5",
-    fontWeight: "600",
+    color: COLORS.brandIndigo,
   },
   chatInputRow: {
     flexDirection: "row",
+    alignItems: "center",
     padding: 12,
     borderTopWidth: 1,
-    borderTopColor: "#edf2f7",
-    backgroundColor: "#ffffff",
+    borderTopColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgSurface,
+    gap: 8,
   },
   chatInput: {
     flex: 1,
+    fontFamily: FONTS.regular,
     borderWidth: 1,
-    borderColor: "#cbd5e0",
-    borderRadius: 20,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.pill,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    fontSize: 15,
-    backgroundColor: "#f8fafc",
-    marginRight: 8,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+    backgroundColor: COLORS.bgCanvas,
   },
   chatSendButton: {
-    backgroundColor: "#805ad5",
-    paddingHorizontal: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.brandIndigo,
+    alignItems: "center",
     justifyContent: "center",
-    borderRadius: 20,
   },
-  chatSendButtonText: { color: "#ffffff", fontWeight: "bold" },
 });

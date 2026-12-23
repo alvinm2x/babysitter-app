@@ -1,3 +1,5 @@
+import { COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
+import { ChevronDown, Moon, Sun, Sunrise, X } from "lucide-react-native";
 import { useState } from "react";
 import {
   Modal,
@@ -99,7 +101,7 @@ export default function TimeRangePicker({
               return (
                 <TouchableOpacity
                   key={time}
-                  activeOpacity={0.75}
+                  activeOpacity={0.78}
                   onPress={() => handleSelectTime(time)}
                   style={[
                     styles.timeCell,
@@ -129,7 +131,7 @@ export default function TimeRangePicker({
     <View style={styles.wrapper}>
       <View style={styles.row}>
         <TouchableOpacity
-          activeOpacity={0.75}
+          activeOpacity={0.78}
           style={[
             styles.selectorBox,
             activeField === "start" && styles.selectorBoxActive,
@@ -143,11 +145,15 @@ export default function TimeRangePicker({
               <Text style={styles.selectorValue}>{startTime}</Text>
             </View>
           </View>
-          <Text style={styles.chevron}>⌄</Text>
+          <ChevronDown
+            size={18}
+            color={COLORS.textSecondary}
+            strokeWidth={1.9}
+          />
         </TouchableOpacity>
 
         <TouchableOpacity
-          activeOpacity={0.75}
+          activeOpacity={0.78}
           style={[
             styles.selectorBox,
             isEndNextDay && styles.selectorBoxNight,
@@ -167,7 +173,11 @@ export default function TimeRangePicker({
               )}
             </View>
           </View>
-          <Text style={styles.chevron}>⌄</Text>
+          <ChevronDown
+            size={18}
+            color={isEndNextDay ? COLORS.brandIndigo : COLORS.textSecondary}
+            strokeWidth={1.9}
+          />
         </TouchableOpacity>
       </View>
 
@@ -205,7 +215,7 @@ export default function TimeRangePicker({
                 style={styles.closeBtn}
                 accessibilityLabel="Cerrar selector de hora"
               >
-                <Text style={styles.closeBtnText}>×</Text>
+                <X size={16} color={COLORS.textSecondary} strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
 
@@ -217,25 +227,46 @@ export default function TimeRangePicker({
                 <View style={styles.sectionsWrapper}>
                   {morningStartOptions.length > 0 && (
                     <View style={styles.sectionBlock}>
-                      <Text style={styles.sectionHeading}>
-                        🌅 Mañana (07:00 – 11:30)
-                      </Text>
+                      <View style={styles.sectionHeadingRow}>
+                        <Sunrise
+                          size={14}
+                          color={COLORS.brandPeachDark}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.sectionHeading}>
+                          Mañana (07:00 – 11:30)
+                        </Text>
+                      </View>
                       {renderGrid(morningStartOptions, startTime)}
                     </View>
                   )}
                   {afternoonStartOptions.length > 0 && (
                     <View style={styles.sectionBlock}>
-                      <Text style={styles.sectionHeading}>
-                        ☀️ Tarde (12:00 – 18:30)
-                      </Text>
+                      <View style={styles.sectionHeadingRow}>
+                        <Sun
+                          size={14}
+                          color={COLORS.statusWarn}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.sectionHeading}>
+                          Tarde (12:00 – 18:30)
+                        </Text>
+                      </View>
                       {renderGrid(afternoonStartOptions, startTime)}
                     </View>
                   )}
                   {eveningStartOptions.length > 0 && (
                     <View style={styles.sectionBlock}>
-                      <Text style={styles.sectionHeading}>
-                        🌙 Noche (19:00 – 23:30)
-                      </Text>
+                      <View style={styles.sectionHeadingRow}>
+                        <Moon
+                          size={14}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.nightSectionHeading}>
+                          Noche (19:00 – 23:30)
+                        </Text>
+                      </View>
                       {renderGrid(eveningStartOptions, startTime, true)}
                     </View>
                   )}
@@ -245,9 +276,17 @@ export default function TimeRangePicker({
                   {sameDayEndOptions.length > 0 && (
                     <View style={styles.sectionBlock}>
                       {nextDayEndOptions.length > 0 && (
-                        <Text style={styles.sectionHeading}>
-                          ☀️ Mismo día{sameDayLabel ? ` (${sameDayLabel})` : ""}
-                        </Text>
+                        <View style={styles.sectionHeadingRow}>
+                          <Sun
+                            size={14}
+                            color={COLORS.statusWarn}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.sectionHeading}>
+                            Mismo día
+                            {sameDayLabel ? ` (${sameDayLabel})` : ""}
+                          </Text>
+                        </View>
                       )}
                       {renderGrid(
                         sameDayEndOptions.map((o) => o.value),
@@ -265,10 +304,17 @@ export default function TimeRangePicker({
                       ]}
                     >
                       <View style={styles.nightHeadingRow}>
-                        <Text style={styles.nightSectionHeading}>
-                          🌙 Madrugada
-                          {nextDayLabel ? ` (${nextDayLabel})` : ""}
-                        </Text>
+                        <View style={styles.sectionHeadingRow}>
+                          <Moon
+                            size={14}
+                            color={COLORS.brandIndigo}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.nightSectionHeading}>
+                            Madrugada
+                            {nextDayLabel ? ` (${nextDayLabel})` : ""}
+                          </Text>
+                        </View>
                         <View style={styles.nightHeadingBadge}>
                           <Text style={styles.nightHeadingBadgeText}>
                             +1 día
@@ -307,29 +353,29 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: "#CBD5E0",
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1.25,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 13,
     paddingVertical: 8,
   },
   selectorBoxNight: {
-    backgroundColor: "#F7FAFC",
-    borderColor: "#90CDF4",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   selectorBoxActive: {
-    borderColor: "#3182CE",
-    backgroundColor: "#F7FAFC",
+    borderColor: COLORS.brandIndigo,
+    backgroundColor: COLORS.brandIndigoSoft,
   },
   selectorContent: {
     flex: 1,
   },
   selectorLabel: {
+    fontFamily: FONTS.bold,
     fontSize: 10,
-    fontWeight: "700",
-    color: "#718096",
-    letterSpacing: 0.4,
+    color: COLORS.textMuted,
+    letterSpacing: 0.5,
     marginBottom: 2,
   },
   selectorValueRow: {
@@ -338,33 +384,28 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   selectorValue: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#1A202C",
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 15.5,
+    color: COLORS.textPrimary,
   },
   nextDayPill: {
-    backgroundColor: "#EBF8FF",
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: "#90CDF4",
-    borderRadius: 999,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.pill,
     paddingHorizontal: 6,
     paddingVertical: 1,
   },
   nextDayPillText: {
+    fontFamily: FONTS.bold,
     fontSize: 10,
-    fontWeight: "bold",
-    color: "#2B6CB0",
-  },
-  chevron: {
-    fontSize: 18,
-    color: "#718096",
-    marginLeft: 4,
-    marginTop: -4,
+    color: COLORS.brandIndigo,
   },
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: COLORS.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -373,42 +414,41 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 420,
     maxHeight: "78%",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     padding: 18,
+    ...SHADOWS.modal,
   },
   modalHeader: {
     flexDirection: "row",
     alignItems: "flex-start",
     justifyContent: "space-between",
     marginBottom: 14,
-    paddingBottom: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#EDF2F7",
+    borderBottomColor: COLORS.bgSubtle,
     gap: 8,
   },
   modalTitle: {
+    fontFamily: FONTS.bold,
     fontSize: 17,
-    fontWeight: "bold",
-    color: "#1A202C",
+    color: COLORS.textPrimary,
   },
   modalSubtitle: {
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    color: "#718096",
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   closeBtn: {
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: "#EDF2F7",
+    backgroundColor: COLORS.bgSubtle,
     alignItems: "center",
     justifyContent: "center",
-  },
-  closeBtnText: {
-    fontSize: 20,
-    color: "#4A5568",
-    lineHeight: 22,
   },
   gridScroll: {
     maxHeight: 380,
@@ -423,13 +463,18 @@ const styles = StyleSheet.create({
   sectionDividerTop: {
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
+    borderTopColor: COLORS.borderSubtle,
+  },
+  sectionHeadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 2,
   },
   sectionHeading: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#4A5568",
-    paddingHorizontal: 2,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
   },
   nightHeadingRow: {
     flexDirection: "row",
@@ -438,22 +483,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   nightSectionHeading: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#2B6CB0",
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
   },
   nightHeadingBadge: {
-    backgroundColor: "#EBF8FF",
+    backgroundColor: COLORS.brandIndigoSoft,
     borderWidth: 1,
-    borderColor: "#90CDF4",
-    borderRadius: 999,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.pill,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   nightHeadingBadgeText: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: "700",
-    color: "#2B6CB0",
+    color: COLORS.brandIndigo,
   },
   gridContainer: {
     gap: 8,
@@ -465,32 +510,33 @@ const styles = StyleSheet.create({
   timeCell: {
     flex: 1,
     minHeight: 42,
-    borderRadius: 10,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1.5,
-    borderColor: "#E2E8F0",
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1.25,
+    borderColor: COLORS.borderSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
   timeCellNight: {
-    backgroundColor: "#F0F5FF",
-    borderColor: "#BEE3F8",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
   },
   timeCellSelected: {
-    backgroundColor: "#3182CE",
-    borderColor: "#3182CE",
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
   },
   timeCellText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#2D3748",
+    fontFamily: FONTS.semiBold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
   },
   timeCellTextNight: {
-    color: "#2B6CB0",
+    color: COLORS.brandIndigo,
   },
   timeCellTextSelected: {
-    color: "#FFFFFF",
-    fontWeight: "700",
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
   },
   timeCellSpacer: {
     flex: 1,
