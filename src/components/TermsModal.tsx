@@ -14,7 +14,7 @@ import {
 interface TermsModalProps {
   visible: boolean;
   onClose: () => void;
-  highlightSection?: "mandate" | "cancellation" | "privacy";
+  highlightSection?: "mandate" | "cancellation" | "privacy" | "verification";
 }
 
 export default function TermsModal({
@@ -201,6 +201,41 @@ export default function TermsModal({
                 exclusivo de transferir ganancias líquidas y emitir respaldos
                 contables. Puedes actualizarlos o solicitar su eliminación una
                 vez liquidadas todas tus transferencias pendientes.
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.section,
+                highlightSection === "verification" && styles.sectionHighlight,
+              ]}
+            >
+              <Text style={styles.sectionTitle}>
+                5. Verificación de Perfiles y Alcance (Ley 19.496 y 21.719)
+              </Text>
+              <Text style={styles.paragraph}>
+                • <Text style={styles.bold}>Diligencia razonable:</Text> Antes
+                de activar un perfil con el sello{" "}
+                <Text style={styles.bold}>Perfil Verificado</Text>, nuestro
+                equipo realiza una revisión manual que contempla confirmación de
+                identidad, entrevista o contacto directo, revisión de calidad de
+                perfil y consulta en el Registro Nacional de Inhabilidades para
+                trabajar con menores de edad del Servicio de Registro Civil e
+                Identificación de Chile.
+              </Text>
+              <Text style={styles.paragraph}>
+                • <Text style={styles.bold}>Minimización de datos:</Text> En
+                cumplimiento de la Ley 21.719, MiBabysitter.cl no almacena
+                copias de cédulas de identidad ni certificados PDF; únicamente
+                registra el estado de verificación y la fecha de consulta para
+                control operativo.
+              </Text>
+              <Text style={styles.paragraph}>
+                • <Text style={styles.bold}>Alcance de la verificación:</Text>{" "}
+                Los controles reflejan la información disponible al momento de
+                la activación del perfil y no constituyen vínculo laboral ni
+                garantía absoluta sobre conductas futuras. La decisión final de
+                contratación y coordinación recae siempre en la familia.
               </Text>
             </View>
           </ScrollView>

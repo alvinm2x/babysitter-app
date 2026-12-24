@@ -9,6 +9,7 @@ import DateCalendarPicker, {
 } from "@/components/DateCalendarPicker";
 import TermsModal from "@/components/TermsModal";
 import TimeRangePicker from "@/components/TimeRangePicker";
+import VerificationTrustCard from "@/components/VerificationTrustCard";
 import {
   BADGE_TONES,
   BUTTON_STYLES,
@@ -211,10 +212,10 @@ export default function ParentHomeScreen() {
     hasStarted: boolean;
   } | null>(null);
 
-  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1)
+  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + #30 FASE 2)
   const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
   const [termsHighlightSection, setTermsHighlightSection] = useState<
-    "mandate" | "cancellation" | "privacy" | undefined
+    "mandate" | "cancellation" | "privacy" | "verification" | undefined
   >(undefined);
   const [acceptedTermsInModal, setAcceptedTermsInModal] =
     useState<boolean>(false);
@@ -240,6 +241,9 @@ export default function ParentHomeScreen() {
     useState<string>("11:00");
 
   const [babysitters, setBabysitters] = useState<any[]>([]);
+  const [completedCountsMap, setCompletedCountsMap] = useState<{
+    [sitterId: string]: number;
+  }>({});
   const [myRequests, setMyRequests] = useState<{ [key: string]: any }>({});
   const [activeRequestsList, setActiveRequestsList] = useState<any[]>([]);
   const [historyRequests, setHistoryRequests] = useState<any[]>([]);
@@ -317,7 +321,9 @@ export default function ParentHomeScreen() {
   >(null);
   const [savingGateProfile, setSavingGateProfile] = useState(false);
 
-  const openTermsModal = (section?: "mandate" | "cancellation" | "privacy") => {
+  const openTermsModal = (
+    section?: "mandate" | "cancellation" | "privacy" | "verification",
+  ) => {
     setTermsHighlightSection(section);
     setShowTermsModal(true);
   };
@@ -419,6 +425,26 @@ export default function ParentHomeScreen() {
 
   const toggleBreakdown = (id: string) => {
     setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const loadCompletedCounts = async () => {
+    try {
+      const { data, error } = await supabase.rpc(
+        "get_babysitter_completed_counts",
+      );
+      if (!error && Array.isArray(data)) {
+        const nextMap: { [sitterId: string]: number } = {};
+        data.forEach((row: any) => {
+          if (row?.babysitter_id) {
+            nextMap[String(row.babysitter_id)] =
+              Number(row.completed_count) || 0;
+          }
+        });
+        setCompletedCountsMap(nextMap);
+      }
+    } catch (err) {
+      console.error("Error cargando conteo de turnos completados:", err);
+    }
   };
 
   useEffect(() => {
@@ -701,10 +727,13 @@ export default function ParentHomeScreen() {
         currentUserIdRef.current = user.id;
       }
 
-      await loadMyRequests();
-      await loadHistoryRequests();
-      await loadParentProfile();
-      await loadNotifications();
+      await Promise.all([
+        loadMyRequests(),
+        loadHistoryRequests(),
+        loadParentProfile(),
+        loadNotifications(),
+        loadCompletedCounts(),
+      ]);
 
       if (user) {
         supabase.removeChannel(supabase.channel("parent_realtime_updates"));
@@ -724,6 +753,7 @@ export default function ParentHomeScreen() {
             () => {
               loadMyRequests();
               loadHistoryRequests();
+              loadCompletedCounts();
             },
           )
           .subscribe();
@@ -744,7 +774,6 @@ export default function ParentHomeScreen() {
           )
           .subscribe();
 
-        // ESCUCHA EN SEGUNDO PLANO DE MENSAJES PARA BADGES EN VIVO (#24 FASE 2 — BLINDADO)
         bgMsgSubscription = supabase
           .channel("parent_realtime_bg_msgs")
           .on(
@@ -1126,6 +1155,8 @@ export default function ParentHomeScreen() {
       let query = supabase
         .from("babysitter_profiles")
         .select("*")
+        .eq("verification_status", "approved")
+        .eq("is_active", true)
         .order("rating", { ascending: false, nullsFirst: false });
 
       if (selectedZone !== "Todas") {
@@ -1144,6 +1175,8 @@ export default function ParentHomeScreen() {
       if (error) throw error;
 
       const validSitters = (data || []).filter((s) => {
+        const isApprovedActive =
+          s.verification_status === "approved" && s.is_active !== false;
         const hasMinRate = Number(s.hourly_rate) >= 10000;
         const hasFullName = Boolean(
           s.first_name?.trim() && s.last_name?.trim(),
@@ -1155,7 +1188,14 @@ export default function ParentHomeScreen() {
             ? s.location_zone.length > 0
             : String(s.location_zone || "").trim(),
         );
-        return hasMinRate && hasFullName && hasPhone && hasBio && hasZone;
+        return (
+          isApprovedActive &&
+          hasMinRate &&
+          hasFullName &&
+          hasPhone &&
+          hasBio &&
+          hasZone
+        );
       });
 
       setBabysitters(validSitters);
@@ -1579,6 +1619,7 @@ export default function ParentHomeScreen() {
       setConfirmCompleteTarget(null);
       await loadMyRequests();
       loadHistoryRequests();
+      loadCompletedCounts();
       showAlert(
         "¡Servicio completado!",
         "El pago ha pasado a liberación y ahora puedes calificar la atención en tu historial.",
@@ -1843,6 +1884,9 @@ export default function ParentHomeScreen() {
     modalTotalAmount * PLATFORM_COMMISSION_RATE,
   );
   const modalSitterNet = modalTotalAmount - modalPlatformFee;
+  const modalCompletedCount = selectedSitter?.id
+    ? completedCountsMap[String(selectedSitter.id)] || 0
+    : 0;
 
   const getPaymentStatusBadge = (paymentStatus?: string) => {
     switch (paymentStatus) {
@@ -2107,6 +2151,19 @@ export default function ParentHomeScreen() {
               </View>
             </View>
 
+            {/* MICRO-COPY DE CURADURÍA Y VERIFICACIÓN MANUAL (#30 FASE 2) */}
+            <View style={styles.curatedNoticeRow}>
+              <ShieldCheck
+                size={14}
+                color={COLORS.statusSuccess}
+                strokeWidth={2.1}
+              />
+              <Text style={styles.curatedNoticeText}>
+                Solo mostramos niñeras entrevistadas y verificadas manualmente
+                por nuestro equipo.
+              </Text>
+            </View>
+
             {loadingData ? (
               <ActivityIndicator
                 size="large"
@@ -2172,8 +2229,8 @@ export default function ParentHomeScreen() {
                   <Text style={styles.resultsSummary}>
                     {babysitters.length}{" "}
                     {babysitters.length === 1
-                      ? "niñera disponible"
-                      : "niñeras disponibles"}{" "}
+                      ? "niñera verificada disponible"
+                      : "niñeras verificadas disponibles"}{" "}
                     · {selectedGlobalDate.label}, {selectedGlobalStartTime}–
                     {selectedGlobalEndTime}
                     {isSelectedOvernight ? " (+1d)" : ""}
@@ -2200,11 +2257,12 @@ export default function ParentHomeScreen() {
                     sitter.phone ||
                     sitter.telefono ||
                     "";
-                  const ratingLabel = sitter.rating
-                    ? Number(sitter.rating).toFixed(1)
-                    : "Nuevo";
+                  const hasRating = Boolean(
+                    sitter.rating && Number(sitter.rating) > 0,
+                  );
+                  const completedCount =
+                    completedCountsMap[String(sitter.id)] || 0;
 
-                  // CONTROL TEMPORAL DE CICLO DE VIDA (#29 FASE 1)
                   const phaseInfo =
                     requestStatus === "accepted"
                       ? getJobPhaseInfo(reqData, "parent", nowMs)
@@ -2281,6 +2339,16 @@ export default function ParentHomeScreen() {
                             <Text style={styles.cardName}>
                               {sitter.first_name} {sitter.last_name}
                             </Text>
+                            <View style={styles.verifiedTagRow}>
+                              <ShieldCheck
+                                size={12}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2.2}
+                              />
+                              <Text style={styles.verifiedTagText}>
+                                Perfil Verificado
+                              </Text>
+                            </View>
                             <View style={styles.zoneInlineRow}>
                               <MapPin
                                 size={13}
@@ -2293,15 +2361,30 @@ export default function ParentHomeScreen() {
                             </View>
                           </View>
 
-                          <View style={styles.ratingBadge}>
-                            <Star
-                              size={12}
-                              color={COLORS.statusWarn}
-                              fill={COLORS.statusWarn}
-                              strokeWidth={2}
-                            />
-                            <Text style={styles.ratingText}>{ratingLabel}</Text>
-                          </View>
+                          {hasRating ? (
+                            <View style={styles.ratingBadge}>
+                              <Star
+                                size={12}
+                                color={COLORS.statusWarn}
+                                fill={COLORS.statusWarn}
+                                strokeWidth={2}
+                              />
+                              <Text style={styles.ratingText}>
+                                {Number(sitter.rating).toFixed(1)}
+                              </Text>
+                            </View>
+                          ) : (
+                            <View style={styles.newVerifiedBadge}>
+                              <ShieldCheck
+                                size={12}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2.1}
+                              />
+                              <Text style={styles.newVerifiedBadgeText}>
+                                Nueva · Verificada
+                              </Text>
+                            </View>
+                          )}
                         </View>
 
                         <Text style={styles.cardBio} numberOfLines={2}>
@@ -2347,6 +2430,9 @@ export default function ParentHomeScreen() {
                             />
                             <Text style={styles.cardExp}>
                               {sitter.experience_years} años exp.
+                              {completedCount > 0
+                                ? ` · ${completedCount} ${completedCount === 1 ? "turno" : "turnos"}`
+                                : ""}
                             </Text>
                           </View>
                           {Boolean(requestStatus) && (
@@ -2362,7 +2448,6 @@ export default function ParentHomeScreen() {
                         </View>
                       </View>
 
-                      {/* 1 SOLO CTA PRIMARIO SI NO HAY RESERVA ACTIVA */}
                       {!requestStatus && (
                         <TouchableOpacity
                           style={BUTTON_STYLES.primary}
@@ -2436,7 +2521,6 @@ export default function ParentHomeScreen() {
                             )}
                           </View>
 
-                          {/* ACORDEÓN PAGO PROTEGIDO */}
                           <TouchableOpacity
                             style={styles.breakdownToggleBtn}
                             onPress={() =>
@@ -2539,7 +2623,6 @@ export default function ParentHomeScreen() {
                             </View>
                           )}
 
-                          {/* ACCIONES SECUNDARIAS CONTORNEADAS (SIN ARCOÍRIS) */}
                           <View style={styles.secondaryActionsRow}>
                             <TouchableOpacity
                               style={[
@@ -2645,7 +2728,6 @@ export default function ParentHomeScreen() {
                             </TouchableOpacity>
                           )}
 
-                          {/* 1 SOLO CTA PRIMARIO SÓLIDO */}
                           {phaseInfo.canComplete ? (
                             <TouchableOpacity
                               style={[
@@ -2714,7 +2796,6 @@ export default function ParentHomeScreen() {
                             </TouchableOpacity>
                           )}
 
-                          {/* ACCIÓN DESTRUCTIVA DISCRETA */}
                           <TouchableOpacity
                             style={BUTTON_STYLES.ghostDanger}
                             onPress={() =>
@@ -3343,7 +3424,7 @@ export default function ParentHomeScreen() {
                   strokeWidth={1.9}
                 />
                 <Text style={styles.termsInlineLink}>
-                  Términos de Servicio, Pagos y Cancelación ({TERMS_VERSION})
+                  Términos de Servicio, Pagos y Verificación ({TERMS_VERSION})
                 </Text>
               </TouchableOpacity>
 
@@ -3370,7 +3451,7 @@ export default function ParentHomeScreen() {
         )}
       </ScrollView>
 
-      {/* MODAL LEGAL DE TÉRMINOS, MANDATO Y CANCELACIÓN (#17 FASE 1) */}
+      {/* MODAL LEGAL DE TÉRMINOS, MANDATO, CANCELACIÓN Y VERIFICACIÓN */}
       <TermsModal
         visible={showTermsModal}
         onClose={() => setShowTermsModal(false)}
@@ -3576,7 +3657,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL DE RESERVA CON RESUMEN, POLÍTICA Y ACEPTACIÓN AUDITABLE DE T&C (#17 FASE 1) */}
+      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #17 FASE 1) */}
       {selectedSitter && (
         <Modal
           visible={!!selectedSitter}
@@ -3607,6 +3688,18 @@ export default function ParentHomeScreen() {
                   <Text style={styles.modalName}>
                     {selectedSitter.first_name} {selectedSitter.last_name}
                   </Text>
+
+                  <View style={styles.modalVerifiedPill}>
+                    <ShieldCheck
+                      size={13}
+                      color={COLORS.statusSuccess}
+                      strokeWidth={2.2}
+                    />
+                    <Text style={styles.modalVerifiedPillText}>
+                      Perfil Verificado por MiBabysitter
+                    </Text>
+                  </View>
+
                   <View style={styles.modalZoneRow}>
                     <MapPin
                       size={14}
@@ -3617,20 +3710,35 @@ export default function ParentHomeScreen() {
                       {selectedSitter.location_zone}
                     </Text>
                   </View>
+
                   <View style={styles.modalStatsRow}>
                     <View style={styles.modalStatChip}>
-                      <Star
-                        size={13}
-                        color={COLORS.statusWarn}
-                        fill={COLORS.statusWarn}
-                        strokeWidth={2}
-                      />
-                      <Text style={styles.modalStatItem}>
-                        {selectedSitter.rating
-                          ? Number(selectedSitter.rating).toFixed(1)
-                          : "Nuevo"}{" "}
-                        ({selectedSitter.reviews_count || 0})
-                      </Text>
+                      {selectedSitter.rating &&
+                      Number(selectedSitter.rating) > 0 ? (
+                        <>
+                          <Star
+                            size={13}
+                            color={COLORS.statusWarn}
+                            fill={COLORS.statusWarn}
+                            strokeWidth={2}
+                          />
+                          <Text style={styles.modalStatItem}>
+                            {Number(selectedSitter.rating).toFixed(1)} (
+                            {selectedSitter.reviews_count || 0})
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck
+                            size={13}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2.1}
+                          />
+                          <Text style={styles.modalStatItem}>
+                            Nueva · Verificada
+                          </Text>
+                        </>
+                      )}
                     </View>
                     <View style={styles.modalStatChip}>
                       <Briefcase
@@ -3642,7 +3750,31 @@ export default function ParentHomeScreen() {
                         {selectedSitter.experience_years} años exp.
                       </Text>
                     </View>
+                    {modalCompletedCount > 0 && (
+                      <View style={styles.modalStatChip}>
+                        <CheckCircle2
+                          size={13}
+                          color={COLORS.statusSuccess}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.modalStatItem}>
+                          {modalCompletedCount}{" "}
+                          {modalCompletedCount === 1
+                            ? "turno en MiBabysitter"
+                            : "turnos en MiBabysitter"}
+                        </Text>
+                      </View>
+                    )}
                   </View>
+                </View>
+
+                {/* TARJETA TRANSPARENTE DE VERIFICACIÓN (#30 FASE 2) */}
+                <View style={styles.modalSection}>
+                  <VerificationTrustCard
+                    badges={selectedSitter.public_verification_badges}
+                    verifiedAt={selectedSitter.verified_at}
+                    onPressLegal={() => openTermsModal("verification")}
+                  />
                 </View>
 
                 <View style={styles.modalSection}>
@@ -4525,7 +4657,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgSurface,
     padding: 18,
     borderRadius: RADII.lg,
-    marginBottom: 16,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
     ...SHADOWS.card,
@@ -4654,6 +4786,72 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     lineHeight: 18,
     marginTop: 4,
+  },
+
+  // CURADURÍA Y VERIFICACIÓN (#30 FASE 2)
+  curatedNoticeRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+  },
+  curatedNoticeText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: COLORS.statusSuccess,
+    lineHeight: 17,
+  },
+  verifiedTagRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginBottom: 3,
+  },
+  verifiedTagText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.statusSuccess,
+  },
+  newVerifiedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.brandSageSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+  },
+  newVerifiedBadgeText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.statusSuccess,
+  },
+  modalVerifiedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    marginBottom: 8,
+  },
+  modalVerifiedPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.statusSuccess,
   },
 
   // PRIVACIDAD
@@ -5403,7 +5601,7 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 21,
     color: COLORS.textPrimary,
-    marginBottom: 4,
+    marginBottom: 6,
     textAlign: "center",
     letterSpacing: -0.2,
   },
@@ -5422,7 +5620,7 @@ const styles = StyleSheet.create({
   },
   modalStatsRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
     flexWrap: "wrap",
     justifyContent: "center",
   },
@@ -5431,7 +5629,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
     backgroundColor: COLORS.bgSubtle,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: RADII.pill,
   },

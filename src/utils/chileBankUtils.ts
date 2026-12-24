@@ -1,4 +1,4 @@
-export const TERMS_VERSION = "v1.0-2026-12";
+export const TERMS_VERSION = "v1.1-2026-12";
 
 export const CHILEAN_BANKS = [
   "BancoEstado",

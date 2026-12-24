@@ -1,3 +1,6 @@
+import BabysitterScreeningModal, {
+  ScreeningModalSitter,
+} from "@/components/BabysitterScreeningModal";
 import BrandLogo from "@/components/BrandLogo";
 import DirectSupportChatModal, {
   SupportChatTarget,
@@ -16,6 +19,12 @@ import {
   isOvernightTimeRange,
   resolveJobWindowDates,
 } from "@/utils/timeUtils";
+import {
+  ScreeningRecordData,
+  formatVerificationMonthYear,
+  getVerificationStatusBadge,
+  normalizeVerificationStatus,
+} from "@/utils/verificationUtils";
 import { useRouter } from "expo-router";
 import {
   AlertTriangle,
@@ -25,6 +34,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   Clock,
   Copy,
   Eye,
@@ -45,7 +55,7 @@ import {
   Star,
   Users,
   Wallet,
-  X
+  X,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -204,7 +214,13 @@ const evaluateBabysitterReadiness = (sitterRow: any, masterRow?: any) => {
   if (days.length === 0) missingFields.push("Días disponibles");
   if (shifts.length === 0) missingFields.push("Bloques horarios");
 
-  const isOperational = missingFields.length === 0;
+  const isProfileComplete = missingFields.length === 0;
+  const verificationStatus = normalizeVerificationStatus(
+    sitterRow?.verification_status,
+  );
+  const isActive = sitterRow?.is_active !== false;
+  const isPublished =
+    verificationStatus === "approved" && isActive && isProfileComplete;
 
   return {
     id: String(sitterRow?.id || masterRow?.id || ""),
@@ -220,8 +236,14 @@ const evaluateBabysitterReadiness = (sitterRow: any, masterRow?: any) => {
     zones,
     days,
     shifts,
-    isOperational,
+    isOperational: isPublished,
+    isProfileComplete,
     missingFields,
+    verificationStatus,
+    isActive,
+    verifiedAt: sitterRow?.verified_at || null,
+    reviewFeedback: sitterRow?.review_feedback || null,
+    needsRecheck: Boolean(sitterRow?.needs_recheck),
     isAdminAccount: Boolean(masterRow?.is_admin),
     updatedAt:
       sitterRow?.updated_at ||
@@ -390,7 +412,6 @@ const evaluateJobAlert = (req: any) => {
     return null;
   }
 
-  // 1. CRITICAL_UNPAID_SOON
   if (
     req.status === "accepted" &&
     req.payment_status === "unpaid" &&
@@ -409,7 +430,6 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  // 2. CRITICAL_CHECKIN
   if (
     req.status === "accepted" &&
     req.payment_status === "held" &&
@@ -431,7 +451,6 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  // 3. WARNING_PENDING_SLA
   if (req.status === "pending") {
     return {
       type: "warning",
@@ -445,7 +464,6 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  // 4. WARNING_NEEDS_COMPLETION
   if (req.status === "accepted" && req.payment_status === "held" && hasEnded) {
     return {
       type: "warning",
@@ -460,7 +478,6 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  // 5. OK_ACTIVE
   if (
     req.status === "accepted" &&
     req.payment_status === "held" &&
@@ -507,6 +524,12 @@ export default function AdminDashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState<any[]>([]);
   const [babysittersDirectory, setBabysittersDirectory] = useState<any[]>([]);
+  const [screeningRecordsMap, setScreeningRecordsMap] = useState<{
+    [babysitterId: string]: ScreeningRecordData;
+  }>({});
+  const [screeningModalSitter, setScreeningModalSitter] =
+    useState<ScreeningModalSitter | null>(null);
+
   const [msgCountsMap, setMsgCountsMap] = useState<{ [key: string]: number }>(
     {},
   );
@@ -528,9 +551,14 @@ export default function AdminDashboardScreen() {
   const [copiedPayoutId, setCopiedPayoutId] = useState<string | null>(null);
   const [showPaidOutHistory, setShowPaidOutHistory] = useState<boolean>(false);
 
-  // FILTROS DEL MÓDULO DE OFERTA Y DIRECTORIO DE NIÑERAS (ÍTEM #30 FASE 1 + #34)
+  // FILTROS DEL MÓDULO DE OFERTA Y SCREENING (ÍTEM #30 FASES 1–2 + #34)
   const [sitterStatusFilter, setSitterStatusFilter] = useState<
-    "all" | "operational" | "incomplete" | "unread_support"
+    | "all"
+    | "pending_review"
+    | "approved"
+    | "incomplete"
+    | "needs_recheck"
+    | "unread_support"
   >("all");
   const [sitterZoneFilter, setSitterZoneFilter] = useState<string>("Todas");
   const [sitterSearchQuery, setSitterSearchQuery] = useState<string>("");
@@ -616,11 +644,15 @@ export default function AdminDashboardScreen() {
   };
 
   const handleOpenDirectSupportChat = (sitter: any) => {
+    const statusBadge = getVerificationStatusBadge(
+      sitter.verificationStatus,
+      sitter.isActive,
+    );
     setDirectSupportTarget({
       userId: sitter.id,
       userName: sitter.displayName,
       userRole: "babysitter",
-      statusLabel: sitter.isOperational ? "Operativa" : "Incompleta",
+      statusLabel: statusBadge.label,
       communesLabel:
         sitter.zones.length > 0 ? sitter.zones.join(", ") : "Sin comunas",
       contactLabel: sitter.phone || `ID ${String(sitter.id).slice(0, 8)}`,
@@ -1186,17 +1218,23 @@ export default function AdminDashboardScreen() {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      const [reqsRes, allSittersRes, sitterMasterRes, payoutAccountsRes] =
-        await Promise.all([
-          supabase
-            .from("job_requests")
-            .select("*")
-            .order("created_at", { ascending: false }),
-          supabase.from("babysitter_profiles").select("*"),
-          supabase.from("profiles").select("*").eq("role", "babysitter"),
-          supabase.from("babysitter_payout_accounts").select("*"),
-          fetchSupportThreadsSummary(),
-        ]);
+      const [
+        reqsRes,
+        allSittersRes,
+        sitterMasterRes,
+        payoutAccountsRes,
+        screeningRes,
+      ] = await Promise.all([
+        supabase
+          .from("job_requests")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase.from("babysitter_profiles").select("*"),
+        supabase.from("profiles").select("*").eq("role", "babysitter"),
+        supabase.from("babysitter_payout_accounts").select("*"),
+        supabase.from("babysitter_screening_records").select("*"),
+        fetchSupportThreadsSummary(),
+      ]);
 
       if (reqsRes.error) throw reqsRes.error;
       const reqs = reqsRes.data || [];
@@ -1212,6 +1250,18 @@ export default function AdminDashboardScreen() {
         });
       }
       setPayoutAccountsMap(nextPayoutAccounts);
+
+      const nextScreeningMap: { [babysitterId: string]: ScreeningRecordData } =
+        {};
+      if (!screeningRes.error && screeningRes.data) {
+        screeningRes.data.forEach((sr: any) => {
+          if (sr?.babysitter_id) {
+            nextScreeningMap[String(sr.babysitter_id)] =
+              sr as ScreeningRecordData;
+          }
+        });
+      }
+      setScreeningRecordsMap(nextScreeningMap);
 
       const allSittersList = allSittersRes.data || [];
       const sitterProfileMap: { [id: string]: any } = {};
@@ -1238,16 +1288,27 @@ export default function AdminDashboardScreen() {
       }
 
       const sitterStatsMap: {
-        [id: string]: { active: number; completed: number; earnedNet: number };
+        [id: string]: {
+          active: number;
+          accepted: number;
+          completed: number;
+          earnedNet: number;
+        };
       } = {};
       reqs.forEach((r: any) => {
         const sid = String(r.babysitter_id || "");
         if (!sid) return;
         if (!sitterStatsMap[sid]) {
-          sitterStatsMap[sid] = { active: 0, completed: 0, earnedNet: 0 };
+          sitterStatsMap[sid] = {
+            active: 0,
+            accepted: 0,
+            completed: 0,
+            earnedNet: 0,
+          };
         }
         if (r.status === "pending" || r.status === "accepted") {
           sitterStatsMap[sid].active += 1;
+          if (r.status === "accepted") sitterStatsMap[sid].accepted += 1;
         } else if (r.status === "completed") {
           sitterStatsMap[sid].completed += 1;
           sitterStatsMap[sid].earnedNet += getRequestFinancials(r).payout;
@@ -1269,20 +1330,30 @@ export default function AdminDashboardScreen() {
           );
           const stats = sitterStatsMap[id] || {
             active: 0,
+            accepted: 0,
             completed: 0,
             earnedNet: 0,
           };
           return {
             ...evaluated,
             activeJobsCount: stats.active,
+            acceptedJobsCount: stats.accepted,
             completedJobsCount: stats.completed,
             earnedNet: stats.earnedNet,
           };
         })
         .sort((a, b) => {
-          if (a.isOperational !== b.isOperational) {
-            return a.isOperational ? -1 : 1;
-          }
+          const rank = (s: any) => {
+            if (s.verificationStatus === "pending_review") return 1;
+            if (s.needsRecheck) return 2;
+            if (s.verificationStatus === "changes_requested") return 3;
+            if (s.verificationStatus === "approved" && s.isActive) return 4;
+            if (s.verificationStatus === "approved" && !s.isActive) return 5;
+            if (s.verificationStatus === "incomplete") return 6;
+            return 7;
+          };
+          const diff = rank(a) - rank(b);
+          if (diff !== 0) return diff;
           if (a.completedJobsCount !== b.completedJobsCount) {
             return b.completedJobsCount - a.completedJobsCount;
           }
@@ -1874,13 +1945,26 @@ export default function AdminDashboardScreen() {
     (r) => r.payment_status === "paid_out",
   );
 
-  // MÉTRICAS DE OFERTA Y DIRECTORIO DE NIÑERAS (#30 FASE 1 + #31 TRASNOCHE + #34 SOPORTE)
+  // MÉTRICAS DE OFERTA Y SCREENING (#30 FASES 1–2 + #34 SOPORTE)
   const scopedSitters = hideAdminTestAccounts
     ? babysittersDirectory.filter((s) => !s.isAdminAccount)
     : babysittersDirectory;
 
-  const operationalSitters = scopedSitters.filter((s) => s.isOperational);
-  const incompleteSitters = scopedSitters.filter((s) => !s.isOperational);
+  const pendingReviewSitters = scopedSitters.filter(
+    (s) => s.verificationStatus === "pending_review",
+  );
+  const approvedActiveSitters = scopedSitters.filter(
+    (s) => s.verificationStatus === "approved" && s.isActive,
+  );
+  const approvedAllSitters = scopedSitters.filter(
+    (s) => s.verificationStatus === "approved",
+  );
+  const incompleteOrChangesSitters = scopedSitters.filter(
+    (s) =>
+      s.verificationStatus === "incomplete" ||
+      s.verificationStatus === "changes_requested",
+  );
+  const needsRecheckSitters = scopedSitters.filter((s) => s.needsRecheck);
   const sittersWithUnreadSupport = scopedSitters.filter(
     (s) => (supportSummaryMap[s.id]?.unread_count || 0) > 0,
   );
@@ -1888,17 +1972,15 @@ export default function AdminDashboardScreen() {
     (sum, s) => sum + (supportSummaryMap[s.id]?.unread_count || 0),
     0,
   );
+  const totalSittersActionBadge =
+    pendingReviewSitters.length + totalSupportUnreadMessages;
 
-  const activationRate =
-    scopedSitters.length > 0
-      ? Math.round((operationalSitters.length / scopedSitters.length) * 100)
-      : 0;
   const adminTestAccountsCount = babysittersDirectory.filter(
     (s) => s.isAdminAccount,
   ).length;
 
   const zoneCoverage = COVERAGE_ZONES.map((zone) => {
-    const count = operationalSitters.filter((s) =>
+    const count = approvedActiveSitters.filter((s) =>
       s.zones.some((z: string) =>
         normalizeText(z).includes(normalizeText(zone)),
       ),
@@ -1907,14 +1989,14 @@ export default function AdminDashboardScreen() {
   });
 
   const shiftCoverage = COVERAGE_SHIFTS.map((shift) => {
-    const count = operationalSitters.filter((s) =>
+    const count = approvedActiveSitters.filter((s) =>
       s.shifts.some((sh: string) => normalizeText(sh) === normalizeText(shift)),
     ).length;
     return { shift, count };
   });
 
   const weekendCoverage = ["Sábado", "Domingo"].map((day) => {
-    const count = operationalSitters.filter((s) =>
+    const count = approvedActiveSitters.filter((s) =>
       s.days.some((d: string) => normalizeText(d) === normalizeText(day)),
     ).length;
     return { day: day.slice(0, 3), count };
@@ -1922,9 +2004,28 @@ export default function AdminDashboardScreen() {
 
   const filteredSitters = scopedSitters
     .filter((s) => {
-      if (sitterStatusFilter === "operational" && !s.isOperational)
+      if (
+        sitterStatusFilter === "pending_review" &&
+        s.verificationStatus !== "pending_review"
+      ) {
         return false;
-      if (sitterStatusFilter === "incomplete" && s.isOperational) return false;
+      }
+      if (
+        sitterStatusFilter === "approved" &&
+        s.verificationStatus !== "approved"
+      ) {
+        return false;
+      }
+      if (
+        sitterStatusFilter === "incomplete" &&
+        s.verificationStatus !== "incomplete" &&
+        s.verificationStatus !== "changes_requested"
+      ) {
+        return false;
+      }
+      if (sitterStatusFilter === "needs_recheck" && !s.needsRecheck) {
+        return false;
+      }
       if (
         sitterStatusFilter === "unread_support" &&
         (supportSummaryMap[s.id]?.unread_count || 0) === 0
@@ -1953,7 +2054,7 @@ export default function AdminDashboardScreen() {
       return 0;
     });
 
-  // CONTABILIDAD LIMPIA (#27): Escrow estricto (accepted + held)
+  // CONTABILIDAD LIMPIA (#27)
   const unpaidAcceptedRequests = requests.filter(
     (r) => r.status === "accepted" && r.payment_status === "unpaid",
   );
@@ -2102,12 +2203,13 @@ export default function AdminDashboardScreen() {
                     activeTab === "babysitters" && styles.activeTabText,
                   ]}
                 >
-                  Niñeras ({operationalSitters.length}/{scopedSitters.length})
+                  Niñeras ({approvedActiveSitters.length}/{scopedSitters.length}
+                  )
                 </Text>
-                {totalSupportUnreadMessages > 0 && (
+                {totalSittersActionBadge > 0 && (
                   <View style={styles.tabUnreadDot}>
                     <Text style={styles.tabUnreadDotText}>
-                      {totalSupportUnreadMessages}
+                      {totalSittersActionBadge}
                     </Text>
                   </View>
                 )}
@@ -2271,36 +2373,62 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* PESTAÑA 2: OFERTA, DIRECTORIO DE NIÑERAS Y CHAT INTERNO SOPORTE */}
+            {/* PESTAÑA 2: OFERTA, SCREENING MANUAL Y DIRECTORIO DE NIÑERAS (#30 FASES 1–2 + #34) */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
-                {/* KPIs DE SALUD DE OFERTA */}
+                {/* KPIs DE SCREENING Y OFERTA */}
                 <View style={styles.supplyKpiRow}>
                   <TouchableOpacity
                     style={[
                       styles.supplyKpiCard,
-                      styles.supplyKpiOperational,
-                      sitterStatusFilter === "operational" &&
+                      styles.supplyKpiPendingReview,
+                      sitterStatusFilter === "pending_review" &&
                         styles.supplyKpiSelected,
                     ]}
                     onPress={() =>
                       setSitterStatusFilter((prev) =>
-                        prev === "operational" ? "all" : "operational",
+                        prev === "pending_review" ? "all" : "pending_review",
                       )
                     }
                     activeOpacity={0.82}
                   >
-                    <Text style={styles.supplyKpiLabel}>Operativas</Text>
+                    <Text style={styles.supplyKpiLabel}>Por aprobar</Text>
+                    <Text
+                      style={[
+                        styles.supplyKpiValue,
+                        { color: COLORS.brandIndigo },
+                      ]}
+                    >
+                      {pendingReviewSitters.length}
+                    </Text>
+                    <Text style={styles.supplyKpiMicro}>Cola screening</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.supplyKpiCard,
+                      styles.supplyKpiOperational,
+                      sitterStatusFilter === "approved" &&
+                        styles.supplyKpiSelected,
+                    ]}
+                    onPress={() =>
+                      setSitterStatusFilter((prev) =>
+                        prev === "approved" ? "all" : "approved",
+                      )
+                    }
+                    activeOpacity={0.82}
+                  >
+                    <Text style={styles.supplyKpiLabel}>Verificadas</Text>
                     <Text
                       style={[
                         styles.supplyKpiValue,
                         { color: COLORS.statusSuccess },
                       ]}
                     >
-                      {operationalSitters.length}
+                      {approvedActiveSitters.length}
                     </Text>
                     <Text style={styles.supplyKpiMicro}>
-                      Listas para turnos
+                      Activas ({approvedAllSitters.length} tot.)
                     </Text>
                   </TouchableOpacity>
 
@@ -2325,32 +2453,9 @@ export default function AdminDashboardScreen() {
                         { color: COLORS.brandPeachDark },
                       ]}
                     >
-                      {incompleteSitters.length}
+                      {incompleteOrChangesSitters.length}
                     </Text>
-                    <Text style={styles.supplyKpiMicro}>Faltan datos</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.supplyKpiCard,
-                      styles.supplyKpiTotal,
-                      sitterStatusFilter === "all" && styles.supplyKpiSelected,
-                    ]}
-                    onPress={() => setSitterStatusFilter("all")}
-                    activeOpacity={0.82}
-                  >
-                    <Text style={styles.supplyKpiLabel}>Activación</Text>
-                    <Text
-                      style={[
-                        styles.supplyKpiValue,
-                        { color: COLORS.brandIndigo },
-                      ]}
-                    >
-                      {activationRate}%
-                    </Text>
-                    <Text style={styles.supplyKpiMicro}>
-                      Total: {scopedSitters.length}
-                    </Text>
+                    <Text style={styles.supplyKpiMicro}>Faltan ajustes</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -2377,7 +2482,7 @@ export default function AdminDashboardScreen() {
                   </TouchableOpacity>
                 )}
 
-                {/* MAPA DE COBERTURA POR COMUNA Y HORARIO */}
+                {/* MAPA DE COBERTURA POR COMUNA Y HORARIO (SOLO VERIFICADAS ACTIVAS) */}
                 <View style={styles.coverageCard}>
                   <View style={styles.inlineHeaderRow}>
                     <MapPin
@@ -2386,7 +2491,7 @@ export default function AdminDashboardScreen() {
                       strokeWidth={2}
                     />
                     <Text style={styles.coverageTitle}>
-                      Cobertura operativa por comuna
+                      Cobertura verificada activa por comuna
                     </Text>
                   </View>
                   <View style={styles.coverageChipsRow}>
@@ -2405,7 +2510,7 @@ export default function AdminDashboardScreen() {
                             styles.coverageChipTextActive,
                         ]}
                       >
-                        Todas ({operationalSitters.length})
+                        Todas ({approvedActiveSitters.length})
                       </Text>
                     </TouchableOpacity>
 
@@ -2446,7 +2551,7 @@ export default function AdminDashboardScreen() {
                       strokeWidth={2}
                     />
                     <Text style={styles.coverageTitle}>
-                      Bloques y fines de semana (operativas)
+                      Bloques y fines de semana (verificadas activas)
                     </Text>
                   </View>
                   <View style={styles.coverageChipsRow}>
@@ -2519,32 +2624,43 @@ export default function AdminDashboardScreen() {
                         {
                           key: "all",
                           label: `Todas (${scopedSitters.length})`,
+                          highlight: false,
                         },
                         {
-                          key: "operational",
-                          label: `Operativas (${operationalSitters.length})`,
+                          key: "pending_review",
+                          label: `Por aprobar (${pendingReviewSitters.length})`,
+                          highlight: pendingReviewSitters.length > 0,
+                        },
+                        {
+                          key: "needs_recheck",
+                          label: `Re-chequear (${needsRecheckSitters.length})`,
+                          highlight: needsRecheckSitters.length > 0,
+                        },
+                        {
+                          key: "approved",
+                          label: `Verificadas (${approvedAllSitters.length})`,
+                          highlight: false,
                         },
                         {
                           key: "incomplete",
-                          label: `Incompletas (${incompleteSitters.length})`,
+                          label: `Incompletas (${incompleteOrChangesSitters.length})`,
+                          highlight: false,
                         },
                         {
                           key: "unread_support",
                           label: `Sin leer (${sittersWithUnreadSupport.length})`,
+                          highlight: sittersWithUnreadSupport.length > 0,
                         },
                       ] as const
                     ).map((opt) => {
                       const active = sitterStatusFilter === opt.key;
-                      const highlightUnread =
-                        opt.key === "unread_support" &&
-                        sittersWithUnreadSupport.length > 0 &&
-                        !active;
+                      const highlightAlert = opt.highlight && !active;
                       return (
                         <TouchableOpacity
                           key={opt.key}
                           style={[
                             styles.filterPill,
-                            highlightUnread && styles.filterPillAlert,
+                            highlightAlert && styles.filterPillAlert,
                             active && styles.filterPillActive,
                           ]}
                           onPress={() => setSitterStatusFilter(opt.key)}
@@ -2552,7 +2668,7 @@ export default function AdminDashboardScreen() {
                           <Text
                             style={[
                               styles.filterPillText,
-                              highlightUnread && styles.filterPillTextAlert,
+                              highlightAlert && styles.filterPillTextAlert,
                               active && styles.filterPillTextActive,
                             ]}
                           >
@@ -2576,20 +2692,34 @@ export default function AdminDashboardScreen() {
                   </View>
                 ) : (
                   filteredSitters.map((sitter) => {
-                    const rescueMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde MiBabysitter.cl 😊 Vimos que ya creaste tu cuenta, pero aún te falta completar: ${sitter.missingFields.join(", ")} en tu perfil para aparecer a las familias. ¿Te ayudamos a dejarlo listo?`;
+                    const rescueMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde MiBabysitter.cl 😊 Vimos que ya creaste tu cuenta, pero aún te falta completar: ${sitter.missingFields.join(", ")} en tu perfil para pasar a revisión. ¿Te ayudamos a dejarlo listo?`;
                     const checkMessage = `¡Hola ${sitter.displayFirstName}! Te escribimos desde Soporte MiBabysitter.cl 😊 Queríamos saludarte y confirmar si tus comunas y horarios en la app siguen al día para recibir solicitudes.`;
                     const supportInfo = supportSummaryMap[sitter.id];
                     const supportUnread = supportInfo?.unread_count || 0;
                     const bankAcc = payoutAccountsMap[sitter.id];
+                    const screeningRec = screeningRecordsMap[sitter.id] || null;
+                    const statusBadge = getVerificationStatusBadge(
+                      sitter.verificationStatus,
+                      sitter.isActive,
+                    );
+                    const checksDone = screeningRec
+                      ? [
+                          screeningRec.identity_checked,
+                          screeningRec.inhabilidades_checked,
+                          screeningRec.interview_done,
+                          screeningRec.profile_quality_ok,
+                        ].filter(Boolean).length
+                      : 0;
+                    const inhabLabel = formatVerificationMonthYear(
+                      screeningRec?.inhabilidades_checked_at,
+                    );
 
                     return (
                       <View
                         key={sitter.id}
                         style={[
                           styles.sitterCard,
-                          sitter.isOperational
-                            ? styles.sitterCardOperational
-                            : styles.sitterCardIncomplete,
+                          { borderLeftColor: statusBadge.accent },
                         ]}
                       >
                         <View style={styles.sitterHeaderRow}>
@@ -2602,6 +2732,13 @@ export default function AdminDashboardScreen() {
                                 <View style={styles.adminTagPill}>
                                   <Text style={styles.adminTagText}>
                                     Test / Admin
+                                  </Text>
+                                </View>
+                              )}
+                              {sitter.needsRecheck && (
+                                <View style={styles.recheckMiniPill}>
+                                  <Text style={styles.recheckMiniText}>
+                                    Re-chequear
                                   </Text>
                                 </View>
                               )}
@@ -2640,27 +2777,39 @@ export default function AdminDashboardScreen() {
                           <View
                             style={[
                               styles.statusPill,
-                              sitter.isOperational
-                                ? styles.sitterStatusOk
-                                : styles.sitterStatusWarn,
+                              {
+                                backgroundColor: statusBadge.bg,
+                                borderColor: statusBadge.border,
+                              },
                             ]}
                           >
                             <Text
                               style={[
                                 styles.statusPillText,
-                                sitter.isOperational
-                                  ? { color: COLORS.statusSuccess }
-                                  : { color: COLORS.brandPeachDark },
+                                { color: statusBadge.text },
                               ]}
                             >
-                              {sitter.isOperational
-                                ? "Operativa"
-                                : "Incompleta"}
+                              {statusBadge.label}
                             </Text>
                           </View>
                         </View>
 
                         <View style={styles.sitterDetailsBox}>
+                          <Text style={styles.sitterDetailLine}>
+                            <Text style={styles.boldText}>Screening: </Text>
+                            <Text
+                              style={{
+                                fontFamily: FONTS.semiBold,
+                                color:
+                                  checksDone === 4
+                                    ? COLORS.statusSuccess
+                                    : COLORS.brandIndigo,
+                              }}
+                            >
+                              {checksDone}/4 controles
+                              {inhabLabel ? ` · Inhab. ${inhabLabel}` : ""}
+                            </Text>
+                          </Text>
                           <Text style={styles.sitterDetailLine}>
                             <Text style={styles.boldText}>Comunas: </Text>
                             {sitter.zones.length > 0
@@ -2705,10 +2854,22 @@ export default function AdminDashboardScreen() {
                           </Text>
                         </View>
 
-                        {!sitter.isOperational && (
+                        {sitter.reviewFeedback &&
+                          sitter.verificationStatus === "changes_requested" && (
+                            <View style={styles.missingFieldsBox}>
+                              <Text style={styles.missingFieldsTitle}>
+                                Ajuste pendiente solicitado:
+                              </Text>
+                              <Text style={styles.feedbackQuoteText}>
+                                “{sitter.reviewFeedback}”
+                              </Text>
+                            </View>
+                          )}
+
+                        {sitter.missingFields.length > 0 && (
                           <View style={styles.missingFieldsBox}>
                             <Text style={styles.missingFieldsTitle}>
-                              Pendiente para estar operativa:
+                              Campos faltantes del perfil:
                             </Text>
                             <View style={styles.missingChipsRow}>
                               {sitter.missingFields.map((field: string) => (
@@ -2761,64 +2922,89 @@ export default function AdminDashboardScreen() {
                         ) : null}
 
                         <View style={styles.sitterActionsWrap}>
+                          {/* 1 CTA PRIMARIO: SCREENING / APROBACIÓN */}
                           <TouchableOpacity
                             style={BUTTON_STYLES.primary}
-                            onPress={() => handleOpenDirectSupportChat(sitter)}
+                            onPress={() => setScreeningModalSitter(sitter)}
                             activeOpacity={0.85}
                           >
-                            <View style={styles.chatBtnContentRow}>
-                              <MessageCircle
+                            <View style={styles.btnContentRow}>
+                              <ClipboardCheck
                                 size={15}
                                 color={COLORS.textInverse}
                                 strokeWidth={2}
                               />
                               <Text style={BUTTON_STYLES.primaryText}>
-                                Chat interno (Soporte)
+                                {sitter.verificationStatus === "pending_review"
+                                  ? "Revisar y aprobar"
+                                  : sitter.needsRecheck
+                                    ? "Revisar cambios"
+                                    : "Screening y estado"}
                               </Text>
-                              {supportUnread > 0 && (
-                                <View style={styles.adminUnreadPill}>
-                                  <Text style={styles.adminUnreadPillText}>
-                                    {supportUnread}{" "}
-                                    {supportUnread === 1 ? "nuevo" : "nuevos"}
-                                  </Text>
-                                </View>
-                              )}
                             </View>
                           </TouchableOpacity>
 
-                          {sitter.hasValidPhone ? (
+                          <View style={styles.twoColRow}>
                             <TouchableOpacity
-                              style={BUTTON_STYLES.secondary}
+                              style={[BUTTON_STYLES.secondary, { flex: 1 }]}
                               onPress={() =>
-                                openWhatsApp(
-                                  sitter.phone,
-                                  sitter.isOperational
-                                    ? checkMessage
-                                    : rescueMessage,
-                                )
+                                handleOpenDirectSupportChat(sitter)
                               }
                               activeOpacity={0.8}
                             >
-                              <View style={styles.btnContentRow}>
-                                <Phone
+                              <View style={styles.chatBtnContentRow}>
+                                <MessageCircle
                                   size={14}
-                                  color={COLORS.brandSage}
+                                  color={COLORS.brandIndigo}
                                   strokeWidth={2}
                                 />
                                 <Text style={BUTTON_STYLES.secondaryText}>
-                                  {sitter.isOperational
-                                    ? "WhatsApp de coordinación"
-                                    : "WhatsApp · Ayudar a completar perfil"}
+                                  Soporte
                                 </Text>
+                                {supportUnread > 0 && (
+                                  <View style={styles.adminUnreadPill}>
+                                    <Text style={styles.adminUnreadPillText}>
+                                      {supportUnread}
+                                    </Text>
+                                  </View>
+                                )}
                               </View>
                             </TouchableOpacity>
-                          ) : (
-                            <View style={styles.actionBtnDisabled}>
-                              <Text style={styles.actionBtnTextDisabled}>
-                                Sin WhatsApp registrado todavía
-                              </Text>
-                            </View>
-                          )}
+
+                            {sitter.hasValidPhone ? (
+                              <TouchableOpacity
+                                style={[BUTTON_STYLES.secondary, { flex: 1 }]}
+                                onPress={() =>
+                                  openWhatsApp(
+                                    sitter.phone,
+                                    sitter.isProfileComplete
+                                      ? checkMessage
+                                      : rescueMessage,
+                                  )
+                                }
+                                activeOpacity={0.8}
+                              >
+                                <View style={styles.btnContentRow}>
+                                  <Phone
+                                    size={14}
+                                    color={COLORS.brandSage}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.secondaryText}>
+                                    WhatsApp
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                            ) : (
+                              <View
+                                style={[styles.actionBtnDisabled, { flex: 1 }]}
+                              >
+                                <Text style={styles.actionBtnTextDisabled}>
+                                  Sin WhatsApp
+                                </Text>
+                              </View>
+                            )}
+                          </View>
                         </View>
                       </View>
                     );
@@ -2844,7 +3030,6 @@ export default function AdminDashboardScreen() {
                     </Text>
                   </View>
 
-                  {/* KPI INTERACTIVO: ESCROW ACTIVO (#27) */}
                   <TouchableOpacity
                     activeOpacity={0.82}
                     onPress={() => setShowEscrowDetail((prev) => !prev)}
@@ -2950,7 +3135,6 @@ export default function AdminDashboardScreen() {
                   </View>
                 </View>
 
-                {/* SECCIÓN DESPLEGABLE: DETALLE DE FONDOS EN ESCROW (#27) */}
                 {showEscrowDetail && (
                   <View style={styles.escrowSectionContainer}>
                     <View style={styles.escrowSectionHeader}>
@@ -3281,7 +3465,6 @@ export default function AdminDashboardScreen() {
                             : ""}
                         </Text>
 
-                        {/* FICHA BANCARIA COPIABLE O ALERTA DE CUENTA FALTANTE */}
                         {bankAcc ? (
                           <View style={styles.bankBox}>
                             <View style={styles.bankTitleRow}>
@@ -3568,7 +3751,6 @@ export default function AdminDashboardScreen() {
                   })
                 )}
 
-                {/* REGISTRO AUDITABLE DE LIQUIDACIONES YA TRANSFERIDAS (#17 FASE 1) */}
                 {paidOutRequests.length > 0 && (
                   <View style={{ marginTop: 8 }}>
                     <TouchableOpacity
@@ -3660,6 +3842,20 @@ export default function AdminDashboardScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* MODAL DE SCREENING MANUAL Y APROBACIÓN (ÍTEM #30 FASE 2) */}
+      <BabysitterScreeningModal
+        visible={Boolean(screeningModalSitter)}
+        onClose={() => setScreeningModalSitter(null)}
+        adminUserId={adminUserId}
+        sitter={screeningModalSitter}
+        initialRecord={
+          screeningModalSitter
+            ? screeningRecordsMap[screeningModalSitter.id] || null
+            : null
+        }
+        onUpdated={fetchAdminData}
+      />
 
       {/* MODAL DE CHAT DIRECTO DE SOPORTE CON NIÑERAS (ÍTEM #34 FASE 3) */}
       <DirectSupportChatModal
@@ -3863,7 +4059,6 @@ export default function AdminDashboardScreen() {
                 )}
               </ScrollView>
 
-              {/* ESTADO DE LECTURA POR ACTOR + INDICADOR ESCRIBIENDO */}
               <View style={styles.readReceiptsStatusBar}>
                 <Text
                   style={[
@@ -3899,7 +4094,6 @@ export default function AdminDashboardScreen() {
                 </View>
               )}
 
-              {/* PLANTILLAS CONCIERGE EDITABLES EN 1 CLIC */}
               <View style={styles.conciergeBar}>
                 <ScrollView
                   horizontal
@@ -4277,7 +4471,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
 
-  // DIRECTORIO DE NIÑERAS (#30 + #34)
+  // DIRECTORIO DE NIÑERAS Y SCREENING (#30 + #34)
   supplyKpiRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -4292,6 +4486,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     ...SHADOWS.subtle,
   },
+  supplyKpiPendingReview: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderColor: COLORS.brandIndigoBorder,
+  },
   supplyKpiOperational: {
     backgroundColor: COLORS.brandSageSoft,
     borderColor: COLORS.brandSageBorder,
@@ -4299,10 +4497,6 @@ const styles = StyleSheet.create({
   supplyKpiIncomplete: {
     backgroundColor: COLORS.brandPeachSoft,
     borderColor: COLORS.brandPeachBorder,
-  },
-  supplyKpiTotal: {
-    backgroundColor: COLORS.brandIndigoSoft,
-    borderColor: COLORS.brandIndigoBorder,
   },
   supplyKpiSelected: {
     borderColor: COLORS.brandIndigo,
@@ -4453,8 +4647,8 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderSubtle,
   },
   filterPillAlert: {
-    backgroundColor: COLORS.statusDangerSoft,
-    borderColor: COLORS.statusDangerBorder,
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeach,
   },
   filterPillActive: {
     backgroundColor: COLORS.brandIndigo,
@@ -4466,7 +4660,7 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   filterPillTextAlert: {
-    color: COLORS.statusDanger,
+    color: COLORS.brandPeachDark,
     fontFamily: FONTS.bold,
   },
   filterPillTextActive: {
@@ -4481,12 +4675,6 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderSubtle,
     borderLeftWidth: 4,
     ...SHADOWS.card,
-  },
-  sitterCardOperational: {
-    borderLeftColor: COLORS.brandSage,
-  },
-  sitterCardIncomplete: {
-    borderLeftColor: COLORS.brandPeach,
   },
   sitterHeaderRow: {
     flexDirection: "row",
@@ -4519,6 +4707,19 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: COLORS.textSecondary,
   },
+  recheckMiniPill: {
+    backgroundColor: COLORS.statusWarnSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusWarnBorder,
+    paddingVertical: 2,
+    paddingHorizontal: 7,
+    borderRadius: RADII.pill,
+  },
+  recheckMiniText: {
+    fontFamily: FONTS.bold,
+    fontSize: 10,
+    color: COLORS.statusWarn,
+  },
   sitterMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -4534,14 +4735,6 @@ const styles = StyleSheet.create({
   sitterMetaDot: {
     color: COLORS.textMuted,
     fontSize: 12,
-  },
-  sitterStatusOk: {
-    backgroundColor: COLORS.brandSageSoft,
-    borderColor: COLORS.brandSageBorder,
-  },
-  sitterStatusWarn: {
-    backgroundColor: COLORS.brandPeachSoft,
-    borderColor: COLORS.brandPeachBorder,
   },
   sitterDetailsBox: {
     backgroundColor: COLORS.bgCanvas,
@@ -4570,7 +4763,13 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 12,
     color: COLORS.brandPeachDark,
-    marginBottom: 6,
+    marginBottom: 5,
+  },
+  feedbackQuoteText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+    lineHeight: 18,
   },
   missingChipsRow: {
     flexDirection: "row",
@@ -4629,7 +4828,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  // TESORERÍA Y ESCROW (#27 + #17)
+  // TESORERÍA Y ESCROW
   financeGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -5091,7 +5290,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
 
-  // CHAT OPERATIVO ADMIN (3 ACTORES + CONCIERGE + RECIBOS)
+  // CHAT OPERATIVO ADMIN
   modalOverlay: {
     flex: 1,
     backgroundColor: COLORS.overlay,

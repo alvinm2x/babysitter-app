@@ -1,5 +1,6 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
+import BabysitterVerificationCard from "@/components/BabysitterVerificationCard";
 import BrandLogo from "@/components/BrandLogo";
 import DirectSupportChatModal from "@/components/DirectSupportChatModal";
 import PayoutAccountForm from "@/components/PayoutAccountForm";
@@ -24,6 +25,11 @@ import {
   isOvernightTimeRange,
   resolveJobWindowDates,
 } from "@/utils/timeUtils";
+import {
+  VerificationStatus,
+  normalizeVerificationStatus,
+  validateBioNoContactInfo,
+} from "@/utils/verificationUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   AlertTriangle,
@@ -50,7 +56,7 @@ import {
   Unlock,
   Users,
   Wallet,
-  X
+  X,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -279,7 +285,6 @@ export default function BabysitterHomeScreen() {
   const handledOpenChatIdRef = useRef<string | null>(null);
   const handledSupportChatParamRef = useRef<boolean>(false);
 
-  // Refs para Chat 2.0 (badges en vivo + typing broadcast)
   const currentUserIdRef = useRef<string | null>(null);
   const activeRequestIdsRef = useRef<string[]>([]);
   const isChatOpenRef = useRef<boolean>(false);
@@ -295,6 +300,14 @@ export default function BabysitterHomeScreen() {
 
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [currentUserEmail, setCurrentUserEmail] = useState<string>("");
+
+  // ESTADOS DE SCREENING Y VERIFICACIÓN (#30 FASE 2)
+  const [verificationStatus, setVerificationStatus] =
+    useState<VerificationStatus>("incomplete");
+  const [isActiveProfile, setIsActiveProfile] = useState<boolean>(true);
+  const [reviewFeedback, setReviewFeedback] = useState<string | null>(null);
+  const [needsRecheck, setNeedsRecheck] = useState<boolean>(false);
+  const [togglingActive, setTogglingActive] = useState<boolean>(false);
 
   // DATOS BANCARIOS PRIVADOS Y T&C (#17 FASE 1)
   const [payoutAccount, setPayoutAccount] = useState<PayoutAccountData | null>(
@@ -383,12 +396,24 @@ export default function BabysitterHomeScreen() {
     null,
   );
 
+  const bioValidation = validateBioNoContactInfo(bio);
+
   const toggleBreakdown = (id: string) => {
     setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const toggleApproxMap = (id: string) => {
     setExpandedApproxMapIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const notifyOperationsPendingReview = async (babysitterId: string) => {
+    try {
+      await supabase.functions.invoke("notify-babysitter-verification", {
+        body: { type: "pending_review", babysitterId },
+      });
+    } catch (err) {
+      console.error("No se pudo avisar a operaciones (pending_review):", err);
+    }
   };
 
   const loadPayoutAccount = async (explicitUserId?: string) => {
@@ -808,6 +833,7 @@ export default function BabysitterHomeScreen() {
     let notifSubscription: any = null;
     let bgMsgSubscription: any = null;
     let supportThreadSub: any = null;
+    let profileSubscription: any = null;
 
     const initDataAndRealtime = async () => {
       const {
@@ -855,6 +881,7 @@ export default function BabysitterHomeScreen() {
         supabase.removeChannel(
           supabase.channel("babysitter_realtime_support_thread"),
         );
+        supabase.removeChannel(supabase.channel("babysitter_realtime_profile"));
 
         reqSubscription = supabase
           .channel("babysitter_realtime_requests")
@@ -888,7 +915,30 @@ export default function BabysitterHomeScreen() {
           )
           .subscribe();
 
-        // ESCUCHA EN SEGUNDO PLANO DE HILO DIRECTO DE SOPORTE (#34)
+        // ESCUCHA EN VIVO DE CAMBIOS DE VERIFICACIÓN DESDE /admin (#30 FASE 2)
+        profileSubscription = supabase
+          .channel("babysitter_realtime_profile")
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "babysitter_profiles",
+              filter: "id=eq." + user.id,
+            },
+            (payload) => {
+              const updated: any = payload.new;
+              if (!updated) return;
+              setVerificationStatus(
+                normalizeVerificationStatus(updated.verification_status),
+              );
+              setIsActiveProfile(updated.is_active !== false);
+              setReviewFeedback(updated.review_feedback || null);
+              setNeedsRecheck(Boolean(updated.needs_recheck));
+            },
+          )
+          .subscribe();
+
         supportThreadSub = supabase
           .channel("babysitter_realtime_support_thread")
           .on(
@@ -907,7 +957,6 @@ export default function BabysitterHomeScreen() {
           )
           .subscribe();
 
-        // ESCUCHA EN SEGUNDO PLANO DE MENSAJES PARA BADGES EN VIVO (#24 + #34 BLINDADO)
         bgMsgSubscription = supabase
           .channel("babysitter_realtime_bg_msgs")
           .on(
@@ -967,6 +1016,7 @@ export default function BabysitterHomeScreen() {
       if (notifSubscription) supabase.removeChannel(notifSubscription);
       if (bgMsgSubscription) supabase.removeChannel(bgMsgSubscription);
       if (supportThreadSub) supabase.removeChannel(supportThreadSub);
+      if (profileSubscription) supabase.removeChannel(profileSubscription);
     };
   }, []);
 
@@ -1343,7 +1393,6 @@ export default function BabysitterHomeScreen() {
   ) => {
     setUpdatingId(requestId);
     try {
-      // Bloqueo de solapamiento horario antes de aceptar (#17 Fase 1)
       if (newStatus === "accepted") {
         const targetReq = requests.find((r) => r.id === requestId);
         const win = targetReq ? resolveJobWindowDates(targetReq) : null;
@@ -1543,8 +1592,47 @@ export default function BabysitterHomeScreen() {
       }
       if (data.available_days) setAvailableDays(data.available_days);
       if (data.available_shifts) setAvailableShifts(data.available_shifts);
+
+      setVerificationStatus(
+        normalizeVerificationStatus(data.verification_status),
+      );
+      setIsActiveProfile(data.is_active !== false);
+      setReviewFeedback(data.review_feedback || null);
+      setNeedsRecheck(Boolean(data.needs_recheck));
     }
     setLoadingProfile(false);
+  };
+
+  const handleToggleActiveProfile = async () => {
+    if (verificationStatus !== "approved" || togglingActive) return;
+
+    const nextActive = !isActiveProfile;
+    setTogglingActive(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const { error } = await supabase
+        .from("babysitter_profiles")
+        .update({ is_active: nextActive, updated_at: new Date() })
+        .eq("id", session.user.id);
+
+      if (error) throw error;
+
+      setIsActiveProfile(nextActive);
+      showAlert(
+        nextActive ? "Perfil disponible" : "Perfil en pausa",
+        nextActive
+          ? "Ya vuelves a aparecer visible para las familias en tus comunas y horarios."
+          : "Tu perfil quedó oculto temporalmente de nuevas búsquedas, conservando tu verificación y tus turnos confirmados.",
+      );
+    } catch (err: any) {
+      showAlert("Error", err?.message || "No se pudo actualizar tu estado.");
+    } finally {
+      setTogglingActive(false);
+    }
   };
 
   const handleQuickSavePhone = async () => {
@@ -1564,14 +1652,44 @@ export default function BabysitterHomeScreen() {
       } = await supabase.auth.getSession();
       if (!session) return;
 
-      const { error } = await supabase.from("babysitter_profiles").upsert({
-        id: session.user.id,
-        phone: quickPhoneInput.trim(),
-        updated_at: new Date(),
-      });
+      const prevStatus = verificationStatus;
+      const { data: savedRow, error } = await supabase
+        .from("babysitter_profiles")
+        .upsert({
+          id: session.user.id,
+          phone: quickPhoneInput.trim(),
+          updated_at: new Date(),
+        })
+        .select(
+          "verification_status, is_active, review_feedback, needs_recheck",
+        )
+        .maybeSingle();
       if (error) throw error;
 
       setPhone(quickPhoneInput.trim());
+
+      if (savedRow) {
+        const nextStatus = normalizeVerificationStatus(
+          savedRow.verification_status,
+        );
+        setVerificationStatus(nextStatus);
+        setIsActiveProfile(savedRow.is_active !== false);
+        setReviewFeedback(savedRow.review_feedback || null);
+        setNeedsRecheck(Boolean(savedRow.needs_recheck));
+
+        if (
+          nextStatus === "pending_review" &&
+          prevStatus !== "pending_review"
+        ) {
+          await notifyOperationsPendingReview(session.user.id);
+          showAlert(
+            "¡Perfil enviado a revisión!",
+            "Tu teléfono quedó guardado y tu perfil ya pasó a revisión del equipo (24–48h hábiles).",
+          );
+          return;
+        }
+      }
+
       showAlert(
         "¡Teléfono guardado!",
         "Tu número de WhatsApp quedó registrado para tus turnos y alertas.",
@@ -1593,6 +1711,15 @@ export default function BabysitterHomeScreen() {
       showAlert(
         "Teléfono requerido",
         "Por favor ingresa tu número de teléfono (WhatsApp) para poder coordinar tus turnos.",
+      );
+      return;
+    }
+    const bioCheck = validateBioNoContactInfo(bio);
+    if (!bioCheck.isValid) {
+      showAlert(
+        "Revisa tu biografía",
+        bioCheck.reason ||
+          "Evita incluir teléfonos, correos o redes sociales en tu biografía.",
       );
       return;
     }
@@ -1625,12 +1752,13 @@ export default function BabysitterHomeScreen() {
       return;
     }
 
+    const prevStatus = verificationStatus;
     const updates = {
       id: session.user.id,
-      first_name: firstName,
-      last_name: lastName,
+      first_name: firstName.trim(),
+      last_name: lastName.trim(),
       phone: phone.trim(),
-      bio,
+      bio: bio.trim(),
       hourly_rate: numericRate,
       experience_years: Number(experience),
       location_zone: selectedZones.join(", "),
@@ -1639,9 +1767,11 @@ export default function BabysitterHomeScreen() {
       updated_at: new Date(),
     };
 
-    const { error } = await supabase
+    const { data: savedRow, error } = await supabase
       .from("babysitter_profiles")
-      .upsert(updates);
+      .upsert(updates)
+      .select("verification_status, is_active, review_feedback, needs_recheck")
+      .maybeSingle();
     setSavingProfile(false);
 
     if (error) {
@@ -1650,10 +1780,29 @@ export default function BabysitterHomeScreen() {
         "Error",
         "Hubo un problema al guardar tu perfil. Revisa la consola.",
       );
-    } else {
-      setIsSaved(true);
-      setTimeout(() => setIsSaved(false), 2000);
+      return;
     }
+
+    if (savedRow) {
+      const nextStatus = normalizeVerificationStatus(
+        savedRow.verification_status,
+      );
+      setVerificationStatus(nextStatus);
+      setIsActiveProfile(savedRow.is_active !== false);
+      setReviewFeedback(savedRow.review_feedback || null);
+      setNeedsRecheck(Boolean(savedRow.needs_recheck));
+
+      if (nextStatus === "pending_review" && prevStatus !== "pending_review") {
+        notifyOperationsPendingReview(session.user.id);
+        showAlert(
+          "¡Perfil enviado a revisión!",
+          "Nuestro equipo revisará tus datos en las próximas 24 a 48 horas hábiles y te avisaremos por correo apenas quede verificado.",
+        );
+      }
+    }
+
+    setIsSaved(true);
+    setTimeout(() => setIsSaved(false), 2000);
   };
 
   const toggleZone = (zone: string) => {
@@ -1743,6 +1892,13 @@ export default function BabysitterHomeScreen() {
   );
   const allDaysSelected = DAYS.every((d) => availableDays.includes(d));
   const allShiftsSelected = SHIFTS.every((s) => availableShifts.includes(s));
+
+  const saveProfileCtaLabel =
+    verificationStatus === "changes_requested"
+      ? "Guardar y reenviar a revisión"
+      : verificationStatus === "incomplete"
+        ? "Guardar y enviar a revisión"
+        : "Guardar perfil y disponibilidad";
 
   const getPaymentStatusBadge = (paymentStatus?: string) => {
     switch (paymentStatus) {
@@ -1916,6 +2072,21 @@ export default function BabysitterHomeScreen() {
           </View>
         </View>
 
+        {/* ESTADO DE VERIFICACIÓN, STEPPER Y PAUSA VOLUNTARIA (#30 FASE 2) */}
+        {!loadingProfile && (
+          <BabysitterVerificationCard
+            verificationStatus={verificationStatus}
+            isActive={isActiveProfile}
+            reviewFeedback={reviewFeedback}
+            needsRecheck={needsRecheck}
+            togglingActive={togglingActive}
+            isProfileTab={activeTab === "profile"}
+            onGoToProfile={() => setActiveTab("profile")}
+            onOpenSupport={() => setIsSupportChatOpen(true)}
+            onToggleActive={handleToggleActiveProfile}
+          />
+        )}
+
         {/* BANNERS DE ACTIVACIÓN JUST-IN-TIME */}
         {!loadingProfile && !hasValidPhone && (
           <View style={styles.phoneGateBanner}>
@@ -2005,7 +2176,6 @@ export default function BabysitterHomeScreen() {
 
         {activeTab === "requests" && (
           <View style={styles.contentArea}>
-            {/* BANNER DE MENSAJE DE SOPORTE SIN LEER (#34 — VISIBLE INCLUSO CON 0 TURNOS) */}
             {supportUnreadCount > 0 && (
               <TouchableOpacity
                 style={styles.supportUnreadBanner}
@@ -2054,8 +2224,9 @@ export default function BabysitterHomeScreen() {
                   No tienes solicitudes activas por ahora
                 </Text>
                 <Text style={styles.emptySub}>
-                  Mantén actualizada tu disponibilidad en “Mi Perfil” para
-                  aparecer en las búsquedas de familias.
+                  {verificationStatus === "approved"
+                    ? "Mantén actualizada tu disponibilidad en “Mi Perfil” para aparecer en las búsquedas de familias."
+                    : "Una vez que tu perfil quede verificado por nuestro equipo, recibirás aquí las solicitudes de familias."}
                 </Text>
               </View>
             ) : (
@@ -2078,10 +2249,8 @@ export default function BabysitterHomeScreen() {
                   const parentDisplayName = parentInfo.parent_name || "Familia";
                   const isAccepted = statusNormalized === "accepted";
 
-                  // CONTROL TEMPORAL DE CICLO DE VIDA (#29 FASE 1)
                   const phaseInfo = getJobPhaseInfo(req, "babysitter", nowMs);
 
-                  // PRIVACIDAD ESCALONADA (#22 & #28)
                   const exactLocationUnlocked = isLocationUnlocked(
                     req.status,
                     req.payment_status,
@@ -2294,7 +2463,6 @@ export default function BabysitterHomeScreen() {
                         </View>
                       )}
 
-                      {/* ACORDEÓN GANANCIA LÍQUIDA (SALVIA) */}
                       <TouchableOpacity
                         style={styles.breakdownToggleBtn}
                         onPress={() => toggleBreakdown(req.id)}
@@ -2515,7 +2683,6 @@ export default function BabysitterHomeScreen() {
                                 />
                               )}
 
-                              {/* BARRA DE TRASLADO RÁPIDO (SECUNDARIOS LIMPIOS) */}
                               {hasAddressOrCoords && (
                                 <View style={styles.navActionsRow}>
                                   <TouchableOpacity
@@ -2591,7 +2758,6 @@ export default function BabysitterHomeScreen() {
                             </>
                           )}
 
-                          {/* ACCIONES SECUNDARIAS CONTORNEADAS */}
                           <View style={styles.secondaryActionsRow}>
                             <TouchableOpacity
                               style={[
@@ -2754,7 +2920,6 @@ export default function BabysitterHomeScreen() {
                         {new Date(req.created_at).toLocaleDateString("es-CL")}
                       </Text>
 
-                      {/* 1 SOLO CTA PRIMARIO SÓLIDO */}
                       {!isAccepted && (
                         <View style={styles.actionColumn}>
                           <TouchableOpacity
@@ -3175,7 +3340,6 @@ export default function BabysitterHomeScreen() {
                             </View>
                           )}
 
-                          {/* COMPROBANTE DE LIQUIDACIÓN TRANSFERIDA (#17 FASE 1) */}
                           {req.payment_status === "paid_out" && (
                             <View style={styles.payoutReceiptPill}>
                               <CheckCircle2
@@ -3241,8 +3405,8 @@ export default function BabysitterHomeScreen() {
             <View style={styles.profileCard}>
               <Text style={styles.profileCardTitle}>Tu perfil profesional</Text>
               <Text style={styles.profileCardSubtitle}>
-                Esta información será visible para las familias al buscar
-                niñeras.
+                Esta información será visible para las familias una vez que tu
+                perfil esté verificado.
               </Text>
 
               {loadingProfile ? (
@@ -3283,13 +3447,34 @@ export default function BabysitterHomeScreen() {
                   />
                   <Text style={styles.label}>Sobre ti (biografía corta)</Text>
                   <TextInput
-                    style={[styles.input, styles.textArea]}
+                    style={[
+                      styles.input,
+                      styles.textArea,
+                      !bioValidation.isValid && styles.inputWarn,
+                    ]}
                     placeholder="Ej: Soy estudiante de Educación Parvularia, responsable y con experiencia..."
                     placeholderTextColor={COLORS.textMuted}
                     value={bio}
                     onChangeText={setBio}
                     multiline
                   />
+                  {!bioValidation.isValid ? (
+                    <View style={styles.bioWarnRow}>
+                      <AlertTriangle
+                        size={13}
+                        color={COLORS.statusWarn}
+                        strokeWidth={2}
+                      />
+                      <Text style={styles.bioWarnText}>
+                        {bioValidation.reason}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.bioHelperText}>
+                      Por seguridad, no incluyas teléfonos, correos ni redes
+                      sociales en tu biografía pública.
+                    </Text>
+                  )}
 
                   <Text style={styles.label}>Tarifa por hora</Text>
                   <View style={styles.currencyInputContainer}>
@@ -3476,7 +3661,7 @@ export default function BabysitterHomeScreen() {
                       </View>
                     ) : (
                       <Text style={BUTTON_STYLES.primaryText}>
-                        Guardar perfil y disponibilidad
+                        {saveProfileCtaLabel}
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -3529,7 +3714,7 @@ export default function BabysitterHomeScreen() {
                   strokeWidth={1.9}
                 />
                 <Text style={styles.termsInlineLink}>
-                  Ver Términos de Pagos, Cancelación y Privacidad (Chile)
+                  Ver Términos de Pagos, Verificación y Privacidad (Chile)
                 </Text>
               </TouchableOpacity>
 
@@ -3556,7 +3741,7 @@ export default function BabysitterHomeScreen() {
         )}
       </ScrollView>
 
-      {/* MODAL JUST-IN-TIME PARA CONFIGURAR CUENTA BANCARIA (#17 FASE 1) */}
+      {/* MODAL JUST-IN-TIME PARA CONFIGURAR CUENTA BANCARIA */}
       <Modal
         visible={showBankModal}
         transparent
@@ -3606,13 +3791,11 @@ export default function BabysitterHomeScreen() {
         </View>
       </Modal>
 
-      {/* MODAL DE TÉRMINOS, PAGOS Y PRIVACIDAD (#17 FASE 1) */}
       <TermsModal
         visible={showTermsModal}
         onClose={() => setShowTermsModal(false)}
       />
 
-      {/* MODAL CANAL DIRECTO CON SOPORTE MIBABYSITTER (#34 FASE 4) */}
       <DirectSupportChatModal
         visible={isSupportChatOpen}
         onClose={() => setIsSupportChatOpen(false)}
@@ -3631,7 +3814,6 @@ export default function BabysitterHomeScreen() {
         onThreadUpdated={fetchSupportSummary}
       />
 
-      {/* MODAL DOBLE CONFIRMACIÓN: FINALIZAR TURNO (#29 FASE 1) */}
       {confirmCompleteTarget && (
         <Modal
           visible={!!confirmCompleteTarget}
@@ -3719,7 +3901,6 @@ export default function BabysitterHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL CONFIRMACIÓN: CANCELAR TURNO ACEPTADO (#29 FASE 1) */}
       {confirmCancelTarget && (
         <Modal
           visible={!!confirmCancelTarget}
@@ -3789,7 +3970,6 @@ export default function BabysitterHomeScreen() {
         </Modal>
       )}
 
-      {/* NOTIFICACIONES ACCIONABLES (SOLICITUDES + CHAT DIRECTO DE SOPORTE #34) */}
       {showNotifications && (
         <Modal
           visible={showNotifications}
@@ -3833,12 +4013,16 @@ export default function BabysitterHomeScreen() {
                   </Text>
                 ) : (
                   notifications.map((notif) => {
-                    const isDirectSupportNotif = String(
-                      notif.title || "",
-                    ).includes("Mensaje directo de Soporte");
-                    const isPayoutNotif = String(notif.title || "").includes(
+                    const titleStr = String(notif.title || "");
+                    const isDirectSupportNotif = titleStr.includes(
+                      "Mensaje directo de Soporte",
+                    );
+                    const isPayoutNotif = titleStr.includes(
                       "Transferencia realizada",
                     );
+                    const isVerificationNotif =
+                      titleStr.includes("Ajuste solicitado") ||
+                      titleStr.includes("perfil fue verificado");
                     return (
                       <TouchableOpacity
                         key={notif.id}
@@ -3854,6 +4038,9 @@ export default function BabysitterHomeScreen() {
                           } else if (isPayoutNotif) {
                             setActiveTab("history");
                             fetchRequests();
+                          } else if (isVerificationNotif) {
+                            setActiveTab("profile");
+                            loadProfile();
                           } else {
                             setActiveTab("requests");
                           }
@@ -3874,7 +4061,9 @@ export default function BabysitterHomeScreen() {
                             ? "Abrir chat con Soporte"
                             : isPayoutNotif
                               ? "Ver historial"
-                              : "Ver solicitud"}
+                              : isVerificationNotif
+                                ? "Ver mi perfil"
+                                : "Ver solicitud"}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -3886,7 +4075,6 @@ export default function BabysitterHomeScreen() {
         </Modal>
       )}
 
-      {/* CHAT CON IDENTIDAD VISIBLE DE LA FAMILIA Y SOPORTE INSTITUCIONAL */}
       {isChatOpen && (
         <Modal
           visible={isChatOpen}
@@ -4111,7 +4299,6 @@ const styles = StyleSheet.create({
     gap: 7,
   },
 
-  // CABECERA
   headerContainer: {
     flexDirection: "row",
     width: "100%",
@@ -4191,7 +4378,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
 
-  // TABS PEGAJOSAS
   stickyTabsWrapper: {
     width: "100%",
     alignItems: "center",
@@ -4234,7 +4420,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
-  // BANNERS JIT (WHATSAPP, BANCO, SOPORTE)
   phoneGateBanner: {
     width: "100%",
     maxWidth: 520,
@@ -4373,7 +4558,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
 
-  // EMPTY STATE
   emptyState: {
     width: "100%",
     alignItems: "center",
@@ -4399,7 +4583,6 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
 
-  // TARJETAS DE SOLICITUDES E HISTORIAL
   listContainer: {
     width: "100%",
     marginBottom: 24,
@@ -4549,7 +4732,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
 
-  // PRIVACIDAD & MAPA APROXIMADO
   privacyLockBanner: {
     backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
@@ -4591,7 +4773,6 @@ const styles = StyleSheet.create({
     color: COLORS.brandIndigo,
   },
 
-  // DESGLOSE FINANCIERO (SALVIA)
   breakdownToggleBtn: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -4703,7 +4884,6 @@ const styles = StyleSheet.create({
     textDecorationLine: "underline",
   },
 
-  // TURNO CONFIRMADO Y DATOS DE FAMILIA
   acceptedBanner: {
     backgroundColor: COLORS.brandSageSoft,
     borderWidth: 1,
@@ -4794,7 +4974,6 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
 
-  // BARRA DE TRASLADO (MAPS / WAZE / COPIAR)
   navActionsRow: {
     flexDirection: "row",
     gap: 8,
@@ -4923,7 +5102,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
 
-  // HISTORIAL
   sectionHeaderBlock: {
     width: "100%",
     marginBottom: 14,
@@ -4986,7 +5164,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  // PERFIL
   profileCard: {
     width: "100%",
     backgroundColor: COLORS.bgSurface,
@@ -5029,9 +5206,35 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgCanvas,
     marginBottom: 15,
   },
+  inputWarn: {
+    borderColor: COLORS.statusWarn,
+    backgroundColor: COLORS.statusWarnSoft,
+  },
   textArea: {
     height: 96,
     textAlignVertical: "top",
+  },
+  bioWarnRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    marginTop: -10,
+    marginBottom: 14,
+  },
+  bioWarnText: {
+    flex: 1,
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.statusWarn,
+    lineHeight: 17,
+  },
+  bioHelperText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginTop: -10,
+    marginBottom: 14,
+    lineHeight: 16,
   },
   currencyInputContainer: {
     flexDirection: "row",
@@ -5147,7 +5350,6 @@ const styles = StyleSheet.create({
     gap: 6,
   },
 
-  // MODALES
   modalOverlay: {
     flex: 1,
     backgroundColor: COLORS.overlay,
@@ -5288,7 +5490,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
 
-  // NOTIFICACIONES
   notificationsModal: {
     backgroundColor: COLORS.bgSurface,
     borderRadius: RADII.lg,
@@ -5361,7 +5562,6 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
 
-  // CHAT 2.0 EN RUTA C
   chatModalContent: {
     backgroundColor: COLORS.bgSurface,
     borderRadius: RADII.lg,
