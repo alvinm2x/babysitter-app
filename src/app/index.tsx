@@ -136,6 +136,7 @@ export default function LoginScreen() {
 
   const navigateWithPendingRequest = (
     basePath: "/parent" | "/babysitter" | "/admin",
+    useReplace = false,
   ) => {
     const storedReqId = consumeSessionValue(PENDING_REQUEST_STORAGE_KEY);
     const storedOpenChatId = consumeSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY);
@@ -150,8 +151,16 @@ export default function LoginScreen() {
     const pendingSupportFlag =
       (paramSupportChat ? String(paramSupportChat) : null) || storedSupportFlag;
 
+    const goTo = (target: string) => {
+      if (useReplace) {
+        router.replace(target as any);
+      } else {
+        router.push(target as any);
+      }
+    };
+
     if (basePath === "/admin") {
-      router.replace(basePath as any);
+      goTo(basePath);
       return;
     }
 
@@ -171,9 +180,9 @@ export default function LoginScreen() {
     }
 
     if (queryParts.length > 0) {
-      router.replace(`${basePath}?${queryParts.join("&")}` as any);
+      goTo(`${basePath}?${queryParts.join("&")}`);
     } else {
-      router.replace(basePath as any);
+      goTo(basePath);
     }
   };
 
@@ -210,6 +219,7 @@ export default function LoginScreen() {
   const createProfileAndNavigate = async (
     user: any,
     chosenRole: "parent" | "babysitter",
+    preferPush = true,
   ) => {
     const fullName =
       user.user_metadata?.full_name ||
@@ -232,13 +242,13 @@ export default function LoginScreen() {
     await ensureSubProfileForRole(user, chosenRole);
 
     if (chosenRole === "parent") {
-      navigateWithPendingRequest("/parent");
+      navigateWithPendingRequest("/parent", !preferPush);
     } else {
-      navigateWithPendingRequest("/babysitter");
+      navigateWithPendingRequest("/babysitter", !preferPush);
     }
   };
 
-  const routeAuthenticatedUser = async (user: any) => {
+  const routeAuthenticatedUser = async (user: any, preferPush = true) => {
     if (!user || isRoutingRef.current) return;
     isRoutingRef.current = true;
 
@@ -263,26 +273,26 @@ export default function LoginScreen() {
       if (profile?.role === "babysitter") {
         consumePendingGoogleRole();
         await ensureSubProfileForRole(user, "babysitter");
-        navigateWithPendingRequest("/babysitter");
+        navigateWithPendingRequest("/babysitter", !preferPush);
         return;
       }
 
       if (profile?.role === "parent") {
         consumePendingGoogleRole();
         await ensureSubProfileForRole(user, "parent");
-        navigateWithPendingRequest("/parent");
+        navigateWithPendingRequest("/parent", !preferPush);
         return;
       }
 
       const preselectedRole = consumePendingGoogleRole();
       if (preselectedRole) {
-        await createProfileAndNavigate(user, preselectedRole);
+        await createProfileAndNavigate(user, preselectedRole, preferPush);
         return;
       }
 
       const metadataRole = user.user_metadata?.role;
       if (metadataRole === "parent" || metadataRole === "babysitter") {
-        await createProfileAndNavigate(user, metadataRole);
+        await createProfileAndNavigate(user, metadataRole, preferPush);
         return;
       }
 
@@ -366,7 +376,7 @@ export default function LoginScreen() {
               }
 
               if (data?.user) {
-                await routeAuthenticatedUser(data.user);
+                await routeAuthenticatedUser(data.user, true);
                 return;
               }
             } catch (err: any) {
@@ -386,7 +396,7 @@ export default function LoginScreen() {
         data: { session },
       } = await supabase.auth.getSession();
       if (session?.user) {
-        await routeAuthenticatedUser(session.user);
+        await routeAuthenticatedUser(session.user, false);
       } else {
         setCheckingSession(false);
       }
@@ -401,7 +411,7 @@ export default function LoginScreen() {
           return;
         }
         if (event === "SIGNED_IN" && session?.user) {
-          routeAuthenticatedUser(session.user);
+          routeAuthenticatedUser(session.user, true);
         }
         if (event === "SIGNED_OUT") {
           setIsAdminTester(false);
@@ -447,7 +457,7 @@ export default function LoginScreen() {
         translateLoginError(error.message),
       );
     } else if (data.user) {
-      await routeAuthenticatedUser(data.user);
+      await routeAuthenticatedUser(data.user, true);
     }
   };
 
@@ -475,7 +485,7 @@ export default function LoginScreen() {
 
       const verifiedUser = data?.user || data?.session?.user;
       if (verifiedUser) {
-        await routeAuthenticatedUser(verifiedUser);
+        await routeAuthenticatedUser(verifiedUser, true);
       } else if (password) {
         await handleLogin();
       }
@@ -514,7 +524,7 @@ export default function LoginScreen() {
     setSavingRole(true);
 
     try {
-      await createProfileAndNavigate(pendingGoogleUser, chosenRole);
+      await createProfileAndNavigate(pendingGoogleUser, chosenRole, true);
     } catch (err: any) {
       showAlert("Error al configurar perfil", err.message);
     } finally {
@@ -655,7 +665,7 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={[BUTTON_STYLES.primary, styles.adminPrimaryBtn]}
-              onPress={() => navigateWithPendingRequest("/admin")}
+              onPress={() => navigateWithPendingRequest("/admin", false)}
               activeOpacity={0.85}
             >
               <View style={styles.btnContentRow}>
@@ -672,7 +682,7 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={[BUTTON_STYLES.secondary, styles.adminSecondaryBtn]}
-              onPress={() => navigateWithPendingRequest("/parent")}
+              onPress={() => navigateWithPendingRequest("/parent", false)}
               activeOpacity={0.85}
             >
               <View style={styles.adminSecondaryInner}>
@@ -692,7 +702,7 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={[BUTTON_STYLES.secondary, styles.adminSecondaryBtn]}
-              onPress={() => navigateWithPendingRequest("/babysitter")}
+              onPress={() => navigateWithPendingRequest("/babysitter", false)}
               activeOpacity={0.85}
             >
               <View style={styles.adminSecondaryInner}>
