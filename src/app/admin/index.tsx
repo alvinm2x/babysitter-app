@@ -5,7 +5,9 @@ import BrandLogo from "@/components/BrandLogo";
 import DirectSupportChatModal, {
   SupportChatTarget,
 } from "@/components/DirectSupportChatModal";
+import SitterAvatar from "@/components/SitterAvatar";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
+import { getSignedAvatarUrlsBatch } from "@/utils/avatarUtils";
 import {
   PayoutAccountData,
   buildPayoutClipboardText,
@@ -30,6 +32,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bell,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -224,6 +227,9 @@ const evaluateBabysitterReadiness = (sitterRow: any, masterRow?: any) => {
 
   return {
     id: String(sitterRow?.id || masterRow?.id || ""),
+    firstName,
+    lastName,
+    avatarPath: sitterRow?.avatar_path || null,
     displayName,
     displayFirstName,
     phone,
@@ -524,6 +530,9 @@ export default function AdminDashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState<any[]>([]);
   const [babysittersDirectory, setBabysittersDirectory] = useState<any[]>([]);
+  const [avatarSignedUrlsMap, setAvatarSignedUrlsMap] = useState<
+    Record<string, string>
+  >({});
   const [screeningRecordsMap, setScreeningRecordsMap] = useState<{
     [babysitterId: string]: ScreeningRecordData;
   }>({});
@@ -1269,6 +1278,12 @@ export default function AdminDashboardScreen() {
         if (b?.id) sitterProfileMap[String(b.id)] = b;
       });
 
+      // Firma batch en 1 sola llamada para todas las fotos del directorio (#36)
+      const signedUrlsBatch = await getSignedAvatarUrlsBatch(
+        allSittersList.map((b: any) => b?.avatar_path),
+      );
+      setAvatarSignedUrlsMap(signedUrlsBatch);
+
       const sitterMasterMap: { [id: string]: any } = {};
       (sitterMasterRes.data || []).forEach((mp: any) => {
         if (mp?.id) sitterMasterMap[String(mp.id)] = mp;
@@ -1336,6 +1351,9 @@ export default function AdminDashboardScreen() {
           };
           return {
             ...evaluated,
+            avatarSignedUrl: evaluated.avatarPath
+              ? signedUrlsBatch[evaluated.avatarPath] || null
+              : null,
             activeJobsCount: stats.active,
             acceptedJobsCount: stats.accepted,
             completedJobsCount: stats.completed,
@@ -2169,6 +2187,7 @@ export default function AdminDashboardScreen() {
                   strokeWidth={2}
                 />
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.tabText,
                     activeTab === "alerts" && styles.activeTabText,
@@ -2198,6 +2217,7 @@ export default function AdminDashboardScreen() {
                   strokeWidth={2}
                 />
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.tabText,
                     activeTab === "babysitters" && styles.activeTabText,
@@ -2232,6 +2252,7 @@ export default function AdminDashboardScreen() {
                   strokeWidth={2}
                 />
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.tabText,
                     activeTab === "finance" && styles.activeTabText,
@@ -2248,7 +2269,7 @@ export default function AdminDashboardScreen() {
           <ActivityIndicator
             size="large"
             color={COLORS.brandIndigo}
-            style={{ marginVertical: 36 }}
+            style={{ marginVertical: 36, alignSelf: "center" }}
           />
         ) : (
           <View style={styles.contentArea}>
@@ -2373,7 +2394,7 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* PESTAÑA 2: OFERTA, SCREENING MANUAL Y DIRECTORIO DE NIÑERAS (#30 FASES 1–2 + #34) */}
+            {/* PESTAÑA 2: OFERTA, SCREENING MANUAL Y DIRECTORIO DE NIÑERAS (#30 FASES 1–2 + #34 + #36) */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
                 {/* KPIs DE SCREENING Y OFERTA */}
@@ -2713,6 +2734,12 @@ export default function AdminDashboardScreen() {
                     const inhabLabel = formatVerificationMonthYear(
                       screeningRec?.inhabilidades_checked_at,
                     );
+                    const hasPhoto = Boolean(sitter.avatarPath);
+                    const signedAvatarUrl = sitter.avatarPath
+                      ? avatarSignedUrlsMap[sitter.avatarPath] ||
+                        sitter.avatarSignedUrl ||
+                        null
+                      : null;
 
                     return (
                       <View
@@ -2723,6 +2750,24 @@ export default function AdminDashboardScreen() {
                         ]}
                       >
                         <View style={styles.sitterHeaderRow}>
+                          <View style={styles.sitterAvatarCol}>
+                            <SitterAvatar
+                              avatarPath={sitter.avatarPath}
+                              signedUrl={signedAvatarUrl}
+                              unlocked={true}
+                              firstName={
+                                sitter.firstName || sitter.displayFirstName
+                              }
+                              lastName={sitter.lastName}
+                              size={42}
+                              showExpandable={hasPhoto}
+                              isVerified={
+                                sitter.verificationStatus === "approved"
+                              }
+                              viewerNote="Vista interna de Operaciones. Valida que aparezca solo la niñera, con buena luz y sin niños."
+                            />
+                          </View>
+
                           <View style={{ flex: 1, paddingRight: 8 }}>
                             <View style={styles.sitterNameRow}>
                               <Text style={styles.sitterName}>
@@ -2742,6 +2787,34 @@ export default function AdminDashboardScreen() {
                                   </Text>
                                 </View>
                               )}
+                              <View
+                                style={[
+                                  styles.photoMiniPill,
+                                  hasPhoto
+                                    ? styles.photoMiniPillOk
+                                    : styles.photoMiniPillMissing,
+                                ]}
+                              >
+                                <Camera
+                                  size={10}
+                                  color={
+                                    hasPhoto
+                                      ? COLORS.statusSuccess
+                                      : COLORS.brandPeachDark
+                                  }
+                                  strokeWidth={2.2}
+                                />
+                                <Text
+                                  style={[
+                                    styles.photoMiniText,
+                                    hasPhoto
+                                      ? styles.photoMiniTextOk
+                                      : styles.photoMiniTextMissing,
+                                  ]}
+                                >
+                                  {hasPhoto ? "Foto OK" : "Falta foto"}
+                                </Text>
+                              </View>
                             </View>
                             <View style={styles.sitterMetaRow}>
                               <Text style={styles.sitterSubMeta}>
@@ -2925,7 +2998,12 @@ export default function AdminDashboardScreen() {
                           {/* 1 CTA PRIMARIO: SCREENING / APROBACIÓN */}
                           <TouchableOpacity
                             style={BUTTON_STYLES.primary}
-                            onPress={() => setScreeningModalSitter(sitter)}
+                            onPress={() =>
+                              setScreeningModalSitter({
+                                ...sitter,
+                                avatarSignedUrl: signedAvatarUrl,
+                              })
+                            }
                             activeOpacity={0.85}
                           >
                             <View style={styles.btnContentRow}>
@@ -3843,7 +3921,7 @@ export default function AdminDashboardScreen() {
         )}
       </ScrollView>
 
-      {/* MODAL DE SCREENING MANUAL Y APROBACIÓN (ÍTEM #30 FASE 2) */}
+      {/* MODAL DE SCREENING MANUAL Y APROBACIÓN (ÍTEM #30 FASE 2 + #36) */}
       <BabysitterScreeningModal
         visible={Boolean(screeningModalSitter)}
         onClose={() => setScreeningModalSitter(null)}
@@ -4191,7 +4269,6 @@ const styles = StyleSheet.create({
   },
   container: {
     flexGrow: 1,
-    alignItems: "center",
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 44,
@@ -4221,6 +4298,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     width: "100%",
     maxWidth: 620,
+    alignSelf: "center",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 14,
@@ -4267,6 +4345,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgCanvas,
     paddingVertical: 6,
     marginBottom: 14,
+    zIndex: 10,
   },
   tabContainer: {
     flexDirection: "row",
@@ -4275,6 +4354,7 @@ const styles = StyleSheet.create({
     padding: 4,
     width: "100%",
     maxWidth: 620,
+    alignSelf: "center",
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
   },
@@ -4323,6 +4403,7 @@ const styles = StyleSheet.create({
   contentArea: {
     width: "100%",
     maxWidth: 620,
+    alignSelf: "center",
     alignItems: "center",
   },
   listContainer: {
@@ -4471,7 +4552,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
 
-  // DIRECTORIO DE NIÑERAS Y SCREENING (#30 + #34)
+  // DIRECTORIO DE NIÑERAS Y SCREENING (#30 + #34 + #36)
   supplyKpiRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -4680,7 +4761,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: 10,
     marginBottom: 10,
+  },
+  sitterAvatarCol: {
+    paddingTop: 2,
   },
   sitterNameRow: {
     flexDirection: "row",
@@ -4719,6 +4804,33 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 10,
     color: COLORS.statusWarn,
+  },
+  photoMiniPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingVertical: 2,
+    paddingHorizontal: 7,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  photoMiniPillOk: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
+  },
+  photoMiniPillMissing: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+  },
+  photoMiniText: {
+    fontFamily: FONTS.bold,
+    fontSize: 10,
+  },
+  photoMiniTextOk: {
+    color: COLORS.statusSuccess,
+  },
+  photoMiniTextMissing: {
+    color: COLORS.brandPeachDark,
   },
   sitterMetaRow: {
     flexDirection: "row",

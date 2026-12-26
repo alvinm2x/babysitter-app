@@ -3,18 +3,22 @@ import {
   PublicVerificationBadges,
   formatVerificationMonthYear,
 } from "@/utils/verificationUtils";
-import { CheckCircle2, ShieldCheck } from "lucide-react-native";
+import { CheckCircle2, Lock, ShieldCheck } from "lucide-react-native";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 interface VerificationTrustCardProps {
   badges?: PublicVerificationBadges | null;
   verifiedAt?: string | null;
+  hasAvatar?: boolean;
+  photoUnlocked?: boolean;
   onPressLegal?: () => void;
 }
 
 export default function VerificationTrustCard({
   badges,
   verifiedAt,
+  hasAvatar = false,
+  photoUnlocked = false,
   onPressLegal,
 }: VerificationTrustCardProps) {
   const safeBadges = badges || {};
@@ -23,7 +27,12 @@ export default function VerificationTrustCard({
   );
   const verifiedDate = formatVerificationMonthYear(verifiedAt);
 
-  const items: { key: string; title: string; detail: string }[] = [];
+  const items: {
+    key: string;
+    title: string;
+    detail: string;
+    lockedIcon?: boolean;
+  }[] = [];
 
   if (safeBadges.identity_checked) {
     items.push({
@@ -59,6 +68,17 @@ export default function VerificationTrustCard({
     });
   }
 
+  if (hasAvatar) {
+    items.push({
+      key: "avatar",
+      title: "Foto de rostro verificada",
+      detail: photoUnlocked
+        ? "Foto desbloqueada para reconocerla al recibirla en tu domicilio."
+        : "Protegida por privacidad; se desbloquea automáticamente al confirmar tu reserva.",
+      lockedIcon: !photoUnlocked,
+    });
+  }
+
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
@@ -82,12 +102,21 @@ export default function VerificationTrustCard({
         <View style={styles.list}>
           {items.map((item) => (
             <View key={item.key} style={styles.checkRow}>
-              <CheckCircle2
-                size={15}
-                color={COLORS.statusSuccess}
-                strokeWidth={2.1}
-                style={{ marginTop: 1 }}
-              />
+              {item.lockedIcon ? (
+                <Lock
+                  size={14}
+                  color={COLORS.brandSageDark}
+                  strokeWidth={2.1}
+                  style={{ marginTop: 2 }}
+                />
+              ) : (
+                <CheckCircle2
+                  size={15}
+                  color={COLORS.statusSuccess}
+                  strokeWidth={2.1}
+                  style={{ marginTop: 1 }}
+                />
+              )}
               <View style={{ flex: 1 }}>
                 <Text style={styles.checkTitle}>{item.title}</Text>
                 <Text style={styles.checkDetail}>{item.detail}</Text>

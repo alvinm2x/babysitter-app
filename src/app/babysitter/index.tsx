@@ -1,5 +1,6 @@
 import AdaptiveChipGrid from "@/components/AdaptiveChipGrid";
 import ApproxLocationMap from "@/components/ApproxLocationMap";
+import AvatarUploadCard from "@/components/AvatarUploadCard";
 import BabysitterVerificationCard from "@/components/BabysitterVerificationCard";
 import BrandLogo from "@/components/BrandLogo";
 import DirectSupportChatModal from "@/components/DirectSupportChatModal";
@@ -13,6 +14,7 @@ import {
   RADII,
   SHADOWS,
 } from "@/theme/tokens";
+import { isAvatarUnlockedForJob } from "@/utils/avatarUtils";
 import { PayoutAccountData } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
@@ -36,6 +38,7 @@ import {
   Bell,
   Calendar,
   CalendarPlus,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -305,12 +308,13 @@ export default function BabysitterHomeScreen() {
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [currentUserEmail, setCurrentUserEmail] = useState<string>("");
 
-  // ESTADOS DE SCREENING Y VERIFICACIÓN (#30 FASE 2)
+  // ESTADOS DE SCREENING, VERIFICACIÓN Y FOTO PRIVADA (#30 FASE 2 + #36)
   const [verificationStatus, setVerificationStatus] =
     useState<VerificationStatus>("incomplete");
   const [isActiveProfile, setIsActiveProfile] = useState<boolean>(true);
   const [reviewFeedback, setReviewFeedback] = useState<string | null>(null);
   const [needsRecheck, setNeedsRecheck] = useState<boolean>(false);
+  const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [togglingActive, setTogglingActive] = useState<boolean>(false);
   const [activeStatusFeedback, setActiveStatusFeedback] = useState<
     string | null
@@ -924,7 +928,7 @@ export default function BabysitterHomeScreen() {
           )
           .subscribe();
 
-        // ESCUCHA EN VIVO DE CAMBIOS DE VERIFICACIÓN DESDE /admin (#30 FASE 2)
+        // ESCUCHA EN VIVO DE CAMBIOS DE VERIFICACIÓN Y FOTO (#30 FASE 2 + #36)
         profileSubscription = supabase
           .channel("babysitter_realtime_profile")
           .on(
@@ -944,6 +948,9 @@ export default function BabysitterHomeScreen() {
               setIsActiveProfile(updated.is_active !== false);
               setReviewFeedback(updated.review_feedback || null);
               setNeedsRecheck(Boolean(updated.needs_recheck));
+              if ("avatar_path" in updated) {
+                setAvatarPath(updated.avatar_path || null);
+              }
             },
           )
           .subscribe();
@@ -1610,6 +1617,7 @@ export default function BabysitterHomeScreen() {
       setIsActiveProfile(data.is_active !== false);
       setReviewFeedback(data.review_feedback || null);
       setNeedsRecheck(Boolean(data.needs_recheck));
+      setAvatarPath(data.avatar_path || null);
     }
     setLoadingProfile(false);
   };
@@ -1749,7 +1757,7 @@ export default function BabysitterHomeScreen() {
       showAlert(
         "Revisa tu biografía",
         bioCheck.reason ||
-          "Evita incluir teléfonos, correos o redes sociales en tu biografía.",
+          "Evita incluir teléfonos, correos ni redes sociales en tu biografía.",
       );
       return;
     }
@@ -1889,6 +1897,24 @@ export default function BabysitterHomeScreen() {
     (n) => !n.is_read,
   ).length;
   const hasValidPhone = (phone || "").replace(/\D/g, "").length >= 8;
+
+  // Bloqueo preventivo de reemplazo de foto si hay turno confirmado en curso o <24h (#36)
+  const hasImminentConfirmedShift = activeRequests.some((r) => {
+    if (!isAvatarUnlockedForJob(r.status, r.payment_status)) return false;
+    const win = resolveJobWindowDates(r);
+    if (!win) return false;
+    return (
+      win.end.getTime() > nowMs &&
+      win.start.getTime() <= nowMs + 24 * 60 * 60 * 1000
+    );
+  });
+
+  // Invitación suave para perfiles ya aprobados sin foto (backfill sin despublicar)
+  const showBackfillPhotoBanner =
+    !loadingProfile &&
+    verificationStatus === "approved" &&
+    !avatarPath &&
+    activeTab !== "profile";
 
   // ONBOARDING BANCARIO JUST-IN-TIME (#17 FASE 1)
   const hasAcceptedOrCompletedShift = requests.some((r) => {
@@ -2119,6 +2145,35 @@ export default function BabysitterHomeScreen() {
             onOpenSupport={() => setIsSupportChatOpen(true)}
             onToggleActive={handleToggleActiveProfile}
           />
+        )}
+
+        {/* INVITACIÓN SUAVE PARA SUBIR FOTO PRIVADA (PERFILES YA APROBADOS SIN FOTO — #36) */}
+        {showBackfillPhotoBanner && (
+          <View style={styles.photoBackfillBanner}>
+            <View style={{ flex: 1 }}>
+              <View style={styles.bannerHeaderRow}>
+                <Camera
+                  size={15}
+                  color={COLORS.statusSuccess}
+                  strokeWidth={2}
+                />
+                <Text style={styles.photoBackfillTitle}>
+                  Agrega tu foto de perfil privada
+                </Text>
+              </View>
+              <Text style={styles.photoBackfillSub}>
+                Nunca es pública en búsquedas; solo la ve la familia con un
+                turno confirmado contigo para reconocerte al llegar.
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.photoBackfillBtn}
+              onPress={() => setActiveTab("profile")}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.photoBackfillBtnText}>Subir</Text>
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* BANNERS DE ACTIVACIÓN JUST-IN-TIME */}
@@ -3446,6 +3501,24 @@ export default function BabysitterHomeScreen() {
 
         {activeTab === "profile" && (
           <View style={styles.contentArea}>
+            {/* FOTO DE PERFIL PRIVADA — TARJETA INDEPENDIENTE SUPERIOR (#36) */}
+            {!loadingProfile && Boolean(currentUserId) && (
+              <AvatarUploadCard
+                babysitterId={currentUserId}
+                firstName={firstName}
+                lastName={lastName}
+                avatarPath={avatarPath}
+                verificationStatus={verificationStatus}
+                hasImminentConfirmedShift={hasImminentConfirmedShift}
+                onAvatarUpdated={(nextPath, nextNeedsRecheck) => {
+                  setAvatarPath(nextPath);
+                  if (nextNeedsRecheck) {
+                    setNeedsRecheck(true);
+                  }
+                }}
+              />
+            )}
+
             <View style={styles.profileCard}>
               <Text style={styles.profileCardTitle}>Tu perfil profesional</Text>
               <Text style={styles.profileCardSubtitle}>
@@ -4466,6 +4539,47 @@ const styles = StyleSheet.create({
     maxWidth: 520,
     alignSelf: "center",
     alignItems: "center",
+  },
+
+  photoBackfillBanner: {
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.brandSage,
+    borderRadius: RADII.md,
+    padding: 13,
+    marginBottom: 14,
+  },
+  photoBackfillTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.statusSuccess,
+    flexShrink: 1,
+  },
+  photoBackfillSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+    marginTop: 3,
+  },
+  photoBackfillBtn: {
+    backgroundColor: COLORS.brandSage,
+    paddingVertical: 8,
+    paddingHorizontal: 13,
+    borderRadius: RADII.md,
+  },
+  photoBackfillBtnText: {
+    fontFamily: FONTS.bold,
+    color: COLORS.textInverse,
+    fontSize: 12.5,
   },
 
   phoneGateBanner: {

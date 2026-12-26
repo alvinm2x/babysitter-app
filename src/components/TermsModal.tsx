@@ -195,6 +195,21 @@ export default function TermsModal({
               <Text style={styles.paragraph}>
                 •{" "}
                 <Text style={styles.bold}>
+                  Foto de perfil privada (Ley 21.719 y Ley 21.430):
+                </Text>{" "}
+                La foto de rostro de cada niñera se almacena en repositorio
+                privado sin metadatos de ubicación (EXIF/GPS) y se utiliza
+                exclusivamente para verificación interna y reconocimiento
+                presencial durante turnos confirmados (sin reconocimiento facial
+                ni biometría). Nunca aparece en búsquedas públicas ni
+                buscadores, vuelve a iniciales al finalizar el turno y queda
+                prohibida su descarga o difusión a terceros. Al subirla, la
+                niñera declara que aparece únicamente ella, sin niños ni
+                terceras personas.
+              </Text>
+              <Text style={styles.paragraph}>
+                •{" "}
+                <Text style={styles.bold}>
                   Datos bancarios y RUT de niñeras:
                 </Text>{" "}
                 Se almacenan en tabla privada de acceso restringido con el fin
@@ -218,10 +233,10 @@ export default function TermsModal({
                 de activar un perfil con el sello{" "}
                 <Text style={styles.bold}>Perfil Verificado</Text>, nuestro
                 equipo realiza una revisión manual que contempla confirmación de
-                identidad, entrevista o contacto directo, revisión de calidad de
-                perfil y consulta en el Registro Nacional de Inhabilidades para
-                trabajar con menores de edad del Servicio de Registro Civil e
-                Identificación de Chile.
+                identidad y foto de perfil, entrevista o contacto directo,
+                revisión de calidad de perfil y consulta en el Registro Nacional
+                de Inhabilidades para trabajar con menores de edad del Servicio
+                de Registro Civil e Identificación de Chile.
               </Text>
               <Text style={styles.paragraph}>
                 • <Text style={styles.bold}>Minimización de datos:</Text> En

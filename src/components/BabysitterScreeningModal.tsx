@@ -1,3 +1,4 @@
+import SitterAvatar from "@/components/SitterAvatar";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { supabase } from "@/utils/supabase";
 import {
@@ -9,6 +10,7 @@ import {
 } from "@/utils/verificationUtils";
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -39,6 +41,10 @@ export interface ScreeningModalSitter {
   id: string;
   displayName: string;
   displayFirstName: string;
+  firstName?: string;
+  lastName?: string;
+  avatarPath?: string | null;
+  avatarSignedUrl?: string | null;
   phone: string;
   bio: string;
   hourlyRate: number;
@@ -67,6 +73,19 @@ interface BabysitterScreeningModalProps {
 
 const REGISTRO_CIVIL_INHABILIDADES_URL =
   "https://inhabilidades.srcei.cl/ConsInhab/consultaInhabilidad.do";
+
+const FEEDBACK_TEMPLATES = [
+  {
+    id: "photo",
+    label: "Pedir foto válida",
+    text: "Por favor sube una foto de perfil nítida donde aparezcas solo tú (sin niños ni terceras personas), con buena luz y rostro despejado. Tu foto nunca será pública en búsquedas.",
+  },
+  {
+    id: "bio_contact",
+    label: "Quitar contacto de bio",
+    text: "Por favor quita teléfonos, correos o redes sociales de tu biografía pública. Por seguridad, el contacto se comparte solo al confirmar una reserva.",
+  },
+];
 
 const showAlert = (title: string, message: string) => {
   if (Platform.OS === "web") {
@@ -143,6 +162,13 @@ export default function BabysitterScreeningModal({
     interviewDone,
     profileQualityOk,
   ].filter(Boolean).length;
+
+  const hasPhoto = Boolean(sitter.avatarPath);
+  const nameParts = String(sitter.displayName || "")
+    .trim()
+    .split(/\s+/);
+  const derivedFirstName = sitter.firstName || nameParts[0] || "";
+  const derivedLastName = sitter.lastName || nameParts.slice(1).join(" ") || "";
 
   const upsertScreeningRecord = async () => {
     const nowIso = new Date().toISOString();
@@ -289,6 +315,18 @@ export default function BabysitterScreeningModal({
   };
 
   const handleApprovePress = () => {
+    // Foto obligatoria para aprobar nuevas postulantes (#36)
+    if (!hasPhoto) {
+      if (!feedbackDraft.trim()) {
+        setFeedbackDraft(FEEDBACK_TEMPLATES[0].text);
+      }
+      showAlert(
+        "Foto de perfil obligatoria",
+        `${sitter.displayName} aún no ha subido su foto de perfil. Para aprobar nuevas niñeras primero debemos validar su foto (solo ella, sin niños). Dejamos listo el mensaje abajo en "Pedir ajustes" para solicitársela.`,
+      );
+      return;
+    }
+
     const missingChecks: string[] = [];
     if (!identityChecked) missingChecks.push("Identidad confirmada");
     if (!inhabilidadesChecked)
@@ -515,6 +553,52 @@ export default function BabysitterScreeningModal({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            {/* REVISIÓN VISUAL DE FOTO DE PERFIL PRIVADA (#36) */}
+            <View
+              style={[
+                styles.photoReviewCard,
+                !hasPhoto && styles.photoReviewCardMissing,
+              ]}
+            >
+              <SitterAvatar
+                avatarPath={sitter.avatarPath}
+                signedUrl={sitter.avatarSignedUrl}
+                unlocked={true}
+                firstName={derivedFirstName}
+                lastName={derivedLastName}
+                size={68}
+                showExpandable={true}
+                isVerified={sitter.verificationStatus === "approved"}
+                viewerNote="Vista interna de Operaciones. Valida que aparezca solo la postulante (sin niños, filtros extremos ni datos de contacto)."
+              />
+              <View style={{ flex: 1 }}>
+                <View style={styles.photoHeaderRow}>
+                  <Camera
+                    size={14}
+                    color={
+                      hasPhoto ? COLORS.statusSuccess : COLORS.brandPeachDark
+                    }
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.photoTitle,
+                      !hasPhoto && { color: COLORS.brandPeachDark },
+                    ]}
+                  >
+                    {hasPhoto
+                      ? "Foto cargada (toca para ampliar)"
+                      : "Falta foto de perfil"}
+                  </Text>
+                </View>
+                <Text style={styles.photoDesc}>
+                  {hasPhoto
+                    ? "Verifica que aparezca solo la postulante, con rostro nítido y sin niños (Ley 21.430) ni texto/teléfonos."
+                    : "Obligatoria para aprobar nuevas niñeras. Puedes solicitarla en 1 clic usando el chip rápido en 'Pedir ajustes'."}
+                </Text>
+              </View>
+            </View>
+
             {/* ALERTA DE BIO CON DATOS DE CONTACTO O CAMPOS FALTANTES */}
             {!bioCheck.isValid && (
               <View style={styles.warnBanner}>
@@ -605,7 +689,7 @@ export default function BabysitterScreeningModal({
                   checked: identityChecked,
                   toggle: () => setIdentityChecked((v) => !v),
                   title: "Identidad confirmada",
-                  desc: "Titularidad y datos personales validados (sin guardar foto de carnet).",
+                  desc: "Titularidad, rostro y datos personales validados (sin guardar foto de carnet).",
                 },
                 {
                   key: "inhabilidades",
@@ -627,8 +711,8 @@ export default function BabysitterScreeningModal({
                   key: "quality",
                   checked: profileQualityOk,
                   toggle: () => setProfileQualityOk((v) => !v),
-                  title: "Bio limpia y perfil completo",
-                  desc: "Redacción clara, sin teléfonos/redes sociales expuestos y tarifa válida.",
+                  title: "Bio limpia, foto válida y perfil completo",
+                  desc: "Redacción clara, foto solo de la postulante (sin niños) y sin teléfonos expuestos.",
                 },
               ].map((item) => (
                 <TouchableOpacity
@@ -733,7 +817,11 @@ export default function BabysitterScreeningModal({
 
               {sitter.verificationStatus !== "approved" && (
                 <TouchableOpacity
-                  style={[BUTTON_STYLES.primary, { marginBottom: 12 }]}
+                  style={[
+                    BUTTON_STYLES.primary,
+                    { marginBottom: 12 },
+                    !hasPhoto && { opacity: 0.65 },
+                  ]}
                   onPress={handleApprovePress}
                   disabled={isBusy}
                   activeOpacity={0.85}
@@ -751,7 +839,9 @@ export default function BabysitterScreeningModal({
                         strokeWidth={2}
                       />
                       <Text style={BUTTON_STYLES.primaryText}>
-                        Aprobar y publicar perfil
+                        {hasPhoto
+                          ? "Aprobar y publicar perfil"
+                          : "Falta foto para aprobar"}
                       </Text>
                     </View>
                   )}
@@ -798,9 +888,24 @@ export default function BabysitterScreeningModal({
               <Text style={styles.inputLabel}>
                 Mensaje para la niñera (si pides ajustes o rechazas)
               </Text>
+
+              <View style={styles.templateChipsRow}>
+                {FEEDBACK_TEMPLATES.map((tpl) => (
+                  <TouchableOpacity
+                    key={tpl.id}
+                    style={styles.templateChip}
+                    onPress={() => setFeedbackDraft(tpl.text)}
+                    disabled={isBusy}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.templateChipText}>+ {tpl.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               <TextInput
-                style={[styles.input, { minHeight: 68 }]}
-                placeholder="Ej: Por favor quita tu número de teléfono de la biografía y cuéntanos un poco más sobre tu experiencia con bebés."
+                style={[styles.input, { minHeight: 72 }]}
+                placeholder="Ej: Por favor sube una foto nítida donde aparezcas solo tú (sin niños)..."
                 placeholderTextColor={COLORS.textMuted}
                 value={feedbackDraft}
                 onChangeText={setFeedbackDraft}
@@ -940,6 +1045,38 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingBottom: 32,
   },
+  photoReviewCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.lg,
+    padding: 14,
+  },
+  photoReviewCardMissing: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+  },
+  photoHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
+  photoTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.statusSuccess,
+    flexShrink: 1,
+  },
+  photoDesc: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+  },
   warnBanner: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1075,6 +1212,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textPrimary,
     marginBottom: 6,
+  },
+  templateChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 7,
+    marginBottom: 8,
+  },
+  templateChip: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.pill,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+  },
+  templateChipText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.brandIndigo,
   },
   input: {
     fontFamily: FONTS.regular,

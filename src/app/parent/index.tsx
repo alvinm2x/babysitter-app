@@ -7,6 +7,7 @@ import DateCalendarPicker, {
   buildDateInfo,
   SelectedDateInfo,
 } from "@/components/DateCalendarPicker";
+import SitterAvatar from "@/components/SitterAvatar";
 import TermsModal from "@/components/TermsModal";
 import TimeRangePicker from "@/components/TimeRangePicker";
 import VerificationTrustCard from "@/components/VerificationTrustCard";
@@ -18,6 +19,7 @@ import {
   RADII,
   SHADOWS,
 } from "@/theme/tokens";
+import { isAvatarUnlockedForJob } from "@/utils/avatarUtils";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
 import { supabase } from "@/utils/supabase";
 import {
@@ -164,12 +166,6 @@ const stripSupportPrefix = (content?: string) => {
   return String(content || "").replace(/^\[Soporte[^\]]*\]:\s*/i, "");
 };
 
-const getInitials = (first?: string, last?: string) => {
-  const a = String(first || "").trim()[0] || "";
-  const b = String(last || "").trim()[0] || "";
-  return (a + b).toUpperCase() || "M";
-};
-
 const formatExperienceLabel = (years?: number | string | null) => {
   const n = Number(years);
   if (!Number.isFinite(n) || n <= 0) return "Menos de 1 año exp.";
@@ -218,7 +214,7 @@ export default function ParentHomeScreen() {
     hasStarted: boolean;
   } | null>(null);
 
-  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + #30 FASE 2)
+  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + #30 FASE 2 + #36)
   const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
   const [termsHighlightSection, setTermsHighlightSection] = useState<
     "mandate" | "cancellation" | "privacy" | "verification" | undefined
@@ -689,7 +685,7 @@ export default function ParentHomeScreen() {
       if (!sitterObj && foundReq.babysitter_id) {
         const { data } = await supabase
           .from("babysitter_profiles")
-          .select("id, first_name, last_name, phone")
+          .select("id, first_name, last_name, phone, avatar_path")
           .eq("id", foundReq.babysitter_id)
           .maybeSingle();
         if (data) sitterObj = data;
@@ -1893,6 +1889,22 @@ export default function ParentHomeScreen() {
   const modalCompletedCount = selectedSitter?.id
     ? completedCountsMap[String(selectedSitter.id)] || 0
     : 0;
+  const selectedSitterReqData = selectedSitter?.id
+    ? myRequests[selectedSitter.id]
+    : null;
+  const modalPhotoUnlocked = isAvatarUnlockedForJob(
+    selectedSitterReqData?.status,
+    selectedSitterReqData?.payment_status,
+  );
+
+  const activeChatReq =
+    activeRequestsList.find(
+      (r) => String(r.id) === String(activeRequestId || ""),
+    ) || (activeChatSitter?.id ? myRequests[activeChatSitter.id] : null);
+  const chatPhotoUnlocked = isAvatarUnlockedForJob(
+    activeChatReq?.status,
+    activeChatReq?.payment_status,
+  );
 
   const getPaymentStatusBadge = (paymentStatus?: string) => {
     switch (paymentStatus) {
@@ -2250,6 +2262,10 @@ export default function ParentHomeScreen() {
                 {babysitters.map((sitter) => {
                   const reqData = myRequests[sitter.id];
                   const requestStatus = reqData?.status;
+                  const photoUnlocked = isAvatarUnlockedForJob(
+                    reqData?.status,
+                    reqData?.payment_status,
+                  );
                   const isBusyThis =
                     actionBusyId === (reqData?.id || sitter.id);
                   const isHighlighted = Boolean(
@@ -2338,11 +2354,15 @@ export default function ParentHomeScreen() {
                         onPress={() => handleOpenSitterModal(sitter)}
                       >
                         <View style={styles.cardHeaderRow}>
-                          <View style={styles.sitterAvatarSmall}>
-                            <Text style={styles.sitterAvatarSmallText}>
-                              {getInitials(sitter.first_name, sitter.last_name)}
-                            </Text>
-                          </View>
+                          <SitterAvatar
+                            avatarPath={sitter.avatar_path}
+                            unlocked={photoUnlocked}
+                            firstName={sitter.first_name}
+                            lastName={sitter.last_name}
+                            size={46}
+                            showExpandable={photoUnlocked}
+                            isVerified={true}
+                          />
 
                           <View style={{ flex: 1, paddingRight: 8 }}>
                             <Text style={styles.cardName}>
@@ -3060,11 +3080,13 @@ export default function ParentHomeScreen() {
                       )}
 
                       <View style={styles.cardHeaderRow}>
-                        <View style={styles.sitterAvatarSmall}>
-                          <Text style={styles.sitterAvatarSmallText}>
-                            {getInitials(sitter.first_name, sitter.last_name)}
-                          </Text>
-                        </View>
+                        {/* PRIVACIDAD ESCALONADA: EN HISTORIAL SIEMPRE VUELVE A INICIALES (#36) */}
+                        <SitterAvatar
+                          unlocked={false}
+                          firstName={sitter.first_name}
+                          lastName={sitter.last_name}
+                          size={46}
+                        />
                         <View style={{ flex: 1, paddingRight: 8 }}>
                           <Text style={styles.cardName}>
                             {sitter.first_name || "Niñera"}{" "}
@@ -3663,7 +3685,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #17 FASE 1) */}
+      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #36 + #17 FASE 1) */}
       {selectedSitter && (
         <Modal
           visible={!!selectedSitter}
@@ -3683,13 +3705,16 @@ export default function ParentHomeScreen() {
 
               <ScrollView showsVerticalScrollIndicator={false}>
                 <View style={styles.modalHeader}>
-                  <View style={styles.avatarPlaceholder}>
-                    <Text style={styles.avatarText}>
-                      {getInitials(
-                        selectedSitter.first_name,
-                        selectedSitter.last_name,
-                      )}
-                    </Text>
+                  <View style={styles.modalAvatarWrap}>
+                    <SitterAvatar
+                      avatarPath={selectedSitter.avatar_path}
+                      unlocked={modalPhotoUnlocked}
+                      firstName={selectedSitter.first_name}
+                      lastName={selectedSitter.last_name}
+                      size={72}
+                      showExpandable={modalPhotoUnlocked}
+                      isVerified={true}
+                    />
                   </View>
                   <Text style={styles.modalName}>
                     {selectedSitter.first_name} {selectedSitter.last_name}
@@ -3776,11 +3801,13 @@ export default function ParentHomeScreen() {
                   </View>
                 </View>
 
-                {/* TARJETA TRANSPARENTE DE VERIFICACIÓN (#30 FASE 2) */}
+                {/* TARJETA TRANSPARENTE DE VERIFICACIÓN (#30 FASE 2 + #36) */}
                 <View style={styles.modalSection}>
                   <VerificationTrustCard
                     badges={selectedSitter.public_verification_badges}
                     verifiedAt={selectedSitter.verified_at}
+                    hasAvatar={Boolean(selectedSitter.avatar_path)}
+                    photoUnlocked={modalPhotoUnlocked}
                     onPressLegal={() => openTermsModal("verification")}
                   />
                 </View>
@@ -4355,7 +4382,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL CHAT 2.0 EN RUTA C */}
+      {/* MODAL CHAT 2.0 EN RUTA C CON MINI-FOTO SI TURNO CONFIRMADO (#36) */}
       {isChatOpen && (
         <Modal
           visible={isChatOpen}
@@ -4367,14 +4394,15 @@ export default function ParentHomeScreen() {
             <View style={styles.chatModalContent}>
               <View style={styles.chatHeader}>
                 <View style={styles.chatHeaderLeft}>
-                  <View style={styles.chatAvatarSmall}>
-                    <Text style={styles.chatAvatarSmallText}>
-                      {getInitials(
-                        activeChatSitter?.first_name,
-                        activeChatSitter?.last_name,
-                      )}
-                    </Text>
-                  </View>
+                  <SitterAvatar
+                    avatarPath={activeChatSitter?.avatar_path}
+                    unlocked={chatPhotoUnlocked}
+                    firstName={activeChatSitter?.first_name}
+                    lastName={activeChatSitter?.last_name}
+                    size={38}
+                    showExpandable={chatPhotoUnlocked}
+                    isVerified={true}
+                  />
                   <View>
                     <Text style={styles.chatModalName}>
                       Chat con {activeChatSitter?.first_name}
@@ -4958,21 +4986,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 12,
     marginBottom: 10,
-  },
-  sitterAvatarSmall: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: COLORS.brandIndigoSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandIndigoBorder,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sitterAvatarSmallText: {
-    fontFamily: FONTS.bold,
-    fontSize: 16,
-    color: COLORS.brandIndigo,
   },
   cardName: {
     fontFamily: FONTS.bold,
@@ -5590,21 +5603,8 @@ const styles = StyleSheet.create({
     marginBottom: 18,
     marginTop: 4,
   },
-  avatarPlaceholder: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: COLORS.brandIndigoSoft,
-    justifyContent: "center",
-    alignItems: "center",
+  modalAvatarWrap: {
     marginBottom: 10,
-    borderWidth: 1.5,
-    borderColor: COLORS.brandIndigoBorder,
-  },
-  avatarText: {
-    fontFamily: FONTS.bold,
-    fontSize: 24,
-    color: COLORS.brandIndigo,
   },
   modalName: {
     fontFamily: FONTS.bold,
@@ -6069,21 +6069,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-  },
-  chatAvatarSmall: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.brandIndigoSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandIndigoBorder,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  chatAvatarSmallText: {
-    fontFamily: FONTS.bold,
-    fontSize: 14,
-    color: COLORS.brandIndigo,
   },
   chatModalName: {
     fontFamily: FONTS.bold,
