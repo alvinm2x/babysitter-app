@@ -19,6 +19,7 @@ export default function Root({ children }: PropsWithChildren) {
         />
         <meta name="theme-color" content="#333C6B" />
         <meta name="application-name" content="MiBabysitter" />
+        <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content="MiBabysitter" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />

@@ -46,6 +46,7 @@ import {
   Landmark,
   Lock,
   LogOut,
+  Map as MapIcon,
   MapPin,
   MessageCircle,
   Moon,
@@ -297,6 +298,9 @@ export default function BabysitterHomeScreen() {
     null,
   );
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [currentUserEmail, setCurrentUserEmail] = useState<string>("");
@@ -308,6 +312,9 @@ export default function BabysitterHomeScreen() {
   const [reviewFeedback, setReviewFeedback] = useState<string | null>(null);
   const [needsRecheck, setNeedsRecheck] = useState<boolean>(false);
   const [togglingActive, setTogglingActive] = useState<boolean>(false);
+  const [activeStatusFeedback, setActiveStatusFeedback] = useState<
+    string | null
+  >(null);
 
   // DATOS BANCARIOS PRIVADOS Y T&C (#17 FASE 1)
   const [payoutAccount, setPayoutAccount] = useState<PayoutAccountData | null>(
@@ -486,6 +493,8 @@ export default function BabysitterHomeScreen() {
   useEffect(() => {
     return () => {
       if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
+      if (statusFeedbackTimerRef.current)
+        clearTimeout(statusFeedbackTimerRef.current);
     };
   }, []);
 
@@ -1579,7 +1588,9 @@ export default function BabysitterHomeScreen() {
       if (data.hourly_rate)
         setHourlyRate(formatCurrencyInput(data.hourly_rate.toString()));
       setExperience(
-        data.experience_years ? data.experience_years.toString() : "",
+        data.experience_years !== null && data.experience_years !== undefined
+          ? String(data.experience_years)
+          : "",
       );
       if (data.location_zone) {
         const zones = Array.isArray(data.location_zone)
@@ -1622,12 +1633,17 @@ export default function BabysitterHomeScreen() {
       if (error) throw error;
 
       setIsActiveProfile(nextActive);
-      showAlert(
-        nextActive ? "Perfil disponible" : "Perfil en pausa",
+      setActiveStatusFeedback(
         nextActive
-          ? "Ya vuelves a aparecer visible para las familias en tus comunas y horarios."
-          : "Tu perfil quedó oculto temporalmente de nuevas búsquedas, conservando tu verificación y tus turnos confirmados.",
+          ? "Perfil reactivado: vuelves a aparecer visible para las familias."
+          : "Perfil en pausa: oculto temporalmente sin perder tu verificación.",
       );
+      if (statusFeedbackTimerRef.current) {
+        clearTimeout(statusFeedbackTimerRef.current);
+      }
+      statusFeedbackTimerRef.current = setTimeout(() => {
+        setActiveStatusFeedback(null);
+      }, 3500);
     } catch (err: any) {
       showAlert("Error", err?.message || "No se pudo actualizar tu estado.");
     } finally {
@@ -1702,8 +1718,22 @@ export default function BabysitterHomeScreen() {
   };
 
   const saveProfile = async () => {
-    if (!firstName || !lastName || !bio || !hourlyRate || !experience) {
+    if (
+      !firstName.trim() ||
+      !lastName.trim() ||
+      !bio.trim() ||
+      !hourlyRate.trim() ||
+      experience.trim() === ""
+    ) {
       showAlert("Error", "Por favor completa todos los campos de texto.");
+      return;
+    }
+    const numericExperience = Number(experience.replace(/[^\d]/g, ""));
+    if (isNaN(numericExperience) || numericExperience < 0) {
+      showAlert(
+        "Experiencia inválida",
+        "Ingresa un número válido de años de experiencia (0 o más).",
+      );
       return;
     }
     const cleanPhoneDigits = (phone || "").replace(/\D/g, "");
@@ -1760,7 +1790,7 @@ export default function BabysitterHomeScreen() {
       phone: phone.trim(),
       bio: bio.trim(),
       hourly_rate: numericRate,
-      experience_years: Number(experience),
+      experience_years: numericExperience,
       location_zone: selectedZones.join(", "),
       available_days: availableDays,
       available_shifts: availableShifts,
@@ -2028,6 +2058,7 @@ export default function BabysitterHomeScreen() {
               activeOpacity={0.85}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   styles.tabText,
                   activeTab === "requests" && styles.activeTabText,
@@ -2046,6 +2077,7 @@ export default function BabysitterHomeScreen() {
               activeOpacity={0.85}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   styles.tabText,
                   activeTab === "history" && styles.activeTabText,
@@ -2061,6 +2093,7 @@ export default function BabysitterHomeScreen() {
               activeOpacity={0.85}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   styles.tabText,
                   activeTab === "profile" && styles.activeTabText,
@@ -2081,6 +2114,7 @@ export default function BabysitterHomeScreen() {
             needsRecheck={needsRecheck}
             togglingActive={togglingActive}
             isProfileTab={activeTab === "profile"}
+            statusFeedback={activeStatusFeedback}
             onGoToProfile={() => setActiveTab("profile")}
             onOpenSupport={() => setIsSupportChatOpen(true)}
             onToggleActive={handleToggleActiveProfile}
@@ -2430,6 +2464,11 @@ export default function BabysitterHomeScreen() {
                                 onPress={() => toggleApproxMap(String(req.id))}
                                 activeOpacity={0.8}
                               >
+                                <MapIcon
+                                  size={14}
+                                  color={COLORS.brandIndigo}
+                                  strokeWidth={2}
+                                />
                                 <Text style={styles.approxMapToggleText}>
                                   {isApproxMapOpen
                                     ? "Ocultar sector aproximado"
@@ -2692,6 +2731,11 @@ export default function BabysitterHomeScreen() {
                                     }
                                     activeOpacity={0.8}
                                   >
+                                    <MapIcon
+                                      size={14}
+                                      color={COLORS.brandIndigo}
+                                      strokeWidth={2}
+                                    />
                                     <Text style={styles.navBtnText}>Maps</Text>
                                   </TouchableOpacity>
                                   <TouchableOpacity
@@ -3494,7 +3538,7 @@ export default function BabysitterHomeScreen() {
                   <Text style={styles.label}>Años de experiencia</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder="Ej: 3"
+                    placeholder="Ej: 3 (o 0 si estás comenzando)"
                     placeholderTextColor={COLORS.textMuted}
                     value={experience}
                     onChangeText={setExperience}
@@ -4278,7 +4322,6 @@ const styles = StyleSheet.create({
   },
   container: {
     flexGrow: 1,
-    alignItems: "center",
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 44,
@@ -4303,6 +4346,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 14,
@@ -4384,6 +4428,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgCanvas,
     paddingVertical: 6,
     marginBottom: 14,
+    zIndex: 10,
   },
   tabContainer: {
     flexDirection: "row",
@@ -4392,12 +4437,14 @@ const styles = StyleSheet.create({
     padding: 4,
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
   },
   tab: {
     flex: 1,
     paddingVertical: 10,
+    paddingHorizontal: 4,
     alignItems: "center",
     borderRadius: RADII.sm,
   },
@@ -4417,12 +4464,14 @@ const styles = StyleSheet.create({
   contentArea: {
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     alignItems: "center",
   },
 
   phoneGateBanner: {
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     backgroundColor: COLORS.brandPeachSoft,
     borderWidth: 1,
     borderColor: COLORS.brandPeachBorder,
@@ -4476,6 +4525,7 @@ const styles = StyleSheet.create({
   bankJitBanner: {
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     gap: 10,

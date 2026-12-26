@@ -170,6 +170,12 @@ const getInitials = (first?: string, last?: string) => {
   return (a + b).toUpperCase() || "M";
 };
 
+const formatExperienceLabel = (years?: number | string | null) => {
+  const n = Number(years);
+  if (!Number.isFinite(n) || n <= 0) return "Menos de 1 año exp.";
+  return n === 1 ? "1 año exp." : `${n} años exp.`;
+};
+
 export default function ParentHomeScreen() {
   const router = useRouter();
   const { requestId: paramRequestId, openChat: paramOpenChat } =
@@ -1993,6 +1999,7 @@ export default function ParentHomeScreen() {
               activeOpacity={0.85}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   styles.tabText,
                   activeTab === "nannies" && styles.activeTabText,
@@ -2010,6 +2017,7 @@ export default function ParentHomeScreen() {
               activeOpacity={0.85}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   styles.tabText,
                   activeTab === "history" && styles.activeTabText,
@@ -2024,6 +2032,7 @@ export default function ParentHomeScreen() {
               activeOpacity={0.85}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   styles.tabText,
                   activeTab === "profile" && styles.activeTabText,
@@ -2374,14 +2383,11 @@ export default function ParentHomeScreen() {
                               </Text>
                             </View>
                           ) : (
-                            <View style={styles.newVerifiedBadge}>
-                              <ShieldCheck
-                                size={12}
-                                color={COLORS.statusSuccess}
-                                strokeWidth={2.1}
-                              />
-                              <Text style={styles.newVerifiedBadgeText}>
-                                Nueva · Verificada
+                            <View style={styles.newProfileBadge}>
+                              <Text style={styles.newProfileBadgeText}>
+                                {completedCount === 0
+                                  ? "Nuevo perfil"
+                                  : "Sin reseñas"}
                               </Text>
                             </View>
                           )}
@@ -2429,7 +2435,7 @@ export default function ParentHomeScreen() {
                               strokeWidth={1.9}
                             />
                             <Text style={styles.cardExp}>
-                              {sitter.experience_years} años exp.
+                              {formatExperienceLabel(sitter.experience_years)}
                               {completedCount > 0
                                 ? ` · ${completedCount} ${completedCount === 1 ? "turno" : "turnos"}`
                                 : ""}
@@ -3729,13 +3735,15 @@ export default function ParentHomeScreen() {
                         </>
                       ) : (
                         <>
-                          <ShieldCheck
+                          <Star
                             size={13}
-                            color={COLORS.statusSuccess}
-                            strokeWidth={2.1}
+                            color={COLORS.textMuted}
+                            strokeWidth={2}
                           />
                           <Text style={styles.modalStatItem}>
-                            Nueva · Verificada
+                            {modalCompletedCount === 0
+                              ? "Nuevo perfil"
+                              : "Sin reseñas"}
                           </Text>
                         </>
                       )}
@@ -3747,7 +3755,7 @@ export default function ParentHomeScreen() {
                         strokeWidth={1.9}
                       />
                       <Text style={styles.modalStatItem}>
-                        {selectedSitter.experience_years} años exp.
+                        {formatExperienceLabel(selectedSitter.experience_years)}
                       </Text>
                     </View>
                     {modalCompletedCount > 0 && (
@@ -4552,7 +4560,6 @@ const styles = StyleSheet.create({
   },
   container: {
     flexGrow: 1,
-    alignItems: "center",
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 44,
@@ -4567,6 +4574,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 14,
@@ -4615,6 +4623,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgCanvas,
     paddingVertical: 6,
     marginBottom: 14,
+    zIndex: 10,
   },
   tabsContainer: {
     flexDirection: "row",
@@ -4623,12 +4632,14 @@ const styles = StyleSheet.create({
     padding: 4,
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
   },
   tab: {
     flex: 1,
     paddingVertical: 10,
+    paddingHorizontal: 4,
     alignItems: "center",
     borderRadius: RADII.sm,
   },
@@ -4648,6 +4659,7 @@ const styles = StyleSheet.create({
   contentArea: {
     width: "100%",
     maxWidth: 520,
+    alignSelf: "center",
     alignItems: "center",
   },
 
@@ -4820,21 +4832,18 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: COLORS.statusSuccess,
   },
-  newVerifiedBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: COLORS.brandSageSoft,
+  newProfileBadge: {
+    backgroundColor: COLORS.bgSubtle,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: RADII.pill,
     borderWidth: 1,
-    borderColor: COLORS.brandSageBorder,
+    borderColor: COLORS.borderSubtle,
   },
-  newVerifiedBadgeText: {
-    fontFamily: FONTS.bold,
+  newProfileBadgeText: {
+    fontFamily: FONTS.semiBold,
     fontSize: 11.5,
-    color: COLORS.statusSuccess,
+    color: COLORS.textSecondary,
   },
   modalVerifiedPill: {
     flexDirection: "row",
