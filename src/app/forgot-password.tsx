@@ -77,7 +77,7 @@ export default function ForgotPasswordScreen() {
             </Text>
             <TouchableOpacity
               style={[BUTTON_STYLES.primary, { width: "100%" }]}
-              onPress={() => router.replace("/")}
+              onPress={() => router.replace("/login" as any)}
               activeOpacity={0.85}
             >
               <Text style={BUTTON_STYLES.primaryText}>
@@ -130,7 +130,11 @@ export default function ForgotPasswordScreen() {
 
             <TouchableOpacity
               style={styles.backButton}
-              onPress={() => router.back()}
+              onPress={() =>
+                router.canGoBack()
+                  ? router.back()
+                  : router.replace("/login" as any)
+              }
             >
               <ArrowLeft
                 size={15}

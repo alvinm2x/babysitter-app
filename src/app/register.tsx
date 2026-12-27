@@ -2,9 +2,16 @@ import BrandLogo from "@/components/BrandLogo";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { supabase } from "@/utils/supabase";
-import { Link, useRouter } from "expo-router";
-import { Eye, EyeOff, Heart, Home, ShieldCheck } from "lucide-react-native";
-import { useState } from "react";
+import { Link, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  Heart,
+  Home,
+  ShieldCheck,
+} from "lucide-react-native";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -19,15 +26,25 @@ import {
 
 export default function RegisterScreen() {
   const router = useRouter();
+  const { role: paramRole } = useLocalSearchParams<{ role?: string }>();
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState<"parent" | "babysitter">("parent");
+  const [role, setRole] = useState<"parent" | "babysitter">(
+    paramRole === "babysitter" ? "babysitter" : "parent",
+  );
   const [loading, setLoading] = useState(false);
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  useEffect(() => {
+    if (paramRole === "babysitter" || paramRole === "parent") {
+      setRole(paramRole);
+    }
+  }, [paramRole]);
 
   const showAlert = (title: string, message: string) => {
     if (Platform.OS === "web") {
@@ -140,6 +157,17 @@ export default function RegisterScreen() {
       style={styles.pageBg}
       keyboardShouldPersistTaps="handled"
     >
+      <View style={styles.topBackWrap}>
+        <TouchableOpacity
+          style={styles.backToLandingBtn}
+          onPress={() => router.replace("/")}
+          activeOpacity={0.8}
+        >
+          <ArrowLeft size={15} color={COLORS.brandIndigo} strokeWidth={2} />
+          <Text style={styles.backToLandingText}>Volver al inicio</Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.card}>
         <View style={styles.brandHeader}>
           <BrandLogo variant="horizontal" size={34} />
@@ -316,7 +344,7 @@ export default function RegisterScreen() {
 
         <View style={styles.loginLinkRow}>
           <Text style={styles.loginLinkMuted}>¿Ya tienes cuenta? </Text>
-          <Link href="/" style={styles.link}>
+          <Link href="/login" style={styles.link}>
             Inicia sesión aquí
           </Link>
         </View>
@@ -335,7 +363,29 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 18,
-    paddingVertical: 32,
+    paddingVertical: 28,
+  },
+  topBackWrap: {
+    width: "100%",
+    maxWidth: 440,
+    alignItems: "flex-start",
+    marginBottom: 12,
+  },
+  backToLandingBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  backToLandingText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
   },
   card: {
     width: "100%",

@@ -30,7 +30,6 @@ export default function UpdatePasswordScreen() {
         const url = window.location.href;
 
         if (url.includes("access_token=")) {
-          // Extrae los parámetros de la URL independientemente de si usa # o ?
           const paramsString = url.includes("#")
             ? url.split("#")[1]
             : url.split("?")[1];
@@ -75,7 +74,6 @@ export default function UpdatePasswordScreen() {
 
     setLoading(true);
 
-    // Barrera de seguridad: Verificar que Supabase capturó la sesión
     const {
       data: { session },
     } = await supabase.auth.getSession();
@@ -99,7 +97,7 @@ export default function UpdatePasswordScreen() {
         "¡Contraseña actualizada!",
         "Tu contraseña ha sido cambiada con éxito. Ya puedes iniciar sesión.",
       );
-      router.replace("/");
+      router.replace("/login" as any);
     }
   };
 
