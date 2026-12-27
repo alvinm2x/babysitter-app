@@ -32,6 +32,7 @@ import {
   Alert,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -76,6 +77,7 @@ export default function AvatarUploadCard({
     offsetX: 0,
     offsetY: 0,
   });
+  const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [signedPreviewUrl, setSignedPreviewUrl] = useState<string | null>(null);
@@ -100,6 +102,25 @@ export default function AvatarUploadCard({
   const isApproved = verificationStatus === "approved";
   const isReplaceLocked24h = Boolean(avatarPath && hasImminentConfirmedShift);
   const canDeletePhoto = Boolean(avatarPath && !isApproved);
+
+  const getPanLimits = (img: LoadedWebImage | null, zoom: number) => {
+    if (!img) return { maxPanX: 0, maxPanY: 0 };
+    const baseScale = Math.max(
+      PREVIEW_CANVAS_SIZE / img.width,
+      PREVIEW_CANVAS_SIZE / img.height,
+    );
+    const scale = baseScale * zoom;
+    return {
+      maxPanX: Math.max(0, (img.width * scale - PREVIEW_CANVAS_SIZE) / 2),
+      maxPanY: Math.max(0, (img.height * scale - PREVIEW_CANVAS_SIZE) / 2),
+    };
+  };
+
+  const { maxPanX: currentMaxPanX, maxPanY: currentMaxPanY } = getPanLimits(
+    loadedImage,
+    cropParams.zoom,
+  );
+  const canPan = currentMaxPanX > 1 || currentMaxPanY > 1;
 
   useEffect(() => {
     return () => {
@@ -127,6 +148,7 @@ export default function AvatarUploadCard({
     if (loadedImage?.objectUrl) {
       URL.revokeObjectURL(loadedImage.objectUrl);
     }
+    setIsDragging(false);
     setLoadedImage(null);
     setCropParams({ zoom: 1, offsetX: 0, offsetY: 0 });
   };
@@ -245,15 +267,32 @@ export default function AvatarUploadCard({
   };
 
   const handleZoomStep = (delta: number) => {
-    setCropParams((prev) => ({
-      ...prev,
-      zoom: Number(Math.min(2.5, Math.max(1, prev.zoom + delta)).toFixed(2)),
-    }));
+    setCropParams((prev) => {
+      const nextZoom = Number(
+        Math.min(2.5, Math.max(1, prev.zoom + delta)).toFixed(2),
+      );
+      return {
+        ...prev,
+        zoom: nextZoom,
+        ...(nextZoom === 1 && loadedImage?.width === loadedImage?.height
+          ? { offsetX: 0, offsetY: 0 }
+          : {}),
+      };
+    });
+  };
+
+  const handleWheelZoom = (e: any) => {
+    if (!loadedImage || uploading) return;
+    e.preventDefault?.();
+    const delta = e.deltaY < 0 ? 0.1 : -0.1;
+    handleZoomStep(delta);
   };
 
   const handlePointerDown = (e: any) => {
-    if (!loadedImage) return;
+    if (!loadedImage || !canPan || uploading) return;
+    e.preventDefault?.();
     e.currentTarget?.setPointerCapture?.(e.pointerId);
+    setIsDragging(true);
     dragStateRef.current = {
       active: true,
       startX: e.clientX,
@@ -265,17 +304,9 @@ export default function AvatarUploadCard({
 
   const handlePointerMove = (e: any) => {
     if (!dragStateRef.current.active || !loadedImage) return;
+    e.preventDefault?.();
 
-    const nw = loadedImage.width;
-    const nh = loadedImage.height;
-    const baseScale = Math.max(
-      PREVIEW_CANVAS_SIZE / nw,
-      PREVIEW_CANVAS_SIZE / nh,
-    );
-    const scale = baseScale * cropParams.zoom;
-    const maxPanX = Math.max(0, (nw * scale - PREVIEW_CANVAS_SIZE) / 2);
-    const maxPanY = Math.max(0, (nh * scale - PREVIEW_CANVAS_SIZE) / 2);
-
+    const { maxPanX, maxPanY } = getPanLimits(loadedImage, cropParams.zoom);
     const deltaX = e.clientX - dragStateRef.current.startX;
     const deltaY = e.clientY - dragStateRef.current.startY;
 
@@ -303,6 +334,7 @@ export default function AvatarUploadCard({
 
   const handlePointerUp = () => {
     dragStateRef.current.active = false;
+    setIsDragging(false);
   };
 
   const hasPhoto = Boolean(avatarPath);
@@ -510,109 +542,149 @@ export default function AvatarUploadCard({
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.cropperHint}>
-              Arrastra la imagen para centrar tu rostro y ajusta el zoom.
-            </Text>
+            <ScrollView
+              style={styles.cropperScroll}
+              contentContainerStyle={styles.cropperScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={styles.cropperHint}>
+                Ajusta el zoom y arrastra la imagen para centrar tu rostro.
+              </Text>
 
-            <View style={styles.canvasFrame}>
-              {Platform.OS === "web" &&
-                React.createElement("canvas", {
-                  ref: canvasRef,
-                  width: PREVIEW_CANVAS_SIZE,
-                  height: PREVIEW_CANVAS_SIZE,
-                  onPointerDown: handlePointerDown,
-                  onPointerMove: handlePointerMove,
-                  onPointerUp: handlePointerUp,
-                  onPointerCancel: handlePointerUp,
-                  style: {
+              <View style={styles.canvasFrame}>
+                {Platform.OS === "web" &&
+                  React.createElement("canvas", {
+                    ref: canvasRef,
                     width: PREVIEW_CANVAS_SIZE,
                     height: PREVIEW_CANVAS_SIZE,
-                    borderRadius: "50%",
-                    cursor: "grab",
-                    touchAction: "none",
-                    display: "block",
-                  },
-                })}
-            </View>
+                    onPointerDown: handlePointerDown,
+                    onPointerMove: handlePointerMove,
+                    onPointerUp: handlePointerUp,
+                    onPointerCancel: handlePointerUp,
+                    onWheel: handleWheelZoom,
+                    style: {
+                      width: PREVIEW_CANVAS_SIZE,
+                      height: PREVIEW_CANVAS_SIZE,
+                      borderRadius: "50%",
+                      cursor: !canPan
+                        ? "default"
+                        : isDragging
+                          ? "grabbing"
+                          : "grab",
+                      touchAction: "none",
+                      userSelect: "none",
+                      display: "block",
+                    },
+                  })}
+              </View>
 
-            <View style={styles.dragHintRow}>
-              <Move size={13} color={COLORS.textMuted} strokeWidth={2} />
-              <Text style={styles.dragHintText}>
-                Arrastra sobre el círculo para mover
+              <View style={styles.dragHintRow}>
+                {canPan ? (
+                  <Move size={13} color={COLORS.brandIndigo} strokeWidth={2} />
+                ) : (
+                  <ZoomIn size={13} color={COLORS.textMuted} strokeWidth={2} />
+                )}
+                <Text
+                  style={[
+                    styles.dragHintText,
+                    canPan && { color: COLORS.brandIndigo },
+                  ]}
+                >
+                  {canPan
+                    ? "Arrastra sobre el círculo para mover"
+                    : "Foto encuadrada al 100%: acerca con (+) para moverla"}
+                </Text>
+              </View>
+
+              <View style={styles.zoomControlsRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.zoomBtn,
+                    cropParams.zoom <= 1 && { opacity: 0.45 },
+                  ]}
+                  onPress={() => handleZoomStep(-0.15)}
+                  disabled={cropParams.zoom <= 1 || uploading}
+                >
+                  <ZoomOut
+                    size={16}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={2}
+                  />
+                </TouchableOpacity>
+
+                <Text style={styles.zoomLabel}>
+                  Zoom {Math.round(cropParams.zoom * 100)}%
+                </Text>
+
+                <TouchableOpacity
+                  style={[
+                    styles.zoomBtn,
+                    cropParams.zoom >= 2.5 && { opacity: 0.45 },
+                  ]}
+                  onPress={() => handleZoomStep(0.15)}
+                  disabled={cropParams.zoom >= 2.5 || uploading}
+                >
+                  <ZoomIn
+                    size={16}
+                    color={COLORS.brandIndigo}
+                    strokeWidth={2}
+                  />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.resetBtn}
+                  onPress={() =>
+                    setCropParams({ zoom: 1, offsetX: 0, offsetY: 0 })
+                  }
+                  disabled={uploading}
+                >
+                  <RotateCcw
+                    size={13}
+                    color={COLORS.textSecondary}
+                    strokeWidth={2}
+                  />
+                  <Text style={styles.resetBtnText}>Centrar</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.consentText}>
+                Al guardar, confirmas que apareces solo tú (sin niños) y
+                autorizas su uso exclusivo para verificación y reconocimiento
+                presencial en turnos confirmados (Ley 21.719).
               </Text>
-            </View>
 
-            <View style={styles.zoomControlsRow}>
               <TouchableOpacity
-                style={styles.zoomBtn}
-                onPress={() => handleZoomStep(-0.15)}
-                disabled={cropParams.zoom <= 1 || uploading}
+                style={[
+                  BUTTON_STYLES.primary,
+                  { width: "100%", marginBottom: 6 },
+                ]}
+                onPress={handleSaveCroppedPhoto}
+                disabled={uploading}
+                activeOpacity={0.85}
               >
-                <ZoomOut size={16} color={COLORS.brandIndigo} strokeWidth={2} />
+                {uploading ? (
+                  <View style={styles.btnContentRow}>
+                    <ActivityIndicator
+                      size="small"
+                      color={COLORS.textInverse}
+                    />
+                    <Text style={BUTTON_STYLES.primaryText}>
+                      Comprimiendo y guardando...
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={BUTTON_STYLES.primaryText}>Guardar foto</Text>
+                )}
               </TouchableOpacity>
 
-              <Text style={styles.zoomLabel}>
-                Zoom {Math.round(cropParams.zoom * 100)}%
-              </Text>
-
               <TouchableOpacity
-                style={styles.zoomBtn}
-                onPress={() => handleZoomStep(0.15)}
-                disabled={cropParams.zoom >= 2.5 || uploading}
-              >
-                <ZoomIn size={16} color={COLORS.brandIndigo} strokeWidth={2} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.resetBtn}
-                onPress={() =>
-                  setCropParams({ zoom: 1, offsetX: 0, offsetY: 0 })
-                }
+                style={styles.cancelLinkBtn}
+                onPress={closeCropper}
                 disabled={uploading}
               >
-                <RotateCcw
-                  size={13}
-                  color={COLORS.textSecondary}
-                  strokeWidth={2}
-                />
-                <Text style={styles.resetBtnText}>Centrar</Text>
+                <Text style={styles.cancelLinkText}>Cancelar</Text>
               </TouchableOpacity>
-            </View>
-
-            <Text style={styles.consentText}>
-              Al guardar, confirmas que apareces solo tú (sin niños) y autorizas
-              su uso exclusivo para verificación y reconocimiento presencial en
-              turnos confirmados (Ley 21.719).
-            </Text>
-
-            <TouchableOpacity
-              style={[
-                BUTTON_STYLES.primary,
-                { width: "100%", marginBottom: 6 },
-              ]}
-              onPress={handleSaveCroppedPhoto}
-              disabled={uploading}
-              activeOpacity={0.85}
-            >
-              {uploading ? (
-                <View style={styles.btnContentRow}>
-                  <ActivityIndicator size="small" color={COLORS.textInverse} />
-                  <Text style={BUTTON_STYLES.primaryText}>
-                    Comprimiendo y guardando...
-                  </Text>
-                </View>
-              ) : (
-                <Text style={BUTTON_STYLES.primaryText}>Guardar foto</Text>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelLinkBtn}
-              onPress={closeCropper}
-              disabled={uploading}
-            >
-              <Text style={styles.cancelLinkText}>Cancelar</Text>
-            </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -829,12 +901,14 @@ const styles = StyleSheet.create({
   cropperCard: {
     width: "100%",
     maxWidth: 400,
+    maxHeight: "92%",
     backgroundColor: COLORS.bgSurface,
     borderRadius: RADII.xl,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
-    padding: 20,
-    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 14,
     ...SHADOWS.modal,
   },
   cropperHeader: {
@@ -842,7 +916,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 6,
+    marginBottom: 8,
+  },
+  cropperScroll: {
+    width: "100%",
+  },
+  cropperScrollContent: {
+    alignItems: "center",
+    paddingBottom: 4,
   },
   cropperTitle: {
     fontFamily: FONTS.bold,
@@ -862,7 +943,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     textAlign: "center",
-    marginBottom: 14,
+    marginBottom: 12,
   },
   canvasFrame: {
     width: PREVIEW_CANVAS_SIZE + 8,
@@ -878,6 +959,7 @@ const styles = StyleSheet.create({
   dragHintRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 5,
     marginTop: 8,
     marginBottom: 12,
@@ -886,6 +968,7 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.medium,
     fontSize: 11.5,
     color: COLORS.textMuted,
+    textAlign: "center",
   },
   zoomControlsRow: {
     flexDirection: "row",
