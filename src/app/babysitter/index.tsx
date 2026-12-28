@@ -1994,37 +1994,44 @@ export default function BabysitterHomeScreen() {
     switch (paymentStatus) {
       case "held":
         return {
-          label: "Fondos protegidos en custodia (Escrow)",
-          ...BADGE_TONES.escrow,
+          label: "Pago Asegurado · Listo para el turno",
+          isProtected: true,
+          ...BADGE_TONES.verified,
         };
       case "ready_for_payout":
         return {
           label: "En proceso de transferencia (24–48h hábiles)",
+          isProtected: false,
           ...BADGE_TONES.overnight,
         };
       case "paid_out":
         return {
           label: "Pago transferido",
+          isProtected: true,
           ...BADGE_TONES.verified,
         };
       case "refund_pending":
         return {
           label: "Reembolso en proceso",
+          isProtected: false,
           ...BADGE_TONES.warning,
         };
       case "refunded":
         return {
           label: "Reembolsado a la familia",
+          isProtected: false,
           ...BADGE_TONES.neutral,
         };
       case "expired":
         return {
           label: "Plazo de pago expirado",
+          isProtected: false,
           ...BADGE_TONES.neutral,
         };
       default:
         return {
-          label: "Esperando confirmación",
+          label: "Esperando pago de la familia",
+          isProtected: false,
           ...BADGE_TONES.warning,
         };
     }
@@ -2545,7 +2552,7 @@ export default function BabysitterHomeScreen() {
                           <Text style={styles.privacyLockDesc}>
                             Por seguridad de las familias, la dirección exacta y
                             el WhatsApp se desbloquean al confirmarse la reserva
-                            con pago protegido.
+                            con Pago Protegido.
                           </Text>
 
                           {canShowApproxMap && (
@@ -2681,8 +2688,8 @@ export default function BabysitterHomeScreen() {
                               {reqFin.commissionRate > 0
                                 ? " (IVA incluido)"
                                 : ""}{" "}
-                              cubre verificación, procesamiento de pagos,
-                              custodia segura (Escrow), soporte y tecnología.
+                              cubre verificación, procesamiento de pagos, Pago
+                              Protegido, soporte y tecnología.
                             </Text>
                             <TouchableOpacity
                               onPress={() =>
@@ -2706,6 +2713,13 @@ export default function BabysitterHomeScreen() {
                                 },
                               ]}
                             >
+                              {payBadge.isProtected && (
+                                <ShieldCheck
+                                  size={14}
+                                  color={payBadge.text}
+                                  strokeWidth={2.2}
+                                />
+                              )}
                               <Text
                                 style={[
                                   styles.paymentStatusPillText,
@@ -3467,8 +3481,7 @@ export default function BabysitterHomeScreen() {
                                     ? " (IVA incluido)"
                                     : ""}{" "}
                                   cubre verificación, procesamiento de pagos,
-                                  custodia segura (Escrow), soporte y uso de
-                                  plataforma.
+                                  Pago Protegido, soporte y uso de plataforma.
                                 </Text>
                               </View>
 
@@ -3481,6 +3494,13 @@ export default function BabysitterHomeScreen() {
                                   },
                                 ]}
                               >
+                                {payBadge.isProtected && (
+                                  <ShieldCheck
+                                    size={14}
+                                    color={payBadge.text}
+                                    strokeWidth={2.2}
+                                  />
+                                )}
                                 <Text
                                   style={[
                                     styles.paymentStatusPillText,
@@ -4115,8 +4135,8 @@ export default function BabysitterHomeScreen() {
 
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
-                  Al cancelar, la reserva quedará anulada y los fondos retenidos
-                  en custodia se marcarán para reembolso 100% a la familia.
+                  Al cancelar, la reserva quedará anulada y el Pago Protegido se
+                  marcará para reembolso 100% a la familia.
                 </Text>
               </View>
 
@@ -5085,11 +5105,14 @@ const styles = StyleSheet.create({
   },
   paymentStatusPill: {
     marginTop: 8,
-    paddingVertical: 6,
+    paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: RADII.sm,
     borderWidth: 1,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
   },
   paymentStatusPillText: {
     fontFamily: FONTS.bold,

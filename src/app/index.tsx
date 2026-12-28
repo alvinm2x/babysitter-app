@@ -1,6 +1,6 @@
 import BrandLogo from "@/components/BrandLogo";
 import {
-  consumeGoogleRawNonce,
+  completeGoogleOidcFromUrl,
   consumePendingGoogleRole,
 } from "@/components/GoogleSignInButton";
 import TermsModal from "@/components/TermsModal";
@@ -37,7 +37,7 @@ import {
   Unlock,
   User,
   Users,
-  Wallet
+  Wallet,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -103,8 +103,8 @@ const HOW_IT_WORKS_STEPS = [
   },
   {
     num: "3",
-    title: "Confirma con pago protegido",
-    desc: "Al aceptar la niñera y acreditarse el pago en custodia, se desbloquean foto, dirección exacta y chat en vivo.",
+    title: "Confirma con Pago Protegido",
+    desc: "Al aceptar la niñera y acreditarse el Pago Protegido, se desbloquean foto, dirección exacta y chat en vivo.",
   },
 ] as const;
 
@@ -121,15 +121,15 @@ const FAQ_ITEMS = [
     id: "privacy",
     question: "¿Cuándo se ven la foto de la niñera y mi dirección exacta?",
     answer:
-      "Mientras buscas o esperas respuesta, solo se muestran iniciales y la comuna con un radio aproximado (~600 m). Al confirmarse el turno con pago protegido, se desbloquean la foto verificada de la niñera, tu dirección exacta y el WhatsApp. Al finalizar, todo vuelve a archivarse.",
+      "Mientras buscas o esperas respuesta, solo se muestran iniciales y la comuna con un radio aproximado (~600 m). Al confirmarse el turno con Pago Protegido, se desbloquean la foto verificada de la niñera, tu dirección exacta y el WhatsApp. Al finalizar, todo vuelve a archivarse.",
     legalSection: "privacy" as const,
     legalLabel: "Ver política de privacidad",
   },
   {
     id: "escrow",
-    question: "¿Cómo funciona el Pago Protegido en Custodia (Escrow)?",
+    question: "¿Cómo funciona el Pago Protegido?",
     answer:
-      "Solicitar una niñera no tiene costo. Solo cuando ella acepta se activa el pago protegido: MiBabysitter resguarda los fondos hasta el término del turno y luego transfiere la ganancia a la niñera en 24–48 horas hábiles. Contamos con política clara de cancelación y reembolso.",
+      "Solicitar una niñera no tiene costo. Solo cuando ella acepta se activa el Pago Protegido: MiBabysitter resguarda el monto hasta el término del turno y luego transfiere la ganancia líquida a la niñera en 24–48 horas hábiles. Contamos con política clara de cancelación y reembolso.",
     legalSection: "mandate" as const,
     legalLabel: "Ver mandato y cancelaciones",
   },
@@ -289,61 +289,17 @@ export default function LandingScreen() {
           return;
         }
 
-        // Retorno oficial de Google OIDC (redirect_uri = window.location.origin)
-        if (hash.includes("id_token=") || hash.includes("error=")) {
-          const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
-          const idToken = hashParams.get("id_token");
-          const oauthError = hashParams.get("error");
-
-          window.history.replaceState(
-            null,
-            "",
-            window.location.pathname + window.location.search,
-          );
-
-          if (oauthError) {
-            consumeGoogleRawNonce();
-            consumePendingGoogleRole();
-            if (oauthError !== "access_denied") {
-              showAlert(
-                "Error con Google",
-                `No se pudo iniciar (${oauthError}).`,
-              );
-            }
-            router.replace("/login" as any);
+        const oidcResult = await completeGoogleOidcFromUrl();
+        if (oidcResult.handled) {
+          if (oidcResult.user) {
+            await routeAuthenticatedUser(oidcResult.user, true);
             return;
           }
-
-          if (idToken) {
-            const rawNonce = consumeGoogleRawNonce();
-            try {
-              const { data, error } = await supabase.auth.signInWithIdToken({
-                provider: "google",
-                token: idToken,
-                ...(rawNonce ? { nonce: rawNonce } : {}),
-              });
-
-              if (error) {
-                consumePendingGoogleRole();
-                showAlert("Error con Google", error.message);
-                router.replace("/login" as any);
-                return;
-              }
-
-              if (data?.user) {
-                await routeAuthenticatedUser(data.user, true);
-                return;
-              }
-            } catch (err: any) {
-              consumePendingGoogleRole();
-              showAlert(
-                "Error con Google",
-                err?.message || "No se pudo validar tu cuenta de Google.",
-              );
-              router.replace("/login" as any);
-              return;
-            }
+          if (oidcResult.error) {
+            showAlert("Error con Google", oidcResult.error);
           }
+          router.replace("/login" as any);
+          return;
         }
       }
 
@@ -473,8 +429,8 @@ export default function LandingScreen() {
 
             <Text style={styles.heroSubtitle}>
               Entrevistamos y verificamos cada perfil antes de publicarlo.
-              Reserva con privacidad escalonada y pago protegido en custodia
-              hasta el término del turno.
+              Reserva con privacidad escalonada y Pago Protegido hasta el
+              término del turno.
             </Text>
 
             <View style={[styles.heroCtaGroup, isWide && styles.heroCtaRow]}>
@@ -519,8 +475,7 @@ export default function LandingScreen() {
             </View>
 
             <Text style={styles.heroMicroCopy}>
-              Registro gratuito · Sin cobros al solicitar · Pago protegido en
-              custodia
+              Registro gratuito · Sin cobros al solicitar · Pago Protegido
             </Text>
 
             <View style={styles.heroProofBar}>
@@ -548,9 +503,7 @@ export default function LandingScreen() {
                   color={COLORS.brandIndigo}
                   strokeWidth={2.1}
                 />
-                <Text style={styles.heroProofText}>
-                  Pago en custodia (Escrow)
-                </Text>
+                <Text style={styles.heroProofText}>Pago Protegido</Text>
               </View>
             </View>
           </View>
@@ -624,7 +577,7 @@ export default function LandingScreen() {
               </View>
             </View>
 
-            {/* Estado 2: Al confirmar con pago protegido */}
+            {/* Estado 2: Al confirmar con Pago Protegido */}
             <View
               style={[
                 styles.demoCard,
@@ -639,7 +592,7 @@ export default function LandingScreen() {
                   strokeWidth={2.2}
                 />
                 <Text style={styles.demoStepTextSage}>
-                  2. Al confirmar con pago protegido
+                  2. Al confirmar con Pago Protegido
                 </Text>
               </View>
 
@@ -654,13 +607,13 @@ export default function LandingScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.demoMockName}>Turno confirmado</Text>
                   <View style={styles.demoVerifiedInline}>
-                    <CheckCircle2
+                    <ShieldCheck
                       size={12}
                       color={COLORS.statusSuccess}
                       strokeWidth={2.2}
                     />
                     <Text style={styles.demoVerifiedText}>
-                      Pago protegido en custodia
+                      Pago Protegido · Resguardado
                     </Text>
                   </View>
                 </View>
@@ -839,8 +792,8 @@ export default function LandingScreen() {
                   strokeWidth={2.1}
                 />
                 <Text style={styles.sitterPerkText}>
-                  Turnos con fondos protegidos, transferencia en 24–48h hábiles
-                  y canal directo con Soporte.
+                  Turnos con Pago Asegurado, transferencia en 24–48h hábiles y
+                  canal directo con Soporte.
                 </Text>
               </View>
             </View>

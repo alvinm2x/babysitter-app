@@ -1940,37 +1940,44 @@ export default function ParentHomeScreen() {
     switch (paymentStatus) {
       case "held":
         return {
-          label: "Pago Protegido en Custodia (Escrow)",
-          ...BADGE_TONES.escrow,
+          label: "Pago Protegido",
+          isProtected: true,
+          ...BADGE_TONES.verified,
         };
       case "ready_for_payout":
         return {
           label: "En proceso de liberación (24–48h hábiles)",
+          isProtected: false,
           ...BADGE_TONES.overnight,
         };
       case "paid_out":
         return {
           label: "Liquidado a la niñera",
+          isProtected: true,
           ...BADGE_TONES.verified,
         };
       case "refund_pending":
         return {
           label: "Reembolso en proceso",
+          isProtected: false,
           ...BADGE_TONES.warning,
         };
       case "refunded":
         return {
           label: "Reembolsado",
+          isProtected: false,
           ...BADGE_TONES.neutral,
         };
       case "expired":
         return {
           label: "Plazo de pago expirado",
+          isProtected: false,
           ...BADGE_TONES.neutral,
         };
       default:
         return {
-          label: "Pendiente de cobro / retención",
+          label: "Pendiente de pago",
+          isProtected: false,
           ...BADGE_TONES.warning,
         };
     }
@@ -2586,7 +2593,7 @@ export default function ParentHomeScreen() {
                             activeOpacity={0.8}
                           >
                             <View style={styles.breakdownToggleLeft}>
-                              <Lock
+                              <ShieldCheck
                                 size={14}
                                 color={COLORS.brandPeachDark}
                                 strokeWidth={2}
@@ -2645,7 +2652,11 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión y custodia App ({reqFin.feeLabel})
+                                  Servicio y Pago Protegido ({reqFin.feeLabel}
+                                  {reqFin.commissionRate > 0
+                                    ? " IVA incl."
+                                    : ""}
+                                  )
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -2669,6 +2680,13 @@ export default function ParentHomeScreen() {
                                   },
                                 ]}
                               >
+                                {payBadge.isProtected && (
+                                  <ShieldCheck
+                                    size={14}
+                                    color={payBadge.text}
+                                    strokeWidth={2.2}
+                                  />
+                                )}
                                 <Text
                                   style={[
                                     styles.paymentStatusPillText,
@@ -2911,8 +2929,8 @@ export default function ParentHomeScreen() {
                             />
                             <Text style={styles.pendingPrivacyHint}>
                               Tu dirección exacta y WhatsApp permanecen ocultos
-                              hasta que {sitter.first_name} acepte y el pago
-                              quede protegido.
+                              hasta que {sitter.first_name} acepte y se confirme
+                              el Pago Protegido.
                             </Text>
                           </View>
 
@@ -2996,7 +3014,11 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión y custodia App ({reqFin.feeLabel})
+                                  Servicio y Pago Protegido ({reqFin.feeLabel}
+                                  {reqFin.commissionRate > 0
+                                    ? " IVA incl."
+                                    : ""}
+                                  )
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -3208,7 +3230,7 @@ export default function ParentHomeScreen() {
                         onPress={() => toggleBreakdown("hist_" + item.id)}
                       >
                         <View style={styles.breakdownToggleLeft}>
-                          <Lock
+                          <ShieldCheck
                             size={14}
                             color={COLORS.brandPeachDark}
                             strokeWidth={2}
@@ -3257,7 +3279,8 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Comisión plataforma ({histFin.feeLabel})
+                              Servicio y Pago Protegido ({histFin.feeLabel}
+                              {histFin.commissionRate > 0 ? " IVA incl." : ""})
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histFee)}
@@ -3272,6 +3295,13 @@ export default function ParentHomeScreen() {
                               },
                             ]}
                           >
+                            {payBadge.isProtected && (
+                              <ShieldCheck
+                                size={14}
+                                color={payBadge.text}
+                                strokeWidth={2.2}
+                              />
+                            )}
                             <Text
                               style={[
                                 styles.paymentStatusPillText,
@@ -3356,7 +3386,7 @@ export default function ParentHomeScreen() {
                   Antes de confirmar el pago, la niñera solo ve tu{" "}
                   <Text style={styles.boldText}>comuna</Text>. Tu dirección
                   exacta y WhatsApp se revelan únicamente cuando la reserva
-                  queda confirmada con pago protegido.
+                  queda confirmada con Pago Protegido.
                 </Text>
               </View>
 
@@ -3964,23 +3994,24 @@ export default function ParentHomeScreen() {
                         </View>
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Comisión y custodia Escrow ({modalSplit.feeLabel}
+                            Servicio y Pago Protegido ({modalSplit.feeLabel}
                             {modalSplit.commissionRate > 0 ? " IVA incl." : ""})
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalPlatformFee)}
                           </Text>
                         </View>
-                        <View style={styles.escrowHelperBox}>
+                        <View style={styles.protectedPayHelperBox}>
                           <ShieldCheck
                             size={14}
-                            color={COLORS.brandPeachDark}
-                            strokeWidth={2}
+                            color={COLORS.statusSuccess}
+                            strokeWidth={2.2}
                           />
-                          <Text style={styles.escrowHelperText}>
+                          <Text style={styles.protectedPayHelperText}>
                             No se cobra al solicitar. Solo pagas cuando{" "}
-                            {selectedSitter.first_name} acepte; el monto queda
-                            protegido en custodia hasta el término del turno.
+                            {selectedSitter.first_name} acepte; tu Pago
+                            Protegido queda resguardado hasta el término del
+                            turno.
                           </Text>
                         </View>
                       </View>
@@ -4113,7 +4144,7 @@ export default function ParentHomeScreen() {
                     La niñera solo verá tu{" "}
                     <Text style={styles.boldText}>comuna</Text> antes de
                     aceptar. Tu dirección exacta y WhatsApp se desbloquean
-                    únicamente al confirmarse la reserva con pago protegido.
+                    únicamente al confirmarse la reserva con Pago Protegido.
                   </Text>
                 </View>
 
@@ -5301,11 +5332,14 @@ const styles = StyleSheet.create({
   },
   paymentStatusPill: {
     marginTop: 8,
-    paddingVertical: 6,
+    paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: RADII.sm,
     borderWidth: 1,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
   },
   paymentStatusPillText: {
     fontFamily: FONTS.bold,
@@ -5786,22 +5820,22 @@ const styles = StyleSheet.create({
   modalBreakdownInner: {
     marginTop: 8,
   },
-  escrowHelperBox: {
+  protectedPayHelperBox: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 7,
-    backgroundColor: COLORS.brandPeachSoft,
+    backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
-    borderColor: COLORS.brandPeachBorder,
+    borderColor: COLORS.brandSageBorder,
     padding: 9,
     borderRadius: RADII.sm,
     marginTop: 8,
   },
-  escrowHelperText: {
+  protectedPayHelperText: {
     flex: 1,
     fontFamily: FONTS.regular,
     fontSize: 12,
-    color: COLORS.brandPeachDark,
+    color: COLORS.brandSageDark,
     lineHeight: 17,
   },
   legalDisclaimerBox: {

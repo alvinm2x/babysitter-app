@@ -50,7 +50,6 @@ import {
   Eye,
   Flame,
   Landmark,
-  Lock,
   Mail,
   MapPin,
   MessageCircle,
@@ -66,7 +65,7 @@ import {
   Star,
   Users,
   Wallet,
-  X,
+  X
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -400,12 +399,12 @@ const getConciergeTemplates = (req: any) => {
     {
       id: "payment",
       label: "Pago",
-      text: `Hola ${parentName}, te escribimos desde Soporte MiBabysitter. Tu turno del ${jobDate} con ${sitterName} ya está aceptado; recuerda confirmar el pago protegido para liberar los datos de contacto.`,
+      text: `Hola ${parentName}, te escribimos desde Soporte MiBabysitter. Tu turno del ${jobDate} con ${sitterName} ya está aceptado; recuerda confirmar el Pago Protegido para liberar los datos de contacto.`,
     },
     {
       id: "close",
       label: "Cierre",
-      text: `Hola, desde Soporte MiBabysitter vemos que el horario del turno (${jobTime}) ya finalizó. Recuerden marcar el servicio como completado para liberar el pago protegido.`,
+      text: `Hola, desde Soporte MiBabysitter vemos que el horario del turno (${jobTime}) ya finalizó. Recuerden marcar el servicio como completado para liberar el Pago Protegido.`,
     },
   ];
 };
@@ -507,7 +506,7 @@ const evaluateJobAlert = (req: any) => {
       badgeBorder: COLORS.brandSageBorder,
       badgeText: COLORS.statusSuccess,
       badge: "EN REGLA",
-      message: "Todo listo. Fondos protegidos en custodia (Escrow).",
+      message: "Todo listo. Pago Protegido acreditado y resguardado.",
       actionType: "none",
     };
   }
@@ -609,7 +608,7 @@ export default function AdminDashboardScreen() {
     [key: string]: boolean;
   }>({});
 
-  // DETALLE INTERACTIVO DE ESCROW ACTIVO (ÍTEM #27)
+  // DETALLE INTERACTIVO DE PAGO PROTEGIDO ACTIVO (ÍTEM #27)
   const [showEscrowDetail, setShowEscrowDetail] = useState(false);
 
   // ESTADOS DEL CHAT OPERATIVO DE SOPORTE EN TURNOS (ÍTEM #26 + #24 FASE 2)
@@ -1784,7 +1783,7 @@ export default function AdminDashboardScreen() {
     const { total } = getRequestFinancials(req, activeCommissionRate);
 
     confirmAction(
-      "Cancelar y Reembolsar Escrow",
+      "Cancelar y reembolsar Pago Protegido",
       `¿Seguro que deseas cancelar el turno del ${req.job_date || ""} (${parentName} ↔ ${sitterName}) y marcar ${formatCLP(total)} como reembolsado? Esta acción notificará a ambas partes.`,
       () => executeRefundEscrow(req),
       "Sí, reembolsar",
@@ -3222,7 +3221,7 @@ export default function AdminDashboardScreen() {
                     ]}
                   >
                     <View style={styles.escrowKpiHeaderRow}>
-                      <Text style={styles.financeLabel}>Escrow activo</Text>
+                      <Text style={styles.financeLabel}>Pago Protegido</Text>
                       <View style={styles.escrowToggleRow}>
                         <Text style={styles.escrowToggleHint}>
                           {showEscrowDetail ? "Ocultar" : "Detalle"}
@@ -3253,8 +3252,8 @@ export default function AdminDashboardScreen() {
                     <Text style={styles.escrowCountNote}>
                       {escrowItems.length}{" "}
                       {escrowItems.length === 1
-                        ? "turno en custodia"
-                        : "turnos en custodia"}
+                        ? "turno resguardado"
+                        : "turnos resguardados"}
                       {escrowNeedsCloseCount > 0
                         ? ` (${escrowNeedsCloseCount} por cerrar)`
                         : ""}
@@ -3422,13 +3421,13 @@ export default function AdminDashboardScreen() {
                   <View style={styles.escrowSectionContainer}>
                     <View style={styles.escrowSectionHeader}>
                       <View style={styles.inlineHeaderRow}>
-                        <Lock
+                        <ShieldCheck
                           size={15}
                           color={COLORS.brandPeachDark}
                           strokeWidth={2}
                         />
                         <Text style={styles.escrowSectionTitle}>
-                          Fondos en Escrow ({escrowItems.length})
+                          Pagos Protegidos activos ({escrowItems.length})
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -3467,7 +3466,7 @@ export default function AdminDashboardScreen() {
 
                     {escrowItems.length === 0 ? (
                       <Text style={styles.emptySub}>
-                        No hay fondos retenidos en Escrow actualmente.
+                        No hay Pagos Protegidos activos actualmente.
                       </Text>
                     ) : (
                       escrowItems.map(({ req, escrowState, financials }) => {
@@ -3544,7 +3543,7 @@ export default function AdminDashboardScreen() {
                             <View style={styles.escrowMoneyGrid}>
                               <View style={styles.escrowMoneyCell}>
                                 <Text style={styles.escrowMoneyLabel}>
-                                  Retenido (100%)
+                                  Resguardado (100%)
                                 </Text>
                                 <Text
                                   style={[
@@ -4198,7 +4197,7 @@ export default function AdminDashboardScreen() {
                         ]}
                       >
                         {activeChatReq.payment_status === "held"
-                          ? "Escrow"
+                          ? "Pago Protegido"
                           : activeChatReq.status === "accepted"
                             ? "Aceptada"
                             : "Pendiente"}
@@ -5157,7 +5156,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  // TESORERÍA Y ESCROW
+  // TESORERÍA Y PAGO PROTEGIDO
   financeGrid: {
     flexDirection: "row",
     flexWrap: "wrap",

@@ -88,15 +88,16 @@ export default function TermsModal({
               ]}
             >
               <Text style={styles.sectionTitle}>
-                2. Mandato de Recaudación, Custodia (Escrow) y Liquidación
+                2. Mandato de Recaudación, Pago Protegido y Liquidación
               </Text>
               <Text style={styles.paragraph}>
-                Al pagar una reserva, la familia otorga a MiBabysitter.cl
-                mandato expreso para recaudar el 100% del monto acordado por
-                cuenta de terceros, custodiar los fondos hasta el término del
-                turno, descontar la comisión de uso de plataforma (
+                Al pagar una reserva bajo modalidad de Pago Protegido, la
+                familia otorga a MiBabysitter.cl mandato expreso para recaudar
+                el 100% del monto acordado por cuenta de terceros, resguardar
+                los fondos hasta el término del turno, descontar la comisión de
+                uso de plataforma (
                 <Text style={styles.bold}>{feeLabel} IVA incluido</Text>, que
-                cubre verificación, tecnología, soporte, custodia y
+                cubre verificación, tecnología, soporte, Pago Protegido y
                 procesamiento de pagos) y transferir el saldo líquido (
                 <Text style={styles.bold}>{payoutLabel}</Text>) a la cuenta
                 bancaria informada por la niñera.
@@ -210,8 +211,8 @@ export default function TermsModal({
                 • <Text style={styles.bold}>Privacidad de ubicación:</Text>{" "}
                 Antes de confirmarse el pago, la niñera solo visualiza la comuna
                 y un radio aproximado. La dirección exacta y el teléfono se
-                revelan únicamente en turnos confirmados con pago en custodia y
-                se archivan al finalizar el servicio.
+                revelan únicamente en turnos confirmados con Pago Protegido y se
+                archivan al finalizar el servicio.
               </Text>
               <Text style={styles.paragraph}>
                 •{" "}
