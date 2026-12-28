@@ -21,6 +21,12 @@ import {
 } from "@/theme/tokens";
 import { isAvatarUnlockedForJob } from "@/utils/avatarUtils";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
+import {
+  calculateCommissionSplit,
+  DEFAULT_COMMISSION_RATE,
+  fetchActiveCommissionRate,
+  resolveRequestFinancials,
+} from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
 import {
   AVAILABLE_START_TIMES,
@@ -134,7 +140,6 @@ const formatAddressWithCommune = (rawAddress: string, commune: string) => {
 };
 
 const MAX_BOOKING_DAYS_AHEAD = 30;
-const PLATFORM_COMMISSION_RATE = 0.3;
 
 const showAlert = (title: string, message: string) => {
   if (Platform.OS === "web") {
@@ -198,6 +203,11 @@ export default function ParentHomeScreen() {
     null,
   );
 
+  // TASA DE COMISIÓN DINÁMICA (#40)
+  const [activeCommissionRate, setActiveCommissionRate] = useState<number>(
+    DEFAULT_COMMISSION_RATE,
+  );
+
   // RELOJ REACTIVO Y MODALES DE CIERRE PROTEGIDO (#29 FASE 1)
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
@@ -214,10 +224,13 @@ export default function ParentHomeScreen() {
     hasStarted: boolean;
   } | null>(null);
 
-  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + #30 FASE 2 + #36)
+  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + #30 FASE 2 + #36 + #40)
   const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
   const [termsHighlightSection, setTermsHighlightSection] = useState<
     "mandate" | "cancellation" | "privacy" | "verification" | undefined
+  >(undefined);
+  const [termsCommissionRate, setTermsCommissionRate] = useState<
+    number | undefined
   >(undefined);
   const [acceptedTermsInModal, setAcceptedTermsInModal] =
     useState<boolean>(false);
@@ -325,9 +338,16 @@ export default function ParentHomeScreen() {
 
   const openTermsModal = (
     section?: "mandate" | "cancellation" | "privacy" | "verification",
+    rate?: number,
   ) => {
     setTermsHighlightSection(section);
+    setTermsCommissionRate(rate);
     setShowTermsModal(true);
+  };
+
+  const loadActiveCommissionRate = async () => {
+    const rate = await fetchActiveCommissionRate(true);
+    setActiveCommissionRate(rate);
   };
 
   const isAddressVerified = Boolean(
@@ -730,6 +750,7 @@ export default function ParentHomeScreen() {
       }
 
       await Promise.all([
+        loadActiveCommissionRate(),
         loadMyRequests(),
         loadHistoryRequests(),
         loadParentProfile(),
@@ -1219,7 +1240,7 @@ export default function ParentHomeScreen() {
       const { data, error } = await supabase
         .from("job_requests")
         .select(
-          "id, babysitter_id, status, job_date, job_time, total_amount, platform_fee, babysitter_payout, payment_status, payment_expires_at, payment_confirmed_at, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, terms_version, terms_accepted_at, created_at",
+          "id, babysitter_id, status, job_date, job_time, total_amount, commission_rate, platform_fee, babysitter_payout, payment_status, payment_expires_at, payment_confirmed_at, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, terms_version, terms_accepted_at, created_at",
         )
         .eq("parent_id", user.id)
         .in("status", ["pending", "accepted"])
@@ -1302,6 +1323,7 @@ export default function ParentHomeScreen() {
     setSelectedSitter(sitter);
     setShowModalPriceBreakdown(false);
     setAcceptedTermsInModal(false);
+    fetchActiveCommissionRate().then(setActiveCommissionRate);
   };
 
   const handleInitiateRequestBabysitter = (babysitterId: string) => {
@@ -1477,7 +1499,7 @@ export default function ParentHomeScreen() {
     }
   };
 
-  // CREACIÓN INMUTABLE DE RESERVAS EN JOB_REQUESTS (#17 FASE 1)
+  // CREACIÓN INMUTABLE DE RESERVAS EN JOB_REQUESTS (#17 FASE 1 + #40)
   const confirmRequestBabysitter = async (babysitterId: string) => {
     const durationHours = getDurationHours(
       selectedGlobalStartTime,
@@ -1502,9 +1524,6 @@ export default function ParentHomeScreen() {
 
     const hourlyRate = Number(selectedSitter?.hourly_rate) || 10000;
     const totalAmount = Math.round(durationHours * hourlyRate);
-    const platformFee = Math.round(totalAmount * PLATFORM_COMMISSION_RATE);
-    const babysitterPayout = totalAmount - platformFee;
-
     const timeRangeString = formatJobTimeRange(
       selectedGlobalStartTime,
       selectedGlobalEndTime,
@@ -1516,6 +1535,14 @@ export default function ParentHomeScreen() {
         data: { user },
       } = await supabase.auth.getUser();
       if (!user) throw new Error("No hay sesión activa");
+
+      const latestRate = await fetchActiveCommissionRate(true);
+      setActiveCommissionRate(latestRate);
+      const {
+        fee: platformFee,
+        payout: babysitterPayout,
+        commissionRate,
+      } = calculateCommissionSplit(totalAmount, latestRate);
 
       const { data: existingPending, error: checkError } = await supabase
         .from("job_requests")
@@ -1534,6 +1561,7 @@ export default function ParentHomeScreen() {
         job_date: selectedGlobalDate.value,
         job_time: timeRangeString,
         total_amount: totalAmount,
+        commission_rate: commissionRate,
         platform_fee: platformFee,
         babysitter_payout: babysitterPayout,
         payment_status: "unpaid",
@@ -1882,10 +1910,12 @@ export default function ParentHomeScreen() {
   const modalDurationLabel = selectedDurationLabel;
   const modalHourlyRate = Number(selectedSitter?.hourly_rate) || 10000;
   const modalTotalAmount = Math.round(modalDurationHours * modalHourlyRate);
-  const modalPlatformFee = Math.round(
-    modalTotalAmount * PLATFORM_COMMISSION_RATE,
+  const modalSplit = calculateCommissionSplit(
+    modalTotalAmount,
+    activeCommissionRate,
   );
-  const modalSitterNet = modalTotalAmount - modalPlatformFee;
+  const modalPlatformFee = modalSplit.fee;
+  const modalSitterNet = modalSplit.payout;
   const modalCompletedCount = selectedSitter?.id
     ? completedCountsMap[String(selectedSitter.id)] || 0
     : 0;
@@ -2299,14 +2329,15 @@ export default function ParentHomeScreen() {
                     reqData?.job_time,
                   );
                   const reqRate = Number(sitter.hourly_rate) || 10000;
-                  const reqTotal =
-                    Number(reqData?.total_amount) ||
-                    Math.round(reqHours * reqRate);
-                  const reqFee =
-                    Number(reqData?.platform_fee) ||
-                    Math.round(reqTotal * PLATFORM_COMMISSION_RATE);
-                  const reqNet =
-                    Number(reqData?.babysitter_payout) || reqTotal - reqFee;
+                  const fallbackReqTotal = Math.round(reqHours * reqRate);
+                  const reqFin = resolveRequestFinancials(
+                    reqData,
+                    activeCommissionRate,
+                    fallbackReqTotal,
+                  );
+                  const reqTotal = reqFin.total;
+                  const reqFee = reqFin.fee;
+                  const reqNet = reqFin.payout;
                   const isExpanded = Boolean(
                     reqData?.id && expandedBreakdownIds[reqData.id],
                   );
@@ -2605,7 +2636,8 @@ export default function ParentHomeScreen() {
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Pago líquido a {sitter.first_name} (70%)
+                                  Pago líquido a {sitter.first_name} (
+                                  {reqFin.payoutLabel})
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqNet)}
@@ -2613,7 +2645,7 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión y custodia App (30%)
+                                  Comisión y custodia App ({reqFin.feeLabel})
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -2964,7 +2996,7 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión y custodia App (30%)
+                                  Comisión y custodia App ({reqFin.feeLabel})
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -2972,7 +3004,8 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Monto líquido para la niñera (70%)
+                                  Monto líquido para la niñera (
+                                  {reqFin.payoutLabel})
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqNet)}
@@ -3037,14 +3070,15 @@ export default function ParentHomeScreen() {
                   const histHoursLabel = formatDurationLabel(histHours);
                   const histIsOvernight = isOvernightTimeRange(item.job_time);
                   const histRate = Number(sitter.hourly_rate) || 10000;
-                  const histTotal =
-                    Number(item.total_amount) ||
-                    Math.round(histHours * histRate);
-                  const histFee =
-                    Number(item.platform_fee) ||
-                    Math.round(histTotal * PLATFORM_COMMISSION_RATE);
-                  const histNet =
-                    Number(item.babysitter_payout) || histTotal - histFee;
+                  const fallbackHistTotal = Math.round(histHours * histRate);
+                  const histFin = resolveRequestFinancials(
+                    item,
+                    activeCommissionRate,
+                    fallbackHistTotal,
+                  );
+                  const histTotal = histFin.total;
+                  const histFee = histFin.fee;
+                  const histNet = histFin.payout;
                   const isHistExpanded = Boolean(
                     expandedBreakdownIds["hist_" + item.id],
                   );
@@ -3215,7 +3249,7 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Pago líquido niñera (70%)
+                              Pago líquido niñera ({histFin.payoutLabel})
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histNet)}
@@ -3223,7 +3257,7 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Comisión plataforma (30%)
+                              Comisión plataforma ({histFin.feeLabel})
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histFee)}
@@ -3484,6 +3518,7 @@ export default function ParentHomeScreen() {
         visible={showTermsModal}
         onClose={() => setShowTermsModal(false)}
         highlightSection={termsHighlightSection}
+        commissionRate={termsCommissionRate ?? activeCommissionRate}
       />
 
       {/* MODAL DOBLE CONFIRMACIÓN: FINALIZAR SERVICIO (#29 FASE 1) */}
@@ -3633,7 +3668,13 @@ export default function ParentHomeScreen() {
                   retención del 50% por bloqueo de agenda.
                 </Text>
                 <TouchableOpacity
-                  onPress={() => openTermsModal("cancellation")}
+                  onPress={() => {
+                    const cancelFin = resolveRequestFinancials(
+                      confirmCancelTarget.reqData,
+                      activeCommissionRate,
+                    );
+                    openTermsModal("cancellation", cancelFin.commissionRate);
+                  }}
                   style={{ marginTop: 8 }}
                 >
                   <Text style={styles.termsInlineLink}>
@@ -3685,7 +3726,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #36 + #17 FASE 1) */}
+      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #36 + #17 FASE 1 + #40) */}
       {selectedSitter && (
         <Modal
           visible={!!selectedSitter}
@@ -3915,7 +3956,7 @@ export default function ParentHomeScreen() {
                         </View>
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Pago directo a la niñera (70%)
+                            Pago directo a la niñera ({modalSplit.payoutLabel})
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalSitterNet)}
@@ -3923,7 +3964,8 @@ export default function ParentHomeScreen() {
                         </View>
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Comisión y custodia Escrow (30%)
+                            Comisión y custodia Escrow ({modalSplit.feeLabel}
+                            {modalSplit.commissionRate > 0 ? " IVA incl." : ""})
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalPlatformFee)}

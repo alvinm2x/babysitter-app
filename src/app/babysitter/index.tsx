@@ -16,6 +16,13 @@ import {
 } from "@/theme/tokens";
 import { isAvatarUnlockedForJob } from "@/utils/avatarUtils";
 import { PayoutAccountData } from "@/utils/chileBankUtils";
+import {
+  calculateCommissionSplit,
+  DEFAULT_COMMISSION_RATE,
+  fetchActiveCommissionRate,
+  getCommissionLabels,
+  resolveRequestFinancials,
+} from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
 import {
   buildGoogleCalendarDates,
@@ -28,9 +35,9 @@ import {
   resolveJobWindowDates,
 } from "@/utils/timeUtils";
 import {
-  VerificationStatus,
   normalizeVerificationStatus,
   validateBioNoContactInfo,
+  VerificationStatus,
 } from "@/utils/verificationUtils";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
@@ -103,7 +110,6 @@ const SHIFT_OPTIONS = [
   { label: "Noche (19–00)", value: "Noche" },
   { label: "Trasnoche (00–06)", value: "Trasnoche" },
 ];
-const PLATFORM_COMMISSION_RATE = 0.3;
 
 const SANTIAGO_COMMUNES: { label: string; aliases: string[] }[] = [
   {
@@ -305,6 +311,14 @@ export default function BabysitterHomeScreen() {
     null,
   );
 
+  // TASA DE COMISIÓN DINÁMICA (#40)
+  const [activeCommissionRate, setActiveCommissionRate] = useState<number>(
+    DEFAULT_COMMISSION_RATE,
+  );
+  const [termsCommissionRate, setTermsCommissionRate] = useState<
+    number | undefined
+  >(undefined);
+
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [currentUserEmail, setCurrentUserEmail] = useState<string>("");
 
@@ -320,7 +334,7 @@ export default function BabysitterHomeScreen() {
     string | null
   >(null);
 
-  // DATOS BANCARIOS PRIVADOS Y T&C (#17 FASE 1)
+  // DATOS BANCARIOS PRIVADOS Y T&C (#17 FASE 1 + #40)
   const [payoutAccount, setPayoutAccount] = useState<PayoutAccountData | null>(
     null,
   );
@@ -408,6 +422,16 @@ export default function BabysitterHomeScreen() {
   );
 
   const bioValidation = validateBioNoContactInfo(bio);
+
+  const openTermsModal = (rate?: number) => {
+    setTermsCommissionRate(rate);
+    setShowTermsModal(true);
+  };
+
+  const loadActiveCommissionRate = async () => {
+    const rate = await fetchActiveCommissionRate(true);
+    setActiveCommissionRate(rate);
+  };
 
   const toggleBreakdown = (id: string) => {
     setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -878,6 +902,7 @@ export default function BabysitterHomeScreen() {
       }
 
       await Promise.all([
+        loadActiveCommissionRate(),
         fetchRequests(),
         loadProfile(),
         loadNotifications(),
@@ -1449,7 +1474,7 @@ export default function BabysitterHomeScreen() {
         .update(updateData)
         .eq("id", requestId)
         .select(
-          "id, status, payment_status, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, payout_reference, paid_out_at",
+          "id, status, payment_status, commission_rate, platform_fee, babysitter_payout, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, payout_reference, paid_out_at",
         )
         .maybeSingle();
 
@@ -1463,6 +1488,11 @@ export default function BabysitterHomeScreen() {
                 status: updatedRow?.status || newStatus,
                 payment_status:
                   updatedRow?.payment_status || updateData.payment_status,
+                commission_rate:
+                  updatedRow?.commission_rate ?? req.commission_rate,
+                platform_fee: updatedRow?.platform_fee ?? req.platform_fee,
+                babysitter_payout:
+                  updatedRow?.babysitter_payout ?? req.babysitter_payout,
                 scheduled_start_at:
                   updatedRow?.scheduled_start_at ?? req.scheduled_start_at,
                 scheduled_end_at:
@@ -1881,6 +1911,13 @@ export default function BabysitterHomeScreen() {
     if (!error) router.replace("/");
   };
 
+  const activeLabels = getCommissionLabels(activeCommissionRate);
+  const previewHourlyRateNum = Number(hourlyRate.replace(/\D/g, "")) || 0;
+  const previewHourlySplit = calculateCommissionSplit(
+    previewHourlyRateNum,
+    activeCommissionRate,
+  );
+
   const activeRequests = requests.filter((req) => {
     const s = String(req.status || "")
       .toLowerCase()
@@ -1916,7 +1953,7 @@ export default function BabysitterHomeScreen() {
     !avatarPath &&
     activeTab !== "profile";
 
-  // ONBOARDING BANCARIO JUST-IN-TIME (#17 FASE 1)
+  // ONBOARDING BANCARIO JUST-IN-TIME (#17 FASE 1 + #40)
   const hasAcceptedOrCompletedShift = requests.some((r) => {
     const s = String(r.status || "")
       .toLowerCase()
@@ -1931,11 +1968,8 @@ export default function BabysitterHomeScreen() {
           .trim() === "completed" && r.payment_status === "ready_for_payout",
     )
     .reduce((sum, r) => {
-      const total = Number(r.total_amount) || 0;
-      const net =
-        Number(r.babysitter_payout) ||
-        Math.round(total * (1 - PLATFORM_COMMISSION_RATE));
-      return sum + net;
+      const fin = resolveRequestFinancials(r, activeCommissionRate);
+      return sum + fin.payout;
     }, 0);
   const showBankJitBanner =
     !loadingPayoutAccount &&
@@ -2250,7 +2284,7 @@ export default function BabysitterHomeScreen() {
               <Text style={styles.bankJitSub}>
                 {readyForPayoutTotal > 0
                   ? "Ingresa tu cuenta bancaria (CuentaRUT, Vista o Corriente) para transferirte en 24–48h hábiles."
-                  : "Tus ganancias líquidas (70%) se transfieren en 24–48h hábiles tras finalizar cada turno. Solo visible para ti y Administración."}
+                  : `Tus ganancias líquidas (${activeLabels.payoutLabel}) se transfieren en 24–48h hábiles tras finalizar cada turno. Solo visible para ti y Administración.`}
               </Text>
             </View>
             <TouchableOpacity
@@ -2361,13 +2395,15 @@ export default function BabysitterHomeScreen() {
                   const reqHoursLabel = formatDurationLabel(reqHours);
                   const reqIsOvernight = isOvernightTimeRange(req.job_time);
                   const myRate = Number(hourlyRate.replace(/\D/g, "")) || 10000;
-                  const reqTotal =
-                    Number(req.total_amount) || Math.round(reqHours * myRate);
-                  const reqFee =
-                    Number(req.platform_fee) ||
-                    Math.round(reqTotal * PLATFORM_COMMISSION_RATE);
-                  const reqNet =
-                    Number(req.babysitter_payout) || reqTotal - reqFee;
+                  const fallbackReqTotal = Math.round(reqHours * myRate);
+                  const reqFin = resolveRequestFinancials(
+                    req,
+                    activeCommissionRate,
+                    fallbackReqTotal,
+                  );
+                  const reqTotal = reqFin.total;
+                  const reqFee = reqFin.fee;
+                  const reqNet = reqFin.payout;
                   const isExpanded = Boolean(expandedBreakdownIds[req.id]);
                   const payBadge = getPaymentStatusBadge(req.payment_status);
 
@@ -2612,7 +2648,8 @@ export default function BabysitterHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Comisión plataforma (30%)
+                              Comisión plataforma ({reqFin.feeLabel}
+                              {reqFin.commissionRate > 0 ? " IVA incl." : ""})
                             </Text>
                             <Text
                               style={[
@@ -2626,7 +2663,8 @@ export default function BabysitterHomeScreen() {
                           <View style={styles.breakdownDivider} />
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownTotalLabel}>
-                              A transferir (24–48h hábiles)
+                              A transferir ({reqFin.payoutLabel} · 24–48h
+                              hábiles)
                             </Text>
                             <Text style={styles.breakdownTotalValue}>
                               {formatCLP(reqNet)}
@@ -2639,11 +2677,17 @@ export default function BabysitterHomeScreen() {
                                 Transparencia:
                               </Text>{" "}
                               La aplicación actúa como intermediario. La
-                              comisión del 30% cubre procesamiento de pagos,
+                              comisión del {reqFin.feeLabel}
+                              {reqFin.commissionRate > 0
+                                ? " (IVA incluido)"
+                                : ""}{" "}
+                              cubre verificación, procesamiento de pagos,
                               custodia segura (Escrow), soporte y tecnología.
                             </Text>
                             <TouchableOpacity
-                              onPress={() => setShowTermsModal(true)}
+                              onPress={() =>
+                                openTermsModal(reqFin.commissionRate)
+                              }
                               style={{ marginTop: 6 }}
                             >
                               <Text style={styles.termsInlineLink}>
@@ -3210,13 +3254,15 @@ export default function BabysitterHomeScreen() {
                   const histHoursLabel = formatDurationLabel(histHours);
                   const histIsOvernight = isOvernightTimeRange(req.job_time);
                   const myRate = Number(hourlyRate.replace(/\D/g, "")) || 10000;
-                  const histTotal =
-                    Number(req.total_amount) || Math.round(histHours * myRate);
-                  const histFee =
-                    Number(req.platform_fee) ||
-                    Math.round(histTotal * PLATFORM_COMMISSION_RATE);
-                  const histNet =
-                    Number(req.babysitter_payout) || histTotal - histFee;
+                  const fallbackHistTotal = Math.round(histHours * myRate);
+                  const histFin = resolveRequestFinancials(
+                    req,
+                    activeCommissionRate,
+                    fallbackHistTotal,
+                  );
+                  const histTotal = histFin.total;
+                  const histFee = histFin.fee;
+                  const histNet = histFin.payout;
                   const isHistExpanded = Boolean(
                     expandedBreakdownIds["hist_" + req.id],
                   );
@@ -3386,7 +3432,11 @@ export default function BabysitterHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión plataforma (30%)
+                                  Comisión plataforma ({histFin.feeLabel}
+                                  {histFin.commissionRate > 0
+                                    ? " IVA incl."
+                                    : ""}
+                                  )
                                 </Text>
                                 <Text
                                   style={[
@@ -3400,7 +3450,7 @@ export default function BabysitterHomeScreen() {
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownTotalLabel}>
-                                  Ganancia neta
+                                  Ganancia neta ({histFin.payoutLabel})
                                 </Text>
                                 <Text style={styles.breakdownTotalValue}>
                                   {formatCLP(histNet)}
@@ -3412,9 +3462,13 @@ export default function BabysitterHomeScreen() {
                                   <Text style={styles.boldText}>
                                     Transparencia:
                                   </Text>{" "}
-                                  La comisión del 30% cubre procesamiento de
-                                  pagos, custodia segura (Escrow), soporte y uso
-                                  de plataforma.
+                                  La comisión del {histFin.feeLabel}
+                                  {histFin.commissionRate > 0
+                                    ? " (IVA incluido)"
+                                    : ""}{" "}
+                                  cubre verificación, procesamiento de pagos,
+                                  custodia segura (Escrow), soporte y uso de
+                                  plataforma.
                                 </Text>
                               </View>
 
@@ -3607,6 +3661,19 @@ export default function BabysitterHomeScreen() {
                       keyboardType="numeric"
                     />
                   </View>
+                  {previewHourlyRateNum >= 10000 && (
+                    <Text style={styles.bioHelperText}>
+                      Recibes {previewHourlySplit.payoutLabel} líquido:{" "}
+                      <Text style={styles.boldText}>
+                        {formatCLP(previewHourlySplit.payout)}/hr
+                      </Text>{" "}
+                      (comisión {previewHourlySplit.feeLabel}
+                      {previewHourlySplit.commissionRate > 0
+                        ? " IVA incl."
+                        : ""}
+                      ).
+                    </Text>
+                  )}
 
                   <Text style={styles.label}>Años de experiencia</Text>
                   <TextInput
@@ -3823,7 +3890,7 @@ export default function BabysitterHomeScreen() {
 
               <TouchableOpacity
                 style={styles.profileTermsLinkBtn}
-                onPress={() => setShowTermsModal(true)}
+                onPress={() => openTermsModal()}
               >
                 <FileText
                   size={14}
@@ -3911,6 +3978,7 @@ export default function BabysitterHomeScreen() {
       <TermsModal
         visible={showTermsModal}
         onClose={() => setShowTermsModal(false)}
+        commissionRate={termsCommissionRate ?? activeCommissionRate}
       />
 
       <DirectSupportChatModal

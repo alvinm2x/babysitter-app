@@ -14,6 +14,13 @@ import {
   formatRut,
   maskAccountNumber,
 } from "@/utils/chileBankUtils";
+import {
+  DEFAULT_COMMISSION_RATE,
+  fetchActiveCommissionRate,
+  getCommissionLabels,
+  invalidateActiveCommissionRateCache,
+  resolveRequestFinancials,
+} from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
 import {
   formatChileDateTime,
@@ -55,6 +62,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
   Users,
   Wallet,
@@ -75,7 +83,6 @@ import {
   View,
 } from "react-native";
 
-const PLATFORM_COMMISSION_RATE = 0.3;
 const COVERAGE_ZONES = [
   "Las Condes",
   "Providencia",
@@ -134,6 +141,11 @@ const formatCLP = (amount: number) => {
 
 const formatCLPCompact = (amount: number) => {
   return "$" + new Intl.NumberFormat("es-CL").format(Math.round(amount));
+};
+
+const formatRateInputValue = (rate: number) => {
+  const pct = Number((Math.max(0, rate) * 100).toFixed(2));
+  return String(pct).replace(".", ",");
 };
 
 const formatMsgTime = (iso?: string) => {
@@ -259,12 +271,11 @@ const evaluateBabysitterReadiness = (sitterRow: any, masterRow?: any) => {
   };
 };
 
-const getRequestFinancials = (req: any) => {
-  const total = Number(req.total_amount) || 0;
-  const fee =
-    Number(req.platform_fee) || Math.round(total * PLATFORM_COMMISSION_RATE);
-  const payout = Number(req.babysitter_payout) || Math.max(0, total - fee);
-  return { total, fee, payout };
+const getRequestFinancials = (
+  req: any,
+  fallbackRate = DEFAULT_COMMISSION_RATE,
+) => {
+  return resolveRequestFinancials(req, fallbackRate);
 };
 
 const parseJobWindow = (req: any) => {
@@ -523,6 +534,18 @@ export default function AdminDashboardScreen() {
     null,
   );
 
+  // CONFIGURACIÓN DE COMISIÓN VIGENTE EN APP_SETTINGS (#40)
+  const [activeCommissionRate, setActiveCommissionRate] = useState<number>(
+    DEFAULT_COMMISSION_RATE,
+  );
+  const [showCommissionEditor, setShowCommissionEditor] =
+    useState<boolean>(false);
+  const [commissionRateInput, setCommissionRateInput] = useState<string>(
+    formatRateInputValue(DEFAULT_COMMISSION_RATE),
+  );
+  const [savingCommissionRate, setSavingCommissionRate] =
+    useState<boolean>(false);
+
   const [adminUserId, setAdminUserId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<
     "alerts" | "babysitters" | "finance"
@@ -622,6 +645,77 @@ export default function AdminDashboardScreen() {
       ? String(activeChatReq.id)
       : null;
   }, [isChatOpen, activeChatReq]);
+
+  const executeSaveCommissionRate = async (nextRate: number) => {
+    setSavingCommissionRate(true);
+    try {
+      let uid = adminUserIdRef.current;
+      if (!uid) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        uid = user?.id || null;
+      }
+
+      const { error } = await supabase.from("app_settings").upsert(
+        {
+          id: "default",
+          active_commission_rate: nextRate,
+          updated_at: new Date().toISOString(),
+          updated_by: uid,
+        },
+        { onConflict: "id" },
+      );
+
+      if (error) throw error;
+
+      invalidateActiveCommissionRateCache();
+      setActiveCommissionRate(nextRate);
+      setCommissionRateInput(formatRateInputValue(nextRate));
+      setShowCommissionEditor(false);
+
+      const labels = getCommissionLabels(nextRate);
+      showAlert(
+        "Comisión actualizada",
+        `Las nuevas reservas usarán ${labels.feeLabel}${nextRate > 0 ? " (IVA incluido)" : ""} para la plataforma y ${labels.payoutLabel} líquido para la niñera. El histórico no se modifica.`,
+      );
+    } catch (err: any) {
+      showAlert(
+        "Error al guardar comisión",
+        err?.message || "Intenta nuevamente.",
+      );
+    } finally {
+      setSavingCommissionRate(false);
+    }
+  };
+
+  const handleSaveCommissionRate = () => {
+    const normalized = commissionRateInput
+      .trim()
+      .replace(/%/g, "")
+      .replace(/\s+/g, "")
+      .replace(",", ".");
+    const parsedPct = Number(normalized);
+
+    if (!Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 50) {
+      showAlert(
+        "Tasa inválida",
+        "Ingresa un porcentaje válido entre 0% y 50% (ejemplo: 15,5).",
+      );
+      return;
+    }
+
+    const nextRate = Number((parsedPct / 100).toFixed(4));
+    const nextLabels = getCommissionLabels(nextRate);
+
+    confirmAction(
+      "Actualizar comisión para nuevas reservas",
+      `¿Confirmas fijar la comisión en ${nextLabels.feeLabel}${nextRate > 0 ? " (IVA incluido)" : ""} (niñera recibe ${nextLabels.payoutLabel})? Solo aplicará a reservas creadas desde ahora; las reservas existentes conservan su tasa original.`,
+      () => executeSaveCommissionRate(nextRate),
+      "Guardar tasa",
+      false,
+    );
+  };
 
   const fetchSupportThreadsSummary = async () => {
     try {
@@ -1233,6 +1327,7 @@ export default function AdminDashboardScreen() {
         sitterMasterRes,
         payoutAccountsRes,
         screeningRes,
+        latestRate,
       ] = await Promise.all([
         supabase
           .from("job_requests")
@@ -1242,8 +1337,12 @@ export default function AdminDashboardScreen() {
         supabase.from("profiles").select("*").eq("role", "babysitter"),
         supabase.from("babysitter_payout_accounts").select("*"),
         supabase.from("babysitter_screening_records").select("*"),
+        fetchActiveCommissionRate(true),
         fetchSupportThreadsSummary(),
       ]);
+
+      setActiveCommissionRate(latestRate);
+      setCommissionRateInput(formatRateInputValue(latestRate));
 
       if (reqsRes.error) throw reqsRes.error;
       const reqs = reqsRes.data || [];
@@ -1326,7 +1425,10 @@ export default function AdminDashboardScreen() {
           if (r.status === "accepted") sitterStatsMap[sid].accepted += 1;
         } else if (r.status === "completed") {
           sitterStatsMap[sid].completed += 1;
-          sitterStatsMap[sid].earnedNet += getRequestFinancials(r).payout;
+          sitterStatsMap[sid].earnedNet += getRequestFinancials(
+            r,
+            latestRate,
+          ).payout;
         }
       });
 
@@ -1514,7 +1616,7 @@ export default function AdminDashboardScreen() {
         return next;
       });
 
-      const { payout } = getRequestFinancials(req);
+      const { payout } = getRequestFinancials(req, activeCommissionRate);
       if (req.babysitter_id) {
         await supabase.from("notifications").insert([
           {
@@ -1550,7 +1652,7 @@ export default function AdminDashboardScreen() {
       [req.babysitter?.first_name, req.babysitter?.last_name]
         .filter(Boolean)
         .join(" ") || "la niñera";
-    const { payout } = getRequestFinancials(req);
+    const { payout } = getRequestFinancials(req, activeCommissionRate);
 
     confirmAction(
       "Confirmar Liquidación Transferida",
@@ -1592,7 +1694,7 @@ export default function AdminDashboardScreen() {
         ),
       );
 
-      const { payout } = getRequestFinancials(req);
+      const { payout } = getRequestFinancials(req, activeCommissionRate);
       await notifyParticipants(
         req,
         {
@@ -1619,7 +1721,7 @@ export default function AdminDashboardScreen() {
   const handleForceCompletion = (req: any) => {
     const parentName = req.parent?.parent_name || "Familia";
     const sitterName = req.babysitter?.first_name || "Niñera";
-    const { payout } = getRequestFinancials(req);
+    const { payout } = getRequestFinancials(req, activeCommissionRate);
 
     confirmAction(
       "Cerrar turno y pasar a Payout",
@@ -1652,7 +1754,7 @@ export default function AdminDashboardScreen() {
         ),
       );
 
-      const { total } = getRequestFinancials(req);
+      const { total } = getRequestFinancials(req, activeCommissionRate);
       await notifyParticipants(
         req,
         {
@@ -1679,7 +1781,7 @@ export default function AdminDashboardScreen() {
   const handleRefundEscrow = (req: any) => {
     const parentName = req.parent?.parent_name || "Familia";
     const sitterName = req.babysitter?.first_name || "Niñera";
-    const { total } = getRequestFinancials(req);
+    const { total } = getRequestFinancials(req, activeCommissionRate);
 
     confirmAction(
       "Cancelar y Reembolsar Escrow",
@@ -1937,6 +2039,8 @@ export default function AdminDashboardScreen() {
     }
   };
 
+  const activeRateLabels = getCommissionLabels(activeCommissionRate);
+
   const activeRequests = requests.filter(
     (r) => r.status === "pending" || r.status === "accepted",
   );
@@ -2072,12 +2176,12 @@ export default function AdminDashboardScreen() {
       return 0;
     });
 
-  // CONTABILIDAD LIMPIA (#27)
+  // CONTABILIDAD LIMPIA (#27 + #40)
   const unpaidAcceptedRequests = requests.filter(
     (r) => r.status === "accepted" && r.payment_status === "unpaid",
   );
   const unpaidAcceptedTotal = unpaidAcceptedRequests.reduce(
-    (sum, r) => sum + (Number(r.total_amount) || 0),
+    (sum, r) => sum + getRequestFinancials(r, activeCommissionRate).total,
     0,
   );
 
@@ -2086,7 +2190,7 @@ export default function AdminDashboardScreen() {
     .map((req) => ({
       req,
       escrowState: evaluateEscrowState(req),
-      financials: getRequestFinancials(req),
+      financials: getRequestFinancials(req, activeCommissionRate),
     }))
     .sort((a, b) => {
       if (a.escrowState.priority !== b.escrowState.priority) {
@@ -2112,11 +2216,11 @@ export default function AdminDashboardScreen() {
   ).length;
 
   const revenue = completedRequests.reduce(
-    (sum, r) => sum + (Number(r.platform_fee) || 0),
+    (sum, r) => sum + getRequestFinancials(r, activeCommissionRate).fee,
     0,
   );
   const pendingPayouts = pendingPayoutRequests.reduce(
-    (sum, r) => sum + (Number(r.babysitter_payout) || 0),
+    (sum, r) => sum + getRequestFinancials(r, activeCommissionRate).payout,
     0,
   );
 
@@ -3157,8 +3261,8 @@ export default function AdminDashboardScreen() {
                     </Text>
                     {escrowTotal > 0 && (
                       <Text style={styles.escrowSplitNote}>
-                        70%: {formatCLPCompact(escrowBabysitterTotal)} · 30%:{" "}
-                        {formatCLPCompact(escrowPlatformTotal)}
+                        Niñeras: {formatCLPCompact(escrowBabysitterTotal)} ·
+                        App: {formatCLPCompact(escrowPlatformTotal)}
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -3208,9 +3312,110 @@ export default function AdminDashboardScreen() {
                       {formatCLPCompact(revenue)}
                     </Text>
                     <Text style={styles.financeMicroNote}>
-                      Comisión bruta 30% ({completedRequests.length} turnos)
+                      Comisión bruta acumulada ({completedRequests.length}{" "}
+                      {completedRequests.length === 1 ? "turno" : "turnos"})
                     </Text>
                   </View>
+                </View>
+
+                {/* CONFIGURACIÓN DE COMISIÓN VIGENTE (#40 — app_settings) */}
+                <View style={styles.commissionConfigCard}>
+                  <View style={styles.commissionConfigHeader}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <View style={styles.inlineHeaderRow}>
+                        <SlidersHorizontal
+                          size={14}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.commissionConfigTitle}>
+                          Comisión vigente: {activeRateLabels.feeLabel}
+                          {activeRateLabels.commissionRate > 0
+                            ? " IVA incl."
+                            : ""}
+                        </Text>
+                      </View>
+                      <Text style={styles.commissionConfigSub}>
+                        Reparto nuevas reservas: Niñera{" "}
+                        {activeRateLabels.payoutLabel} · App{" "}
+                        {activeRateLabels.feeLabel} (no altera histórico).
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.commissionEditToggleBtn}
+                      onPress={() => {
+                        setCommissionRateInput(
+                          formatRateInputValue(activeCommissionRate),
+                        );
+                        setShowCommissionEditor((prev) => !prev);
+                      }}
+                    >
+                      <Text style={styles.commissionEditToggleText}>
+                        {showCommissionEditor ? "Cerrar" : "Editar"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {showCommissionEditor && (
+                    <View style={styles.commissionEditorBody}>
+                      <View style={styles.commissionPresetsRow}>
+                        {[
+                          { label: "15,5% (Objetivo)", val: "15,5" },
+                          { label: "0% (Piloto)", val: "0" },
+                          { label: "30% (Anterior)", val: "30" },
+                        ].map((preset) => (
+                          <TouchableOpacity
+                            key={preset.val}
+                            style={[
+                              styles.commissionPresetChip,
+                              commissionRateInput.trim() === preset.val &&
+                                styles.commissionPresetChipActive,
+                            ]}
+                            onPress={() => setCommissionRateInput(preset.val)}
+                          >
+                            <Text
+                              style={[
+                                styles.commissionPresetChipText,
+                                commissionRateInput.trim() === preset.val &&
+                                  styles.commissionPresetChipTextActive,
+                              ]}
+                            >
+                              {preset.label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <View style={styles.commissionInputRow}>
+                        <TextInput
+                          style={styles.commissionInput}
+                          value={commissionRateInput}
+                          onChangeText={setCommissionRateInput}
+                          placeholder="15,5"
+                          placeholderTextColor={COLORS.textMuted}
+                          keyboardType="decimal-pad"
+                        />
+                        <Text style={styles.commissionPercentSuffix}>%</Text>
+                        <TouchableOpacity
+                          style={styles.commissionSaveBtn}
+                          onPress={handleSaveCommissionRate}
+                          disabled={savingCommissionRate}
+                          activeOpacity={0.85}
+                        >
+                          {savingCommissionRate ? (
+                            <ActivityIndicator
+                              color={COLORS.textInverse}
+                              size="small"
+                            />
+                          ) : (
+                            <Text style={styles.commissionSaveBtnText}>
+                              Guardar tasa
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
                 </View>
 
                 {showEscrowDetail && (
@@ -3236,7 +3441,7 @@ export default function AdminDashboardScreen() {
                     {escrowItems.length > 0 && (
                       <View style={styles.escrowSummaryBar}>
                         <Text style={styles.escrowSummaryText}>
-                          Pasivo niñeras (70%):{" "}
+                          Pasivo niñeras:{" "}
                           <Text
                             style={{
                               fontFamily: FONTS.bold,
@@ -3247,7 +3452,7 @@ export default function AdminDashboardScreen() {
                           </Text>
                         </Text>
                         <Text style={styles.escrowSummaryText}>
-                          Comisión proyectada (30%):{" "}
+                          Comisión proyectada:{" "}
                           <Text
                             style={{
                               fontFamily: FONTS.bold,
@@ -3353,7 +3558,7 @@ export default function AdminDashboardScreen() {
                               <View style={styles.escrowMoneyDivider} />
                               <View style={styles.escrowMoneyCell}>
                                 <Text style={styles.escrowMoneyLabel}>
-                                  Niñera (70%)
+                                  Niñera ({financials.payoutLabel})
                                 </Text>
                                 <Text
                                   style={[
@@ -3367,7 +3572,7 @@ export default function AdminDashboardScreen() {
                               <View style={styles.escrowMoneyDivider} />
                               <View style={styles.escrowMoneyCell}>
                                 <Text style={styles.escrowMoneyLabel}>
-                                  Comisión (30%)
+                                  Comisión ({financials.feeLabel})
                                 </Text>
                                 <Text
                                   style={[
@@ -3484,11 +3689,13 @@ export default function AdminDashboardScreen() {
                     const isHistExpanded = Boolean(
                       expandedBreakdownIds["admin_payout_" + req.id],
                     );
-                    const {
-                      total: totalAmt,
-                      fee: feeAmt,
-                      payout: payoutAmt,
-                    } = getRequestFinancials(req);
+                    const payoutFin = getRequestFinancials(
+                      req,
+                      activeCommissionRate,
+                    );
+                    const totalAmt = payoutFin.total;
+                    const feeAmt = payoutFin.fee;
+                    const payoutAmt = payoutFin.payout;
                     const reqIsOvernight = isOvernightTimeRange(req.job_time);
                     const sitterId = String(req.babysitter_id || "");
                     const sitterFullName =
@@ -3531,7 +3738,8 @@ export default function AdminDashboardScreen() {
 
                         <Text style={styles.payoutMetaLine}>
                           Turno: {req.job_date}
-                          {req.job_time ? ` (${req.job_time})` : ""}
+                          {req.job_time ? ` (${req.job_time})` : ""} · Reparto:{" "}
+                          {payoutFin.splitLabel}
                         </Text>
                         <Text style={styles.payoutAuditText}>
                           Cerrado por:{" "}
@@ -3757,7 +3965,11 @@ export default function AdminDashboardScreen() {
                             </View>
                             <View style={styles.breakdownRow}>
                               <Text style={styles.breakdownLabel}>
-                                Comisión plataforma (30%)
+                                Comisión plataforma ({payoutFin.feeLabel}
+                                {payoutFin.commissionRate > 0
+                                  ? " IVA incl."
+                                  : ""}
+                                )
                               </Text>
                               <Text
                                 style={[
@@ -3770,7 +3982,8 @@ export default function AdminDashboardScreen() {
                             </View>
                             <View style={styles.breakdownRow}>
                               <Text style={styles.breakdownLabel}>
-                                Transferencia neta niñera (70%)
+                                Transferencia neta niñera (
+                                {payoutFin.payoutLabel})
                               </Text>
                               <Text
                                 style={[
@@ -3868,7 +4081,10 @@ export default function AdminDashboardScreen() {
 
                     {showPaidOutHistory &&
                       paidOutRequests.slice(0, 15).map((req) => {
-                        const { payout } = getRequestFinancials(req);
+                        const fin = getRequestFinancials(
+                          req,
+                          activeCommissionRate,
+                        );
                         const sitterName =
                           [
                             req.babysitter?.first_name,
@@ -3890,11 +4106,12 @@ export default function AdminDashboardScreen() {
                                 </Text>
                               </View>
                               <Text style={styles.paidOutHistoryAmount}>
-                                {formatCLP(payout)}
+                                {formatCLP(fin.payout)}
                               </Text>
                             </View>
                             <Text style={styles.paidOutHistoryMeta}>
-                              Turno: {req.job_date || "Sin fecha"} · Comp.:{" "}
+                              Turno: {req.job_date || "Sin fecha"} · Tasa:{" "}
+                              {fin.feeLabel} · Comp.:{" "}
                               <Text
                                 style={{
                                   fontFamily: FONTS.bold,
@@ -4974,6 +5191,113 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.textMuted,
     marginTop: 5,
+  },
+  commissionConfigCard: {
+    width: "100%",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.lg,
+    padding: 14,
+    marginBottom: 16,
+    ...SHADOWS.subtle,
+  },
+  commissionConfigHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  commissionConfigTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  commissionConfigSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  commissionEditToggleBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+  },
+  commissionEditToggleText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.brandIndigo,
+  },
+  commissionEditorBody: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.bgSubtle,
+    gap: 10,
+  },
+  commissionPresetsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  commissionPresetChip: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  commissionPresetChipActive: {
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
+  },
+  commissionPresetChipText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  commissionPresetChipTextActive: {
+    color: COLORS.textInverse,
+  },
+  commissionInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  commissionInput: {
+    flex: 1,
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+  },
+  commissionPercentSuffix: {
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.textSecondary,
+  },
+  commissionSaveBtn: {
+    backgroundColor: COLORS.brandIndigo,
+    paddingVertical: 10,
+    paddingHorizontal: 15,
+    borderRadius: RADII.md,
+  },
+  commissionSaveBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.textInverse,
   },
   escrowKpiBox: {
     backgroundColor: COLORS.brandPeachSoft,

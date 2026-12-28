@@ -1,6 +1,10 @@
 import BrandLogo from "@/components/BrandLogo";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
+import {
+  DEFAULT_COMMISSION_RATE,
+  getCommissionLabels,
+} from "@/utils/pricingUtils";
 import { X } from "lucide-react-native";
 import {
   Modal,
@@ -15,13 +19,18 @@ interface TermsModalProps {
   visible: boolean;
   onClose: () => void;
   highlightSection?: "mandate" | "cancellation" | "privacy" | "verification";
+  commissionRate?: number;
 }
 
 export default function TermsModal({
   visible,
   onClose,
   highlightSection,
+  commissionRate = DEFAULT_COMMISSION_RATE,
 }: TermsModalProps) {
+  const { feeLabel, payoutLabel, splitLabel } =
+    getCommissionLabels(commissionRate);
+
   return (
     <Modal
       visible={visible}
@@ -85,10 +94,12 @@ export default function TermsModal({
                 Al pagar una reserva, la familia otorga a MiBabysitter.cl
                 mandato expreso para recaudar el 100% del monto acordado por
                 cuenta de terceros, custodiar los fondos hasta el término del
-                turno, descontar la comisión de uso de plataforma (30%, que
-                cubre tecnología, soporte, custodia y procesamiento de pagos) y
-                transferir el saldo líquido (70%) a la cuenta bancaria informada
-                por la niñera.
+                turno, descontar la comisión de uso de plataforma (
+                <Text style={styles.bold}>{feeLabel} IVA incluido</Text>, que
+                cubre verificación, tecnología, soporte, custodia y
+                procesamiento de pagos) y transferir el saldo líquido (
+                <Text style={styles.bold}>{payoutLabel}</Text>) a la cuenta
+                bancaria informada por la niñera.
               </Text>
               <Text style={styles.paragraph}>
                 • <Text style={styles.bold}>Plazo de pago (SLA):</Text> Una vez
@@ -107,6 +118,15 @@ export default function TermsModal({
                 posteriores al cierre del turno. Cada niñera es responsable de
                 sus obligaciones tributarias y de emitir su Boleta de Honorarios
                 a la familia cuando corresponda.
+              </Text>
+              <Text style={styles.paragraph}>
+                •{" "}
+                <Text style={styles.bold}>
+                  Vigencia y actualización de comisión:
+                </Text>{" "}
+                Cada reserva congela la tasa vigente al momento de crearse.
+                MiBabysitter.cl podrá actualizar la comisión para nuevas
+                reservas informando previamente a los usuarios en la plataforma.
               </Text>
             </View>
 
@@ -139,7 +159,8 @@ export default function TermsModal({
                 </Text>{" "}
                 se aplica una <Text style={styles.bold}>retención del 50%</Text>{" "}
                 del monto reservado para compensar el bloqueo de agenda de la
-                niñera y costos operativos (repartido 70/30) y se reembolsa el{" "}
+                niñera y costos operativos (repartido según la proporción
+                vigente de la reserva: {splitLabel}) y se reembolsa el{" "}
                 <Text style={styles.bold}>50% restante</Text> a la familia.
               </Text>
               <Text style={styles.paragraph}>
