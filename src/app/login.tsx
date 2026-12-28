@@ -1,6 +1,6 @@
 import BrandLogo from "@/components/BrandLogo";
 import GoogleSignInButton, {
-  consumeGoogleRawNonce,
+  completeGoogleOidcFromUrl,
   consumePendingGoogleRole,
 } from "@/components/GoogleSignInButton";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
@@ -239,60 +239,17 @@ export default function LoginScreen() {
           return;
         }
 
-        if (hash.includes("id_token=") || hash.includes("error=")) {
-          const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
-          const idToken = hashParams.get("id_token");
-          const oauthError = hashParams.get("error");
-
-          window.history.replaceState(
-            null,
-            "",
-            window.location.pathname + window.location.search,
-          );
-
-          if (oauthError) {
-            consumeGoogleRawNonce();
-            consumePendingGoogleRole();
-            if (oauthError !== "access_denied") {
-              showAlert(
-                "Error con Google",
-                `No se pudo iniciar (${oauthError}).`,
-              );
-            }
-            setCheckingSession(false);
+        const oidcResult = await completeGoogleOidcFromUrl();
+        if (oidcResult.handled) {
+          if (oidcResult.user) {
+            await routeAuthenticatedUser(oidcResult.user, true);
             return;
           }
-
-          if (idToken) {
-            const rawNonce = consumeGoogleRawNonce();
-            try {
-              const { data, error } = await supabase.auth.signInWithIdToken({
-                provider: "google",
-                token: idToken,
-                ...(rawNonce ? { nonce: rawNonce } : {}),
-              });
-
-              if (error) {
-                consumePendingGoogleRole();
-                showAlert("Error con Google", error.message);
-                setCheckingSession(false);
-                return;
-              }
-
-              if (data?.user) {
-                await routeAuthenticatedUser(data.user, true);
-                return;
-              }
-            } catch (err: any) {
-              consumePendingGoogleRole();
-              showAlert(
-                "Error con Google",
-                err?.message || "No se pudo validar tu cuenta de Google.",
-              );
-              setCheckingSession(false);
-              return;
-            }
+          if (oidcResult.error) {
+            showAlert("Error con Google", oidcResult.error);
           }
+          setCheckingSession(false);
+          return;
         }
       }
 

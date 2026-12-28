@@ -1,4 +1,5 @@
 import { COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
+import { supabase } from "@/utils/supabase";
 import React, { useState } from "react";
 import {
   ActivityIndicator,
@@ -16,28 +17,230 @@ const GOOGLE_WEB_CLIENT_ID = (
 const GOOGLE_NONCE_KEY = "mibabysitter_google_raw_nonce";
 const GOOGLE_PENDING_ROLE_KEY = "mibabysitter_pending_google_role";
 
-export const consumeGoogleRawNonce = (): string | null => {
+let inFlightOidcToken: string | null = null;
+let inFlightOidcPromise: Promise<GoogleOidcResult> | null = null;
+
+export interface GoogleOidcResult {
+  handled: boolean;
+  user?: any;
+  error?: string;
+  cancelled?: boolean;
+}
+
+const getSharedCookieDomain = (): string => {
+  if (typeof window === "undefined") return "";
+  const host = (window.location.hostname || "").toLowerCase();
+  if (host === "mibabysitter.cl" || host.endsWith(".mibabysitter.cl")) {
+    return "; Domain=.mibabysitter.cl";
+  }
+  return "";
+};
+
+const writePersistentValue = (key: string, value: string) => {
+  if (Platform.OS !== "web" || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {}
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {}
+  try {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    const domain = getSharedCookieDomain();
+    document.cookie = `${key}=${encodeURIComponent(value)}; Path=/; Max-Age=600; SameSite=Lax${domain}${secure}`;
+  } catch {}
+};
+
+const readPersistentValue = (key: string): string | null => {
   if (Platform.OS !== "web" || typeof window === "undefined") return null;
   try {
-    const val = window.localStorage.getItem(GOOGLE_NONCE_KEY);
-    if (val) window.localStorage.removeItem(GOOGLE_NONCE_KEY);
-    return val;
+    const ls = window.localStorage.getItem(key);
+    if (ls) return ls;
+  } catch {}
+  try {
+    const ss = window.sessionStorage.getItem(key);
+    if (ss) return ss;
+  } catch {}
+  try {
+    const cookies = (document.cookie || "").split(";");
+    for (const part of cookies) {
+      const [rawName, ...rest] = part.trim().split("=");
+      if (rawName === key && rest.length > 0) {
+        const decoded = decodeURIComponent(rest.join("="));
+        if (decoded) return decoded;
+      }
+    }
+  } catch {}
+  return null;
+};
+
+const clearPersistentValue = (key: string) => {
+  if (Platform.OS !== "web" || typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {}
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {}
+  try {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    const domain = getSharedCookieDomain();
+    document.cookie = `${key}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+    if (domain) {
+      document.cookie = `${key}=; Path=/; Max-Age=0; SameSite=Lax${domain}${secure}`;
+    }
+  } catch {}
+};
+
+const jwtHasNonceClaim = (jwt: string): boolean => {
+  try {
+    const parts = jwt.split(".");
+    if (parts.length < 2) return false;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(
+      base64.length + ((4 - (base64.length % 4)) % 4),
+      "=",
+    );
+    const payload = JSON.parse(window.atob(padded));
+    return Boolean(
+      payload && typeof payload.nonce === "string" && payload.nonce.length > 0,
+    );
   } catch {
-    return null;
+    return false;
   }
 };
 
-export const consumePendingGoogleRole = (): "parent" | "babysitter" | null => {
-  if (Platform.OS !== "web" || typeof window === "undefined") return null;
-  try {
-    const val = window.localStorage.getItem(GOOGLE_PENDING_ROLE_KEY);
-    if (val) window.localStorage.removeItem(GOOGLE_PENDING_ROLE_KEY);
-    if (val === "parent" || val === "babysitter") return val;
-    return null;
-  } catch {
-    return null;
-  }
+export const peekGoogleRawNonce = (): string | null => {
+  return readPersistentValue(GOOGLE_NONCE_KEY);
 };
+
+export const clearGoogleRawNonce = () => {
+  clearPersistentValue(GOOGLE_NONCE_KEY);
+};
+
+export const consumeGoogleRawNonce = (): string | null => {
+  const val = readPersistentValue(GOOGLE_NONCE_KEY);
+  if (val) clearPersistentValue(GOOGLE_NONCE_KEY);
+  return val;
+};
+
+export const consumePendingGoogleRole = (): "parent" | "babysitter" | null => {
+  const val = readPersistentValue(GOOGLE_PENDING_ROLE_KEY);
+  if (val) clearPersistentValue(GOOGLE_PENDING_ROLE_KEY);
+  if (val === "parent" || val === "babysitter") return val;
+  return null;
+};
+
+/**
+ * Procesa el retorno OIDC de Google (#id_token= o #error=) de forma idempotente,
+ * compartiendo el nonce entre mibabysitter.cl y www.mibabysitter.cl y evitando
+ * dobles consumos si dos rutas o efectos se montan al mismo tiempo.
+ */
+export const completeGoogleOidcFromUrl =
+  async (): Promise<GoogleOidcResult> => {
+    if (Platform.OS !== "web" || typeof window === "undefined") {
+      return { handled: false };
+    }
+
+    const hash = window.location.hash || "";
+    if (!hash.includes("id_token=") && !hash.includes("error=")) {
+      if (inFlightOidcPromise) {
+        return inFlightOidcPromise;
+      }
+      return { handled: false };
+    }
+
+    const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
+    const idToken = hashParams.get("id_token");
+    const oauthError = hashParams.get("error");
+
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + window.location.search,
+    );
+
+    if (oauthError) {
+      clearGoogleRawNonce();
+      consumePendingGoogleRole();
+      if (oauthError === "access_denied") {
+        return { handled: true, cancelled: true };
+      }
+      return {
+        handled: true,
+        error: `No se pudo iniciar con Google (${oauthError}).`,
+      };
+    }
+
+    if (!idToken) {
+      return { handled: false };
+    }
+
+    if (inFlightOidcToken === idToken && inFlightOidcPromise) {
+      return inFlightOidcPromise;
+    }
+
+    inFlightOidcToken = idToken;
+    inFlightOidcPromise = (async (): Promise<GoogleOidcResult> => {
+      try {
+        const rawNonce = peekGoogleRawNonce();
+        const tokenRequiresNonce = jwtHasNonceClaim(idToken);
+
+        if (tokenRequiresNonce && !rawNonce) {
+          // Si ya existe sesión activa (ej: pestaña previa o botón atrás), evitar error 400
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.user) {
+            return { handled: true, user: session.user };
+          }
+          consumePendingGoogleRole();
+          return {
+            handled: true,
+            error:
+              "La sesión temporal de Google expiró al volver. Presiona 'Continuar con Google' nuevamente.",
+          };
+        }
+
+        const { data, error } = await supabase.auth.signInWithIdToken({
+          provider: "google",
+          token: idToken,
+          ...(rawNonce ? { nonce: rawNonce } : {}),
+        });
+
+        clearGoogleRawNonce();
+
+        if (error) {
+          consumePendingGoogleRole();
+          return {
+            handled: true,
+            error: error.message || "No se pudo validar tu cuenta de Google.",
+          };
+        }
+
+        if (data?.user) {
+          return { handled: true, user: data.user };
+        }
+
+        return {
+          handled: true,
+          error: "Google no devolvió un usuario válido. Intenta nuevamente.",
+        };
+      } catch (err: any) {
+        clearGoogleRawNonce();
+        consumePendingGoogleRole();
+        return {
+          handled: true,
+          error: err?.message || "No se pudo validar tu cuenta de Google.",
+        };
+      } finally {
+        inFlightOidcToken = null;
+        inFlightOidcPromise = null;
+      }
+    })();
+
+    return inFlightOidcPromise;
+  };
 
 const generateNoncePair = async () => {
   const randomBytes = new Uint8Array(32);
@@ -120,12 +323,12 @@ export default function GoogleSignInButton({
     setRedirecting(true);
     try {
       const { rawNonce, hashedNonce } = await generateNoncePair();
-      window.localStorage.setItem(GOOGLE_NONCE_KEY, rawNonce);
+      writePersistentValue(GOOGLE_NONCE_KEY, rawNonce);
 
       if (preselectedRole) {
-        window.localStorage.setItem(GOOGLE_PENDING_ROLE_KEY, preselectedRole);
+        writePersistentValue(GOOGLE_PENDING_ROLE_KEY, preselectedRole);
       } else {
-        window.localStorage.removeItem(GOOGLE_PENDING_ROLE_KEY);
+        clearPersistentValue(GOOGLE_PENDING_ROLE_KEY);
       }
 
       const params = new URLSearchParams({
