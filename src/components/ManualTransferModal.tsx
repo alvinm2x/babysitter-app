@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Info,
   Landmark,
   ShieldCheck,
   X,
@@ -57,8 +58,18 @@ interface ManualTransferModalProps {
   onMarkedSent?: () => void;
 }
 
+const FIRST_TRANSFER_LIMIT_NOTICE_CLP = 100000;
+
 const formatCLP = (amount: number) =>
   "$" + new Intl.NumberFormat("es-CL").format(Math.round(amount)) + " CLP";
+
+const formatRutNoDots = (raw?: string) => {
+  const stripped = String(raw || "")
+    .replace(/[^0-9kK]/g, "")
+    .toUpperCase();
+  if (stripped.length < 2) return stripped;
+  return `${stripped.slice(0, -1)}-${stripped.slice(-1)}`;
+};
 
 const showAlert = (title: string, message: string) => {
   if (Platform.OS === "web") {
@@ -161,14 +172,15 @@ export default function ManualTransferModal({
 
   const handleCopyAll = () => {
     if (!data) return;
+    const cleanAccount = String(data.account_number || "").replace(/\s+/g, "");
     const lines = [
       `Titular: ${data.account_holder_name}`,
-      `RUT: ${formatRut(data.rut)}`,
+      `RUT: ${formatRutNoDots(data.rut)}`,
       `Banco: ${data.bank_name}`,
       `Tipo de cuenta: ${data.account_type}`,
-      `N° Cuenta: ${data.account_number}`,
+      `N° Cuenta: ${cleanAccount}`,
       data.notification_email ? `Correo: ${data.notification_email}` : "",
-      `Monto exacto a transferir: ${formatCLP(data.payable_amount_clp)}`,
+      `Monto exacto a transferir: ${data.payable_amount_clp}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -202,7 +214,7 @@ export default function ManualTransferModal({
       onMarkedSent?.();
       showAlert(
         "Aviso enviado",
-        "Recibimos tu aviso de transferencia. Apenas se acredite el abono, tu Pago Protegido quedará activo y se desbloqueará la foto verificada y WhatsApp.",
+        "Recibimos tu aviso de transferencia. Apenas validemos el abono en cuenta (habitualmente en pocos minutos en horario hábil), tu Pago Protegido quedará activo y se desbloqueará la foto verificada y WhatsApp.",
       );
     } catch (err: any) {
       showAlert(
@@ -216,6 +228,15 @@ export default function ManualTransferModal({
 
   const isAlreadyHeld = data?.payment_status === "held";
   const hasMarkedSent = Boolean(data?.parent_marked_paid_at);
+  const isCompanyHolder =
+    /\b(spa|s\.p\.a\.?|ltda\.?|eirl|e\.i\.r\.l\.?|s\.a\.?)\b/i.test(
+      data?.account_holder_name || "",
+    );
+  const isTenpoProvider = /tenpo/i.test(
+    `${data?.provider || ""} ${data?.bank_name || ""}`,
+  );
+  const showFirstTransferLimitHint =
+    (data?.payable_amount_clp || 0) >= FIRST_TRANSFER_LIMIT_NOTICE_CLP;
 
   return (
     <Modal
@@ -238,7 +259,7 @@ export default function ManualTransferModal({
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Completar Pago Protegido</Text>
                 <Text style={styles.subtitle}>
-                  Transferencia directa · Sin recargos
+                  Transferencia desde cualquier banco · Sin recargos
                 </Text>
               </View>
             </View>
@@ -338,15 +359,23 @@ export default function ManualTransferModal({
                     {formatCLP(data.payable_amount_clp)}
                   </Text>
 
-                  {data.transfer_discount_clp > 0 && (
+                  {data.transfer_discount_clp > 0 ? (
                     <Text style={styles.discountNote}>
                       Incluye{" "}
                       <Text style={styles.bold}>
                         -${data.transfer_discount_clp} CLP
                       </Text>{" "}
                       de ajuste único sobre {formatCLP(data.total_amount)} para
-                      identificar tu abono al instante sin escribir códigos. La
-                      niñera sigue recibiendo su ganancia íntegra.
+                      identificar tu abono{" "}
+                      <Text style={styles.bold}>
+                        sin escribir códigos en el asunto
+                      </Text>
+                      . La niñera recibe su ganancia íntegra.
+                    </Text>
+                  ) : (
+                    <Text style={styles.discountNote}>
+                      No necesitas escribir ningún código en el asunto de la
+                      transferencia.
                     </Text>
                   )}
 
@@ -389,6 +418,22 @@ export default function ManualTransferModal({
                     </Text>
                   </TouchableOpacity>
                 </View>
+
+                {/* AVISO PREVENTIVO PARA MONTOS ALTOS (TOPE PRIMERA TRANSFERENCIA EN CHILE) */}
+                {showFirstTransferLimitHint && (
+                  <View style={styles.limitNoticeBox}>
+                    <Info
+                      size={14}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.limitNoticeText}>
+                      Si tu banco restringe el monto de tu primera transferencia
+                      a un nuevo destinatario, puedes enviarlo en 2 partes o
+                      avisarnos por el chat del turno.
+                    </Text>
+                  </View>
+                )}
 
                 {/* DATOS BANCARIOS DE RECAUDACIÓN */}
                 <View style={styles.bankCard}>
@@ -434,11 +479,51 @@ export default function ManualTransferModal({
                     </TouchableOpacity>
                   </View>
 
+                  {!isCompanyHolder && (
+                    <View style={styles.founderNoteBox}>
+                      <ShieldCheck
+                        size={13}
+                        color={COLORS.brandIndigo}
+                        strokeWidth={2.1}
+                      />
+                      <Text style={styles.founderNoteText}>
+                        Cuenta recaudadora oficial de{" "}
+                        <Text style={styles.bold}>MiBabysitter.cl</Text> (etapa
+                        inicial) a nombre de nuestro fundador. Tu pago queda
+                        respaldado y trazado en tu reserva.
+                      </Text>
+                    </View>
+                  )}
+
                   <View style={styles.bankRow}>
                     <Text style={styles.bankLabel}>Titular</Text>
-                    <Text style={styles.bankValue}>
-                      {data.account_holder_name}
-                    </Text>
+                    <TouchableOpacity
+                      style={styles.copyInlineTap}
+                      onPress={() =>
+                        copyToClipboard(
+                          "holder",
+                          data.account_holder_name,
+                          "Titular",
+                        )
+                      }
+                    >
+                      <Text style={styles.bankValue} numberOfLines={2}>
+                        {data.account_holder_name}
+                      </Text>
+                      {copiedKey === "holder" ? (
+                        <Check
+                          size={13}
+                          color={COLORS.statusSuccess}
+                          strokeWidth={2.4}
+                        />
+                      ) : (
+                        <Copy
+                          size={13}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                      )}
+                    </TouchableOpacity>
                   </View>
 
                   <View style={styles.bankRow}>
@@ -446,7 +531,7 @@ export default function ManualTransferModal({
                     <TouchableOpacity
                       style={styles.copyInlineTap}
                       onPress={() =>
-                        copyToClipboard("rut", formatRut(data.rut), "RUT")
+                        copyToClipboard("rut", formatRutNoDots(data.rut), "RUT")
                       }
                     >
                       <Text style={styles.bankValueTabular}>
@@ -478,6 +563,14 @@ export default function ManualTransferModal({
                     <Text style={styles.bankValue}>{data.account_type}</Text>
                   </View>
 
+                  {isTenpoProvider && (
+                    <Text style={styles.bankDropdownHint}>
+                      En algunos bancos Tenpo aparece como “Prepago Tenpo” o
+                      “Tenpo Prepago S.A.”, y el tipo de cuenta como “Cuenta
+                      Vista”.
+                    </Text>
+                  )}
+
                   <View style={styles.bankRow}>
                     <Text style={styles.bankLabel}>N° de cuenta</Text>
                     <TouchableOpacity
@@ -485,7 +578,7 @@ export default function ManualTransferModal({
                       onPress={() =>
                         copyToClipboard(
                           "account",
-                          data.account_number,
+                          String(data.account_number || "").replace(/\s+/g, ""),
                           "Número de cuenta",
                         )
                       }
@@ -557,11 +650,11 @@ export default function ManualTransferModal({
                       </Text>
                     </View>
                     <Text style={styles.sentNoticeSub}>
-                      Recibimos tu confirmación el{" "}
+                      Recibimos tu aviso el{" "}
                       {formatChileDateTime(data.parent_marked_paid_at || "")}.
-                      Estamos validando el abono en cuenta; apenas se acredite
-                      se desbloquearán la foto verificada y los datos de
-                      contacto.
+                      Validamos el abono habitualmente en pocos minutos en
+                      horario hábil; apenas se acredite se desbloquearán la foto
+                      verificada y los datos de contacto.
                     </Text>
                   </View>
                 ) : (
@@ -859,6 +952,23 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: COLORS.brandIndigo,
   },
+  limitNoticeBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.sm,
+    padding: 10,
+  },
+  limitNoticeText: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.brandIndigo,
+    lineHeight: 17,
+  },
   bankCard: {
     backgroundColor: COLORS.bgSurface,
     borderWidth: 1,
@@ -877,6 +987,24 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 13.5,
     color: COLORS.textPrimary,
+  },
+  founderNoteBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 7,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.sm,
+    padding: 9,
+    marginBottom: 8,
+  },
+  founderNoteText: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
   },
   copySmallBtn: {
     flexDirection: "row",
@@ -905,7 +1033,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.bgSubtle,
     gap: 10,
@@ -928,11 +1056,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textPrimary,
   },
+  bankDropdownHint: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+    lineHeight: 16,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.bgSubtle,
+  },
   copyInlineTap: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "flex-end",
     gap: 6,
-    flexShrink: 1,
+    flex: 1,
   },
   sentNoticeBox: {
     backgroundColor: COLORS.brandSageSoft,
