@@ -11,14 +11,20 @@ import { getSignedAvatarUrlsBatch } from "@/utils/avatarUtils";
 import {
   PayoutAccountData,
   buildPayoutClipboardText,
+  cleanRut,
   formatRut,
+  isValidChileanRut,
   maskAccountNumber,
 } from "@/utils/chileBankUtils";
 import {
   DEFAULT_COMMISSION_RATE,
-  fetchActiveCommissionRate,
+  DEFAULT_PAYMENT_MODE,
+  PaymentMode,
+  fetchAppPaymentSettings,
   getCommissionLabels,
-  invalidateActiveCommissionRateCache,
+  getPaymentModeMeta,
+  invalidateAppSettingsCache,
+  normalizePaymentMode,
   resolveRequestFinancials,
 } from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
@@ -65,7 +71,7 @@ import {
   Star,
   Users,
   Wallet,
-  X
+  X,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -98,6 +104,36 @@ interface SupportThreadSummary {
   last_message_preview: string | null;
   last_sender_role: string | null;
 }
+
+interface PlatformCollectionAccount {
+  provider: string;
+  account_holder_name: string;
+  rut: string;
+  bank_name: string;
+  account_type: string;
+  account_number: string;
+  notification_email: string;
+  is_configured: boolean;
+}
+
+interface SiiMonthlySummary {
+  month_start: string;
+  distinct_senders: number;
+  total_transfers: number;
+  total_amount_clp: number;
+  sii_monthly_limit: number;
+}
+
+const DEFAULT_COLLECTION_ACCOUNT: PlatformCollectionAccount = {
+  provider: "tenpo",
+  account_holder_name: "",
+  rut: "",
+  bank_name: "Tenpo Prepago",
+  account_type: "Cuenta Vista / Prepago",
+  account_number: "",
+  notification_email: "pagos@mibabysitter.cl",
+  is_configured: false,
+};
 
 const showAlert = (title: string, message: string) => {
   if (Platform.OS === "web") {
@@ -410,7 +446,7 @@ const getConciergeTemplates = (req: any) => {
 };
 
 // -----------------------------------------------------------------------------
-// MOTOR DETERMINISTA DE ALERTAS (SOPORTE TRASNOCHE / TURNOS LARGOS #31 + #29)
+// MOTOR DETERMINISTA DE ALERTAS (#31 + #29 + #17 FASE 2A)
 // -----------------------------------------------------------------------------
 const evaluateJobAlert = (req: any) => {
   const now = new Date();
@@ -423,14 +459,39 @@ const evaluateJobAlert = (req: any) => {
       ? now.getTime() > endDate.getTime()
       : diffHours < -2
     : false;
+  const isPilotFree =
+    normalizePaymentMode(req.payment_mode) === "pilot_free" ||
+    req.payment_status === "not_required";
+  const isCleared = req.payment_status === "held" || isPilotFree;
 
   if (req.status === "pending" && diffHours < -1) {
     return null;
   }
 
+  // Prioridad máxima: familia avisó "Ya transferí" en modo Tenpo
   if (
     req.status === "accepted" &&
     req.payment_status === "unpaid" &&
+    !isPilotFree &&
+    Boolean(req.parent_marked_paid_at)
+  ) {
+    const expected = Number(req.payable_amount_clp || req.total_amount || 0);
+    return {
+      type: "critical",
+      accent: COLORS.brandIndigo,
+      badgeBg: COLORS.brandIndigoSoft,
+      badgeBorder: COLORS.brandIndigoBorder,
+      badgeText: COLORS.brandIndigo,
+      badge: "ABONO REPORTADO",
+      message: `La familia avisó que transfirió ${formatCLP(expected)}. Verifica el abono en Tenpo y confirma en 1 clic.`,
+      actionType: "confirm_manual_transfer",
+    };
+  }
+
+  if (
+    req.status === "accepted" &&
+    req.payment_status === "unpaid" &&
+    !isPilotFree &&
     diffHours < 48
   ) {
     return {
@@ -439,19 +500,14 @@ const evaluateJobAlert = (req: any) => {
       badgeBg: COLORS.statusDangerSoft,
       badgeBorder: COLORS.statusDangerBorder,
       badgeText: COLORS.statusDanger,
-      badge: "URGENTE",
+      badge: "PAGO PENDIENTE",
       message:
-        "Servicio pronto a iniciar sin pago acreditado. Contactar a la familia urgente.",
+        "Servicio pronto a iniciar sin Pago Protegido acreditado. Contactar a la familia o validar abono.",
       actionType: "nudge_parent_pay",
     };
   }
 
-  if (
-    req.status === "accepted" &&
-    req.payment_status === "held" &&
-    !hasEnded &&
-    diffHours < 2
-  ) {
+  if (req.status === "accepted" && isCleared && !hasEnded && diffHours < 2) {
     const inProgress = diffHours <= 0;
     return {
       type: "critical",
@@ -480,7 +536,7 @@ const evaluateJobAlert = (req: any) => {
     };
   }
 
-  if (req.status === "accepted" && req.payment_status === "held" && hasEnded) {
+  if (req.status === "accepted" && isCleared && hasEnded) {
     return {
       type: "warning",
       accent: COLORS.brandIndigo,
@@ -488,25 +544,24 @@ const evaluateJobAlert = (req: any) => {
       badgeBorder: COLORS.brandIndigoBorder,
       badgeText: COLORS.brandIndigo,
       badge: "CIERRE ATRASADO",
-      message:
-        "El horario del turno ya terminó. Requiere cierre administrativo.",
+      message: isPilotFree
+        ? "El horario del turno Piloto Directo terminó. Requiere cierre administrativo."
+        : "El horario del turno ya terminó. Requiere cierre administrativo.",
       actionType: "force_completion",
     };
   }
 
-  if (
-    req.status === "accepted" &&
-    req.payment_status === "held" &&
-    diffHours >= 2
-  ) {
+  if (req.status === "accepted" && isCleared && diffHours >= 2) {
     return {
       type: "ok",
       accent: COLORS.brandSage,
       badgeBg: COLORS.brandSageSoft,
       badgeBorder: COLORS.brandSageBorder,
       badgeText: COLORS.statusSuccess,
-      badge: "EN REGLA",
-      message: "Todo listo. Pago Protegido acreditado y resguardado.",
+      badge: isPilotFree ? "PILOTO 0%" : "EN REGLA",
+      message: isPilotFree
+        ? "Turno confirmado en Piloto Directo (0% comisión, pago directo entre partes)."
+        : "Todo listo. Pago Protegido acreditado y resguardado.",
       actionType: "none",
     };
   }
@@ -533,10 +588,14 @@ export default function AdminDashboardScreen() {
     null,
   );
 
-  // CONFIGURACIÓN DE COMISIÓN VIGENTE EN APP_SETTINGS (#40)
+  // CONFIGURACIÓN DE COMISIÓN + MOTOR DE 3 MODOS DE PAGO (#40 + #17 FASE 2A)
   const [activeCommissionRate, setActiveCommissionRate] = useState<number>(
     DEFAULT_COMMISSION_RATE,
   );
+  const [paymentMode, setPaymentMode] =
+    useState<PaymentMode>(DEFAULT_PAYMENT_MODE);
+  const [tenpoAutoConfirm, setTenpoAutoConfirm] = useState<boolean>(false);
+  const [savingPaymentMode, setSavingPaymentMode] = useState<boolean>(false);
   const [showCommissionEditor, setShowCommissionEditor] =
     useState<boolean>(false);
   const [commissionRateInput, setCommissionRateInput] = useState<string>(
@@ -544,6 +603,20 @@ export default function AdminDashboardScreen() {
   );
   const [savingCommissionRate, setSavingCommissionRate] =
     useState<boolean>(false);
+
+  // CUENTA RECAUDADORA TENPO + MONITOR LEY 21.713 + EVENTOS BANCARIOS (#17 FASE 2A)
+  const [collectionAccount, setCollectionAccount] =
+    useState<PlatformCollectionAccount>(DEFAULT_COLLECTION_ACCOUNT);
+  const [showCollectionEditor, setShowCollectionEditor] =
+    useState<boolean>(false);
+  const [savingCollectionAccount, setSavingCollectionAccount] =
+    useState<boolean>(false);
+  const [siiMonthlySummary, setSiiMonthlySummary] =
+    useState<SiiMonthlySummary | null>(null);
+  const [inboundBankEvents, setInboundBankEvents] = useState<any[]>([]);
+  const [manualConfirmRefMap, setManualConfirmRefMap] = useState<{
+    [reqId: string]: string;
+  }>({});
 
   const [adminUserId, setAdminUserId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<
@@ -645,6 +718,259 @@ export default function AdminDashboardScreen() {
       : null;
   }, [isChatOpen, activeChatReq]);
 
+  const executeSavePaymentMode = async (nextMode: PaymentMode) => {
+    setSavingPaymentMode(true);
+    try {
+      let uid = adminUserIdRef.current;
+      if (!uid) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        uid = user?.id || null;
+      }
+
+      const { error } = await supabase.from("app_settings").upsert(
+        {
+          id: "default",
+          payment_mode: nextMode,
+          updated_at: new Date().toISOString(),
+          updated_by: uid,
+        },
+        { onConflict: "id" },
+      );
+
+      if (error) throw error;
+
+      invalidateAppSettingsCache();
+      setPaymentMode(nextMode);
+      const meta = getPaymentModeMeta(nextMode);
+      showAlert(
+        "Modo de pago actualizado",
+        `Las nuevas reservas usarán "${meta.shortLabel}". Las reservas ya creadas conservan su modo original.`,
+      );
+    } catch (err: any) {
+      showAlert(
+        "Error al cambiar modo de pago",
+        err?.message || "Intenta nuevamente.",
+      );
+    } finally {
+      setSavingPaymentMode(false);
+    }
+  };
+
+  const handleSelectPaymentMode = (nextMode: PaymentMode) => {
+    if (nextMode === paymentMode || savingPaymentMode) return;
+    const meta = getPaymentModeMeta(nextMode);
+
+    if (
+      nextMode === "manual_escrow_tenpo" &&
+      !collectionAccount.is_configured
+    ) {
+      setShowCollectionEditor(true);
+    }
+
+    confirmAction(
+      `Cambiar a "${meta.shortLabel}"`,
+      `${meta.description}\n\nSolo aplicará a reservas creadas desde ahora; las reservas existentes mantienen su snapshot original.`,
+      () => executeSavePaymentMode(nextMode),
+      "Activar modo",
+      false,
+    );
+  };
+
+  const handleToggleTenpoAutoConfirm = async () => {
+    if (savingPaymentMode) return;
+    const nextVal = !tenpoAutoConfirm;
+    setSavingPaymentMode(true);
+    try {
+      let uid = adminUserIdRef.current;
+      if (!uid) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        uid = user?.id || null;
+      }
+
+      const { error } = await supabase.from("app_settings").upsert(
+        {
+          id: "default",
+          tenpo_auto_confirm: nextVal,
+          updated_at: new Date().toISOString(),
+          updated_by: uid,
+        },
+        { onConflict: "id" },
+      );
+
+      if (error) throw error;
+      invalidateAppSettingsCache();
+      setTenpoAutoConfirm(nextVal);
+    } catch (err: any) {
+      showAlert(
+        "Error al actualizar conciliación",
+        err?.message || "Intenta nuevamente.",
+      );
+    } finally {
+      setSavingPaymentMode(false);
+    }
+  };
+
+  const handleSaveCollectionAccount = async () => {
+    const holder = collectionAccount.account_holder_name.trim();
+    const rawRut = cleanRut(collectionAccount.rut);
+    const bank = collectionAccount.bank_name.trim();
+    const accType = collectionAccount.account_type.trim();
+    const accNum = collectionAccount.account_number.trim();
+    const email = collectionAccount.notification_email.trim();
+
+    if (!holder || !bank || !accType || !accNum) {
+      showAlert(
+        "Campos incompletos",
+        "Completa Titular, Banco, Tipo de cuenta y Número de cuenta.",
+      );
+      return;
+    }
+
+    if (!rawRut || !isValidChileanRut(rawRut)) {
+      showAlert(
+        "RUT inválido",
+        "Ingresa un RUT chileno válido para la cuenta recaudadora.",
+      );
+      return;
+    }
+
+    setSavingCollectionAccount(true);
+    try {
+      let uid = adminUserIdRef.current;
+      if (!uid) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        uid = user?.id || null;
+      }
+
+      const payload = {
+        id: "default",
+        provider: "tenpo",
+        account_holder_name: holder,
+        rut: formatRut(rawRut),
+        bank_name: bank,
+        account_type: accType,
+        account_number: accNum,
+        notification_email: email || "pagos@mibabysitter.cl",
+        is_configured: true,
+        updated_at: new Date().toISOString(),
+        updated_by: uid,
+      };
+
+      const { error } = await supabase
+        .from("platform_collection_accounts")
+        .upsert(payload, { onConflict: "id" });
+
+      if (error) throw error;
+
+      setCollectionAccount({
+        provider: payload.provider,
+        account_holder_name: payload.account_holder_name,
+        rut: payload.rut,
+        bank_name: payload.bank_name,
+        account_type: payload.account_type,
+        account_number: payload.account_number,
+        notification_email: payload.notification_email,
+        is_configured: true,
+      });
+      setShowCollectionEditor(false);
+      showAlert(
+        "Cuenta recaudadora guardada",
+        "Las familias verán estos datos únicamente cuando una niñera acepte su solicitud en modo Transferencia Tenpo.",
+      );
+    } catch (err: any) {
+      showAlert(
+        "Error al guardar cuenta Tenpo",
+        err?.message || "Intenta nuevamente.",
+      );
+    } finally {
+      setSavingCollectionAccount(false);
+    }
+  };
+
+  const executeConfirmManualPayment = async (
+    req: any,
+    reference: string,
+    inboundEventId?: string | null,
+  ) => {
+    setUpdatingId(req.id);
+    try {
+      const { error } = await supabase.rpc("confirm_manual_payment_admin", {
+        p_request_id: req.id,
+        p_reference: reference.trim() || null,
+        p_inbound_event_id: inboundEventId || null,
+      });
+      if (error) throw error;
+
+      setManualConfirmRefMap((prev) => {
+        const next = { ...prev };
+        delete next[String(req.id)];
+        return next;
+      });
+
+      await fetchAdminData();
+      showAlert(
+        "Pago Protegido acreditado",
+        "Se confirmó el abono, se desbloquearon la foto verificada y dirección exacta, y se enviaron los avisos a ambas partes.",
+      );
+    } catch (err: any) {
+      showAlert(
+        "Error al confirmar abono",
+        err?.message || "Intenta nuevamente.",
+      );
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleConfirmManualPayment = (req: any, matchedEvent?: any | null) => {
+    const fin = getRequestFinancials(req, activeCommissionRate);
+    const parentName = req.parent?.parent_name || "Familia";
+    const sitterName = req.babysitter?.first_name || "Niñera";
+    const refInput =
+      String(manualConfirmRefMap[String(req.id)] || "").trim() ||
+      (matchedEvent?.bank_reference
+        ? `TENPO-${matchedEvent.bank_reference}`
+        : "");
+
+    confirmAction(
+      "Confirmar abono recibido",
+      `¿Confirmas que recibiste ${formatCLP(fin.payableAmount)} en Tenpo por el turno del ${req.job_date || ""} (${parentName} ↔ ${sitterName})? Esto activará el Pago Protegido y desbloqueará foto y dirección exacta.`,
+      () =>
+        executeConfirmManualPayment(
+          req,
+          refInput,
+          matchedEvent?.id ? String(matchedEvent.id) : null,
+        ),
+      "Sí, confirmar abono",
+      false,
+    );
+  };
+
+  const handleIgnoreInboundEvent = async (eventId: string) => {
+    try {
+      const { error } = await supabase
+        .from("inbound_bank_events")
+        .update({
+          match_confidence: "ignored",
+          confirmed_by: adminUserIdRef.current,
+          confirmed_at: new Date().toISOString(),
+        })
+        .eq("id", eventId);
+      if (error) throw error;
+      setInboundBankEvents((prev) =>
+        prev.filter((ev) => String(ev.id) !== String(eventId)),
+      );
+    } catch (err: any) {
+      showAlert("Error", err?.message || "No se pudo descartar el evento.");
+    }
+  };
+
   const executeSaveCommissionRate = async (nextRate: number) => {
     setSavingCommissionRate(true);
     try {
@@ -668,7 +994,7 @@ export default function AdminDashboardScreen() {
 
       if (error) throw error;
 
-      invalidateActiveCommissionRateCache();
+      invalidateAppSettingsCache();
       setActiveCommissionRate(nextRate);
       setCommissionRateInput(formatRateInputValue(nextRate));
       setShowCommissionEditor(false);
@@ -1326,7 +1652,10 @@ export default function AdminDashboardScreen() {
         sitterMasterRes,
         payoutAccountsRes,
         screeningRes,
-        latestRate,
+        paymentSettings,
+        collectionAccRes,
+        siiSummaryRes,
+        inboundEventsRes,
       ] = await Promise.all([
         supabase
           .from("job_requests")
@@ -1336,12 +1665,55 @@ export default function AdminDashboardScreen() {
         supabase.from("profiles").select("*").eq("role", "babysitter"),
         supabase.from("babysitter_payout_accounts").select("*"),
         supabase.from("babysitter_screening_records").select("*"),
-        fetchActiveCommissionRate(true),
+        fetchAppPaymentSettings(true),
+        supabase
+          .from("platform_collection_accounts")
+          .select("*")
+          .eq("id", "default")
+          .maybeSingle(),
+        supabase.rpc("get_monthly_tenpo_inflows_summary"),
+        supabase
+          .from("inbound_bank_events")
+          .select("*")
+          .in("match_confidence", [
+            "exact_unique",
+            "candidate",
+            "ambiguous",
+            "unmatched",
+          ])
+          .order("created_at", { ascending: false })
+          .limit(20),
         fetchSupportThreadsSummary(),
       ]);
 
+      const latestRate = paymentSettings.activeCommissionRate;
       setActiveCommissionRate(latestRate);
+      setPaymentMode(paymentSettings.paymentMode);
+      setTenpoAutoConfirm(paymentSettings.tenpoAutoConfirm);
       setCommissionRateInput(formatRateInputValue(latestRate));
+
+      if (!collectionAccRes.error && collectionAccRes.data) {
+        setCollectionAccount({
+          provider: collectionAccRes.data.provider || "tenpo",
+          account_holder_name: collectionAccRes.data.account_holder_name || "",
+          rut: collectionAccRes.data.rut || "",
+          bank_name: collectionAccRes.data.bank_name || "Tenpo Prepago",
+          account_type:
+            collectionAccRes.data.account_type || "Cuenta Vista / Prepago",
+          account_number: collectionAccRes.data.account_number || "",
+          notification_email:
+            collectionAccRes.data.notification_email || "pagos@mibabysitter.cl",
+          is_configured: Boolean(collectionAccRes.data.is_configured),
+        });
+      }
+
+      if (!siiSummaryRes.error && siiSummaryRes.data) {
+        setSiiMonthlySummary(siiSummaryRes.data as SiiMonthlySummary);
+      }
+
+      if (!inboundEventsRes.error && Array.isArray(inboundEventsRes.data)) {
+        setInboundBankEvents(inboundEventsRes.data);
+      }
 
       if (reqsRes.error) throw reqsRes.error;
       const reqs = reqsRes.data || [];
@@ -1665,15 +2037,20 @@ export default function AdminDashboardScreen() {
   const executeForceCompletion = async (req: any) => {
     setUpdatingId(req.id);
     try {
+      const isPilot =
+        normalizePaymentMode(req.payment_mode) === "pilot_free" ||
+        req.payment_status === "not_required";
+      const nextPaymentStatus = isPilot ? "not_required" : "ready_for_payout";
+
       const { data: updatedRow, error } = await supabase
         .from("job_requests")
         .update({
           status: "completed",
-          payment_status: "ready_for_payout",
+          payment_status: nextPaymentStatus,
           completed_by_role: "admin",
         })
         .eq("id", req.id)
-        .select("completed_at, completed_by_role")
+        .select("completed_at, completed_by_role, payment_status")
         .maybeSingle();
 
       if (error) throw error;
@@ -1684,7 +2061,7 @@ export default function AdminDashboardScreen() {
             ? {
                 ...item,
                 status: "completed",
-                payment_status: "ready_for_payout",
+                payment_status: updatedRow?.payment_status || nextPaymentStatus,
                 completed_at:
                   updatedRow?.completed_at || new Date().toISOString(),
                 completed_by_role: updatedRow?.completed_by_role || "admin",
@@ -1698,17 +2075,25 @@ export default function AdminDashboardScreen() {
         req,
         {
           title: "✅ Servicio Cerrado por Soporte",
-          message: `Tu turno del ${req.job_date || ""} fue cerrado y el pago pasó a liquidación. ¡Ya puedes calificar en tu historial!`,
+          message: isPilot
+            ? `Tu turno del ${req.job_date || ""} fue cerrado. ¡Ya puedes calificar en tu historial!`
+            : `Tu turno del ${req.job_date || ""} fue cerrado y el pago pasó a liquidación. ¡Ya puedes calificar en tu historial!`,
         },
         {
-          title: "💰 Turno Cerrado — Pago en Proceso",
-          message: `Soporte cerró el turno del ${req.job_date || ""}. Tu pago líquido de ${formatCLP(payout)} pasó a Liquidaciones Pendientes.`,
+          title: isPilot
+            ? "✅ Turno Cerrado por Soporte"
+            : "💰 Turno Cerrado — Pago en Proceso",
+          message: isPilot
+            ? `Soporte cerró el turno del ${req.job_date || ""} (Piloto Directo 0%).`
+            : `Soporte cerró el turno del ${req.job_date || ""}. Tu pago líquido de ${formatCLP(payout)} pasó a Liquidaciones Pendientes.`,
         },
       );
 
       showAlert(
         "Servicio cerrado",
-        "Se marcó como completado y el monto pasó a Liquidaciones Pendientes (Payouts).",
+        isPilot
+          ? "El turno Piloto Directo quedó marcado como completado."
+          : "Se marcó como completado y el monto pasó a Liquidaciones Pendientes (Payouts).",
       );
     } catch (error: any) {
       showAlert("Error", error.message);
@@ -1720,13 +2105,20 @@ export default function AdminDashboardScreen() {
   const handleForceCompletion = (req: any) => {
     const parentName = req.parent?.parent_name || "Familia";
     const sitterName = req.babysitter?.first_name || "Niñera";
+    const isPilot =
+      normalizePaymentMode(req.payment_mode) === "pilot_free" ||
+      req.payment_status === "not_required";
     const { payout } = getRequestFinancials(req, activeCommissionRate);
 
     confirmAction(
-      "Cerrar turno y pasar a Payout",
-      `¿Confirmas marcar como completado el turno del ${req.job_date || ""} (${parentName} ↔ ${sitterName}) y liberar ${formatCLP(payout)} a Liquidaciones Pendientes?`,
+      isPilot
+        ? "Cerrar turno (Piloto Directo)"
+        : "Cerrar turno y pasar a Payout",
+      isPilot
+        ? `¿Confirmas marcar como completado el turno Piloto Directo del ${req.job_date || ""} (${parentName} ↔ ${sitterName})?`
+        : `¿Confirmas marcar como completado el turno del ${req.job_date || ""} (${parentName} ↔ ${sitterName}) y liberar ${formatCLP(payout)} a Liquidaciones Pendientes?`,
       () => executeForceCompletion(req),
-      "Pasar a Payout",
+      isPilot ? "Cerrar turno" : "Pasar a Payout",
       false,
     );
   };
@@ -1842,6 +2234,17 @@ export default function AdminDashboardScreen() {
     }
   };
 
+  const findMatchingInboundEvent = (req: any) => {
+    const fin = getRequestFinancials(req, activeCommissionRate);
+    return (
+      inboundBankEvents.find(
+        (ev) =>
+          String(ev.matched_request_id || "") === String(req.id) ||
+          Number(ev.amount_clp) === fin.payableAmount,
+      ) || null
+    );
+  };
+
   const renderActionButtons = (req: any, alertType: string) => {
     const hasSitterPhone = Boolean(
       req.babysitter?.phone &&
@@ -1854,23 +2257,86 @@ export default function AdminDashboardScreen() {
     const emailStatus = emailStatusMap[req.id];
 
     switch (alertType) {
-      case "nudge_parent_pay":
+      case "confirm_manual_transfer": {
+        const matchedEvent = findMatchingInboundEvent(req);
         return (
           <View style={{ gap: 8 }}>
+            <TouchableOpacity
+              style={BUTTON_STYLES.primary}
+              onPress={() => handleConfirmManualPayment(req, matchedEvent)}
+              disabled={updatingId === req.id}
+              activeOpacity={0.85}
+            >
+              {updatingId === req.id ? (
+                <ActivityIndicator color={COLORS.textInverse} size="small" />
+              ) : (
+                <View style={styles.btnContentRow}>
+                  <ShieldCheck
+                    size={16}
+                    color={COLORS.textInverse}
+                    strokeWidth={2}
+                  />
+                  <Text style={BUTTON_STYLES.primaryText}>
+                    Confirmar abono recibido
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={BUTTON_STYLES.secondary}
+              onPress={() => setActiveTab("finance")}
+              activeOpacity={0.8}
+            >
+              <Text style={BUTTON_STYLES.secondaryText}>
+                Revisar en Tesorería
+              </Text>
+            </TouchableOpacity>
+          </View>
+        );
+      }
+
+      case "nudge_parent_pay": {
+        const fin = getRequestFinancials(req, activeCommissionRate);
+        return (
+          <View style={{ gap: 8 }}>
+            <TouchableOpacity
+              style={BUTTON_STYLES.primary}
+              onPress={() =>
+                handleConfirmManualPayment(req, findMatchingInboundEvent(req))
+              }
+              disabled={updatingId === req.id}
+              activeOpacity={0.85}
+            >
+              {updatingId === req.id ? (
+                <ActivityIndicator color={COLORS.textInverse} size="small" />
+              ) : (
+                <View style={styles.btnContentRow}>
+                  <ShieldCheck
+                    size={15}
+                    color={COLORS.textInverse}
+                    strokeWidth={2}
+                  />
+                  <Text style={BUTTON_STYLES.primaryText}>
+                    Confirmar abono ({formatCLPCompact(fin.payableAmount)})
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
             {hasParentPhone ? (
               <TouchableOpacity
-                style={BUTTON_STYLES.primary}
+                style={BUTTON_STYLES.secondary}
                 onPress={() =>
                   openWhatsApp(
                     req.parent.phone,
-                    `¡Hola! Te escribimos de MiBabysitter.cl. Tu servicio agendado para el ${req.job_date} a las ${req.job_time} con ${req.babysitter.first_name} ha sido aceptado, pero vemos que el pago aún está pendiente.`,
+                    `¡Hola! Te escribimos de MiBabysitter.cl. Tu servicio agendado para el ${req.job_date} a las ${req.job_time} con ${req.babysitter.first_name} ha sido aceptado, pero vemos que tu Pago Protegido de ${formatCLP(fin.payableAmount)} aún está pendiente.`,
                   )
                 }
                 activeOpacity={0.85}
               >
                 <View style={styles.btnContentRow}>
-                  <Phone size={15} color={COLORS.textInverse} strokeWidth={2} />
-                  <Text style={BUTTON_STYLES.primaryText}>
+                  <Phone size={15} color={COLORS.brandIndigo} strokeWidth={2} />
+                  <Text style={BUTTON_STYLES.secondaryText}>
                     WhatsApp a la familia
                   </Text>
                 </View>
@@ -1889,6 +2355,7 @@ export default function AdminDashboardScreen() {
             )}
           </View>
         );
+      }
 
       case "check_in":
         return (
@@ -2008,7 +2475,10 @@ export default function AdminDashboardScreen() {
           </View>
         );
 
-      case "force_completion":
+      case "force_completion": {
+        const isPilot =
+          normalizePaymentMode(req.payment_mode) === "pilot_free" ||
+          req.payment_status === "not_required";
         return (
           <TouchableOpacity
             style={BUTTON_STYLES.primary}
@@ -2026,12 +2496,15 @@ export default function AdminDashboardScreen() {
                   strokeWidth={2}
                 />
                 <Text style={BUTTON_STYLES.primaryText}>
-                  Forzar cierre y pasar a Payout
+                  {isPilot
+                    ? "Forzar cierre (Piloto 0%)"
+                    : "Forzar cierre y pasar a Payout"}
                 </Text>
               </View>
             )}
           </TouchableOpacity>
         );
+      }
 
       default:
         return null;
@@ -2039,6 +2512,7 @@ export default function AdminDashboardScreen() {
   };
 
   const activeRateLabels = getCommissionLabels(activeCommissionRate);
+  const activePaymentModeMeta = getPaymentModeMeta(paymentMode);
 
   const activeRequests = requests.filter(
     (r) => r.status === "pending" || r.status === "accepted",
@@ -2175,12 +2649,31 @@ export default function AdminDashboardScreen() {
       return 0;
     });
 
-  // CONTABILIDAD LIMPIA (#27 + #40)
-  const unpaidAcceptedRequests = requests.filter(
-    (r) => r.status === "accepted" && r.payment_status === "unpaid",
-  );
+  // CONTABILIDAD LIMPIA (#27 + #40 + #17 FASE 2A — EXCLUYE pilot_free DE CAJA REAL)
+  const unpaidAcceptedRequests = requests
+    .filter(
+      (r) =>
+        r.status === "accepted" &&
+        r.payment_status === "unpaid" &&
+        normalizePaymentMode(r.payment_mode) !== "pilot_free",
+    )
+    .sort((a, b) => {
+      const aMarked = a.parent_marked_paid_at ? 0 : 1;
+      const bMarked = b.parent_marked_paid_at ? 0 : 1;
+      if (aMarked !== bMarked) return aMarked - bMarked;
+      return (
+        new Date(b.created_at || 0).getTime() -
+        new Date(a.created_at || 0).getTime()
+      );
+    });
+
+  const reportedTransfersCount = unpaidAcceptedRequests.filter((r) =>
+    Boolean(r.parent_marked_paid_at),
+  ).length;
+
   const unpaidAcceptedTotal = unpaidAcceptedRequests.reduce(
-    (sum, r) => sum + getRequestFinancials(r, activeCommissionRate).total,
+    (sum, r) =>
+      sum + getRequestFinancials(r, activeCommissionRate).payableAmount,
     0,
   );
 
@@ -2222,6 +2715,19 @@ export default function AdminDashboardScreen() {
     (sum, r) => sum + getRequestFinancials(r, activeCommissionRate).payout,
     0,
   );
+
+  const financeBadgeCount =
+    reportedTransfersCount + pendingPayoutRequests.length;
+
+  const siiSendersCount = siiMonthlySummary?.distinct_senders || 0;
+  const siiLimit = siiMonthlySummary?.sii_monthly_limit || 50;
+  const siiPct = Math.min(100, Math.round((siiSendersCount / siiLimit) * 100));
+  const siiToneColor =
+    siiSendersCount >= 45
+      ? COLORS.statusDanger
+      : siiSendersCount >= 35
+        ? COLORS.statusWarn
+        : COLORS.statusSuccess;
 
   const conciergeTemplates = activeChatReq
     ? getConciergeTemplates(activeChatReq)
@@ -2363,6 +2869,13 @@ export default function AdminDashboardScreen() {
                 >
                   Tesorería
                 </Text>
+                {financeBadgeCount > 0 && (
+                  <View style={styles.tabUnreadDot}>
+                    <Text style={styles.tabUnreadDotText}>
+                      {financeBadgeCount}
+                    </Text>
+                  </View>
+                )}
               </View>
             </TouchableOpacity>
           </View>
@@ -3194,7 +3707,7 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* PESTAÑA 3: TESORERÍA */}
+            {/* PESTAÑA 3: TESORERÍA (#17 FASE 1 + 2A + #40 + #41) */}
             {activeTab === "finance" && (
               <View style={styles.listContainer}>
                 <View style={styles.financeGrid}>
@@ -3206,8 +3719,11 @@ export default function AdminDashboardScreen() {
                     <Text style={styles.financeMicroNote}>
                       {unpaidAcceptedRequests.length}{" "}
                       {unpaidAcceptedRequests.length === 1
-                        ? "reserva sin pago"
-                        : "reservas sin pago"}
+                        ? "reserva sin abono"
+                        : "reservas sin abono"}
+                      {reportedTransfersCount > 0
+                        ? ` (${reportedTransfersCount} avisadas)`
+                        : ""}
                     </Text>
                   </View>
 
@@ -3317,6 +3833,315 @@ export default function AdminDashboardScreen() {
                   </View>
                 </View>
 
+                {/* MOTOR DE 3 MODOS DE PAGO (#17 FASE 2A) */}
+                <View style={styles.paymentModeCard}>
+                  <View style={styles.commissionConfigHeader}>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.inlineHeaderRow}>
+                        <ShieldCheck
+                          size={15}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.commissionConfigTitle}>
+                          Modo de pago: {activePaymentModeMeta.shortLabel}
+                        </Text>
+                      </View>
+                      <Text style={styles.commissionConfigSub}>
+                        {activePaymentModeMeta.description}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.paymentModesRow}>
+                    {(
+                      [
+                        {
+                          key: "manual_escrow_tenpo",
+                          label: "Tenpo · Pago Protegido",
+                        },
+                        { key: "pilot_free", label: "Piloto Directo (0%)" },
+                        { key: "flow_sandbox", label: "Flow Sandbox" },
+                      ] as const
+                    ).map((opt) => {
+                      const isActive = paymentMode === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          style={[
+                            styles.paymentModeChip,
+                            isActive && styles.paymentModeChipActive,
+                          ]}
+                          onPress={() => handleSelectPaymentMode(opt.key)}
+                          disabled={savingPaymentMode}
+                          activeOpacity={0.82}
+                        >
+                          <Text
+                            style={[
+                              styles.paymentModeChipText,
+                              isActive && styles.paymentModeChipTextActive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  {paymentMode === "manual_escrow_tenpo" && (
+                    <View style={styles.tenpoSubOptionsBox}>
+                      <TouchableOpacity
+                        style={styles.autoConfirmToggleRow}
+                        onPress={handleToggleTenpoAutoConfirm}
+                        disabled={savingPaymentMode}
+                        activeOpacity={0.82}
+                      >
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.autoConfirmTitle}>
+                            Conciliación de correos Tenpo:{" "}
+                            <Text style={{ color: COLORS.brandIndigo }}>
+                              {tenpoAutoConfirm
+                                ? "Automática estricta"
+                                : "Semi-automática (1-clic)"}
+                            </Text>
+                          </Text>
+                          <Text style={styles.autoConfirmSub}>
+                            {tenpoAutoConfirm
+                              ? "Confirma sola si el correo Tenpo pasa validación y coincide 1-a-1 con un monto único."
+                              : "Registra el abono recibido y espera tu confirmación 1-clic aquí abajo."}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.miniSwitchPill,
+                            tenpoAutoConfirm && styles.miniSwitchPillOn,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniSwitchText,
+                              tenpoAutoConfirm && styles.miniSwitchTextOn,
+                            ]}
+                          >
+                            {tenpoAutoConfirm ? "AUTO" : "1-CLIC"}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+
+                      {/* MONITOR LEY 21.713 SII */}
+                      <View style={styles.siiMonitorBox}>
+                        <View style={styles.siiMonitorTopRow}>
+                          <Text style={styles.siiMonitorTitle}>
+                            Monitor SII Ley 21.713 (este mes)
+                          </Text>
+                          <Text
+                            style={[
+                              styles.siiMonitorCount,
+                              { color: siiToneColor },
+                            ]}
+                          >
+                            {siiSendersCount} / {siiLimit} remitentes
+                          </Text>
+                        </View>
+                        <View style={styles.siiProgressTrack}>
+                          <View
+                            style={[
+                              styles.siiProgressFill,
+                              {
+                                width: `${siiPct}%` as any,
+                                backgroundColor: siiToneColor,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.siiMonitorSub}>
+                          {siiMonthlySummary?.total_transfers || 0}{" "}
+                          transferencias Tenpo confirmadas (
+                          {formatCLPCompact(
+                            siiMonthlySummary?.total_amount_clp || 0,
+                          )}
+                          ) · Límite cuenta personal: 50 distintos/mes antes de
+                          migrar a SpA.
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                </View>
+
+                {/* CUENTA RECAUDADORA TENPO (ADMIN-ONLY) */}
+                <View style={styles.commissionConfigCard}>
+                  <View style={styles.commissionConfigHeader}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <View style={styles.inlineHeaderRow}>
+                        <Landmark
+                          size={14}
+                          color={
+                            collectionAccount.is_configured
+                              ? COLORS.statusSuccess
+                              : COLORS.brandPeachDark
+                          }
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.commissionConfigTitle}>
+                          Cuenta recaudadora (Tenpo)
+                        </Text>
+                        <View
+                          style={[
+                            styles.collectionStatusPill,
+                            collectionAccount.is_configured
+                              ? styles.collectionStatusOk
+                              : styles.collectionStatusPending,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.collectionStatusText,
+                              collectionAccount.is_configured
+                                ? { color: COLORS.statusSuccess }
+                                : { color: COLORS.brandPeachDark },
+                            ]}
+                          >
+                            {collectionAccount.is_configured
+                              ? "Configurada"
+                              : "Falta configurar"}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.commissionConfigSub}>
+                        {collectionAccount.is_configured
+                          ? `${collectionAccount.account_holder_name} · ${collectionAccount.bank_name} (${maskAccountNumber(collectionAccount.account_number)})`
+                          : "Ingresa tu cuenta Tenpo para que las familias puedan transferir su Pago Protegido."}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.commissionEditToggleBtn}
+                      onPress={() => setShowCollectionEditor((prev) => !prev)}
+                    >
+                      <Text style={styles.commissionEditToggleText}>
+                        {showCollectionEditor ? "Cerrar" : "Editar"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {showCollectionEditor && (
+                    <View style={styles.commissionEditorBody}>
+                      <Text style={styles.miniFieldLabel}>Titular *</Text>
+                      <TextInput
+                        style={styles.collectionInput}
+                        placeholder="Ej: Álvaro Arriagada Canales"
+                        placeholderTextColor={COLORS.textMuted}
+                        value={collectionAccount.account_holder_name}
+                        onChangeText={(txt) =>
+                          setCollectionAccount((prev) => ({
+                            ...prev,
+                            account_holder_name: txt,
+                          }))
+                        }
+                      />
+
+                      <Text style={styles.miniFieldLabel}>RUT Titular *</Text>
+                      <TextInput
+                        style={styles.collectionInput}
+                        placeholder="12.345.678-9"
+                        placeholderTextColor={COLORS.textMuted}
+                        value={collectionAccount.rut}
+                        onChangeText={(txt) =>
+                          setCollectionAccount((prev) => ({
+                            ...prev,
+                            rut: txt,
+                          }))
+                        }
+                      />
+
+                      <Text style={styles.miniFieldLabel}>
+                        Banco / Entidad *
+                      </Text>
+                      <TextInput
+                        style={styles.collectionInput}
+                        placeholder="Tenpo Prepago"
+                        placeholderTextColor={COLORS.textMuted}
+                        value={collectionAccount.bank_name}
+                        onChangeText={(txt) =>
+                          setCollectionAccount((prev) => ({
+                            ...prev,
+                            bank_name: txt,
+                          }))
+                        }
+                      />
+
+                      <Text style={styles.miniFieldLabel}>
+                        Tipo de cuenta *
+                      </Text>
+                      <TextInput
+                        style={styles.collectionInput}
+                        placeholder="Cuenta Vista / Prepago"
+                        placeholderTextColor={COLORS.textMuted}
+                        value={collectionAccount.account_type}
+                        onChangeText={(txt) =>
+                          setCollectionAccount((prev) => ({
+                            ...prev,
+                            account_type: txt,
+                          }))
+                        }
+                      />
+
+                      <Text style={styles.miniFieldLabel}>
+                        Número de cuenta *
+                      </Text>
+                      <TextInput
+                        style={styles.collectionInput}
+                        placeholder="Ej: 111122223333"
+                        placeholderTextColor={COLORS.textMuted}
+                        value={collectionAccount.account_number}
+                        onChangeText={(txt) =>
+                          setCollectionAccount((prev) => ({
+                            ...prev,
+                            account_number: txt,
+                          }))
+                        }
+                        keyboardType="number-pad"
+                      />
+
+                      <Text style={styles.miniFieldLabel}>
+                        Correo para comprobante
+                      </Text>
+                      <TextInput
+                        style={styles.collectionInput}
+                        placeholder="pagos@mibabysitter.cl"
+                        placeholderTextColor={COLORS.textMuted}
+                        value={collectionAccount.notification_email}
+                        onChangeText={(txt) =>
+                          setCollectionAccount((prev) => ({
+                            ...prev,
+                            notification_email: txt,
+                          }))
+                        }
+                        autoCapitalize="none"
+                        keyboardType="email-address"
+                      />
+
+                      <TouchableOpacity
+                        style={BUTTON_STYLES.primary}
+                        onPress={handleSaveCollectionAccount}
+                        disabled={savingCollectionAccount}
+                        activeOpacity={0.85}
+                      >
+                        {savingCollectionAccount ? (
+                          <ActivityIndicator
+                            color={COLORS.textInverse}
+                            size="small"
+                          />
+                        ) : (
+                          <Text style={BUTTON_STYLES.primaryText}>
+                            Guardar cuenta recaudadora
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+
                 {/* CONFIGURACIÓN DE COMISIÓN VIGENTE (#40 — app_settings) */}
                 <View style={styles.commissionConfigCard}>
                   <View style={styles.commissionConfigHeader}>
@@ -3328,16 +4153,16 @@ export default function AdminDashboardScreen() {
                           strokeWidth={2}
                         />
                         <Text style={styles.commissionConfigTitle}>
-                          Comisión vigente: {activeRateLabels.feeLabel}
+                          Comisión base: {activeRateLabels.feeLabel}
                           {activeRateLabels.commissionRate > 0
                             ? " IVA incl."
                             : ""}
                         </Text>
                       </View>
                       <Text style={styles.commissionConfigSub}>
-                        Reparto nuevas reservas: Niñera{" "}
-                        {activeRateLabels.payoutLabel} · App{" "}
-                        {activeRateLabels.feeLabel} (no altera histórico).
+                        {paymentMode === "pilot_free"
+                          ? "En pausa por modo Piloto Directo (0% aplicado a nuevas reservas)."
+                          : `Reparto nuevas reservas: Niñera ${activeRateLabels.payoutLabel} · App ${activeRateLabels.feeLabel} (no altera histórico).`}
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -3416,6 +4241,280 @@ export default function AdminDashboardScreen() {
                     </View>
                   )}
                 </View>
+
+                {/* BANDEJA: TRANSFERENCIAS POR CONFIRMAR (#17 FASE 2A) */}
+                {unpaidAcceptedRequests.length > 0 && (
+                  <View style={styles.pendingTransfersSection}>
+                    <View style={styles.escrowSectionHeader}>
+                      <View style={styles.inlineHeaderRow}>
+                        <Landmark
+                          size={15}
+                          color={COLORS.brandIndigo}
+                          strokeWidth={2}
+                        />
+                        <Text style={styles.pendingTransfersTitle}>
+                          Transferencias por confirmar (
+                          {unpaidAcceptedRequests.length})
+                        </Text>
+                      </View>
+                    </View>
+
+                    {unpaidAcceptedRequests.map((req) => {
+                      const fin = getRequestFinancials(
+                        req,
+                        activeCommissionRate,
+                      );
+                      const parentName = req.parent?.parent_name || "Familia";
+                      const sitterName =
+                        [req.babysitter?.first_name, req.babysitter?.last_name]
+                          .filter(Boolean)
+                          .join(" ") || "Niñera";
+                      const hasMarkedPaid = Boolean(req.parent_marked_paid_at);
+                      const matchedEvent = findMatchingInboundEvent(req);
+                      const isBusy = updatingId === req.id;
+
+                      return (
+                        <View
+                          key={req.id}
+                          style={[
+                            styles.pendingTransferCard,
+                            hasMarkedPaid && styles.pendingTransferCardMarked,
+                          ]}
+                        >
+                          <View style={styles.escrowCardTopRow}>
+                            <View style={styles.alertBadgeGroup}>
+                              <View
+                                style={[
+                                  styles.escrowStatePill,
+                                  {
+                                    backgroundColor: hasMarkedPaid
+                                      ? COLORS.brandIndigoSoft
+                                      : COLORS.brandPeachSoft,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.escrowStatePillText,
+                                    {
+                                      color: hasMarkedPaid
+                                        ? COLORS.brandIndigo
+                                        : COLORS.brandPeachDark,
+                                    },
+                                  ]}
+                                >
+                                  {hasMarkedPaid
+                                    ? "Familia avisó: Ya transferí"
+                                    : "Esperando transferencia"}
+                                </Text>
+                              </View>
+                              {matchedEvent && (
+                                <View style={styles.bankMatchPill}>
+                                  <CheckCircle2
+                                    size={11}
+                                    color={COLORS.statusSuccess}
+                                    strokeWidth={2.2}
+                                  />
+                                  <Text style={styles.bankMatchPillText}>
+                                    Abono Tenpo detectado
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text style={styles.escrowShiftText}>
+                              {req.job_date || "Sin fecha"} ·{" "}
+                              {req.job_time || ""}
+                            </Text>
+                          </View>
+
+                          <Text style={styles.escrowActorsText}>
+                            <Text style={styles.boldText}>{parentName}</Text> ↔{" "}
+                            <Text style={styles.boldText}>{sitterName}</Text>
+                          </Text>
+
+                          <View style={styles.expectedAmountRow}>
+                            <Text style={styles.expectedAmountLabel}>
+                              Monto único esperado:
+                            </Text>
+                            <Text style={styles.expectedAmountValue}>
+                              {formatCLP(fin.payableAmount)}
+                            </Text>
+                          </View>
+
+                          {fin.transferDiscountClp > 0 && (
+                            <Text style={styles.transferMicroNote}>
+                              Total turno {formatCLP(fin.total)} · ajuste único
+                              -${fin.transferDiscountClp} CLP (absorbido por
+                              plataforma; niñera recibe {formatCLP(fin.payout)}
+                              ).
+                            </Text>
+                          )}
+
+                          {req.payment_expires_at && (
+                            <Text style={styles.transferMicroNote}>
+                              Vence SLA:{" "}
+                              {formatChileDateTime(req.payment_expires_at)} (CL)
+                            </Text>
+                          )}
+
+                          {req.parent_marked_paid_at && (
+                            <Text style={styles.transferMarkedNote}>
+                              Reportado el{" "}
+                              {formatChileDateTime(req.parent_marked_paid_at)}
+                              {req.parent_payment_note
+                                ? ` · Nota: “${req.parent_payment_note}”`
+                                : ""}
+                            </Text>
+                          )}
+
+                          {matchedEvent && (
+                            <View style={styles.matchedEventBox}>
+                              <Text style={styles.matchedEventText}>
+                                Correo Tenpo:{" "}
+                                {formatCLP(matchedEvent.amount_clp)} de{" "}
+                                <Text style={styles.boldText}>
+                                  {matchedEvent.sender_name || "Remitente"}
+                                </Text>
+                                {matchedEvent.sender_rut
+                                  ? ` (${matchedEvent.sender_rut})`
+                                  : ""}
+                                {matchedEvent.bank_reference
+                                  ? ` · Cód.: ${matchedEvent.bank_reference}`
+                                  : ""}
+                              </Text>
+                            </View>
+                          )}
+
+                          <TextInput
+                            style={styles.manualRefInput}
+                            placeholder="Código Tenpo / referencia (opcional)"
+                            placeholderTextColor={COLORS.textMuted}
+                            value={
+                              manualConfirmRefMap[String(req.id)] ??
+                              (matchedEvent?.bank_reference
+                                ? `TENPO-${matchedEvent.bank_reference}`
+                                : "")
+                            }
+                            onChangeText={(txt) =>
+                              setManualConfirmRefMap((prev) => ({
+                                ...prev,
+                                [String(req.id)]: txt,
+                              }))
+                            }
+                          />
+
+                          <View style={styles.escrowActionsWrap}>
+                            <TouchableOpacity
+                              style={BUTTON_STYLES.primary}
+                              onPress={() =>
+                                handleConfirmManualPayment(req, matchedEvent)
+                              }
+                              disabled={isBusy}
+                              activeOpacity={0.85}
+                            >
+                              {isBusy ? (
+                                <ActivityIndicator
+                                  color={COLORS.textInverse}
+                                  size="small"
+                                />
+                              ) : (
+                                <View style={styles.btnContentRow}>
+                                  <ShieldCheck
+                                    size={15}
+                                    color={COLORS.textInverse}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.primaryText}>
+                                    Confirmar abono recibido
+                                  </Text>
+                                </View>
+                              )}
+                            </TouchableOpacity>
+
+                            <View style={styles.twoColRow}>
+                              <TouchableOpacity
+                                style={[BUTTON_STYLES.secondary, { flex: 1 }]}
+                                onPress={() => handleOpenAdminChat(req)}
+                                disabled={isBusy}
+                              >
+                                <View style={styles.btnContentRow}>
+                                  <MessageCircle
+                                    size={14}
+                                    color={COLORS.brandIndigo}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.secondaryText}>
+                                    Chat
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                              {Boolean(req.parent?.phone) && (
+                                <TouchableOpacity
+                                  style={[BUTTON_STYLES.secondary, { flex: 1 }]}
+                                  onPress={() =>
+                                    openWhatsApp(
+                                      req.parent.phone,
+                                      `¡Hola ${parentName}! Desde MiBabysitter.cl te recordamos completar tu transferencia de ${formatCLP(fin.payableAmount)} para activar el Pago Protegido de tu turno del ${req.job_date || ""}.`,
+                                    )
+                                  }
+                                  disabled={isBusy}
+                                >
+                                  <View style={styles.btnContentRow}>
+                                    <Phone
+                                      size={14}
+                                      color={COLORS.brandSage}
+                                      strokeWidth={2}
+                                    />
+                                    <Text style={BUTTON_STYLES.secondaryText}>
+                                      WhatsApp
+                                    </Text>
+                                  </View>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {/* EVENTOS BANCARIOS ENTRANTES SIN CONCILIAR (TENPO) */}
+                {inboundBankEvents.length > 0 && (
+                  <View style={styles.inboundEventsSection}>
+                    <Text style={styles.inboundEventsTitle}>
+                      Abonos Tenpo recibidos sin conciliar (
+                      {inboundBankEvents.length})
+                    </Text>
+                    {inboundBankEvents.map((ev) => (
+                      <View key={ev.id} style={styles.inboundEventCard}>
+                        <View style={styles.payoutHeaderRow}>
+                          <Text style={styles.inboundEventAmount}>
+                            {formatCLP(Number(ev.amount_clp) || 0)}
+                          </Text>
+                          <TouchableOpacity
+                            onPress={() => handleIgnoreInboundEvent(ev.id)}
+                          >
+                            <Text style={styles.ignoreEventLink}>
+                              Descartar
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                        <Text style={styles.paidOutHistoryMeta}>
+                          De: {ev.sender_name || "Desconocido"}
+                          {ev.sender_rut ? ` (${ev.sender_rut})` : ""}
+                          {ev.bank_reference
+                            ? ` · Cód.: ${ev.bank_reference}`
+                            : ""}
+                        </Text>
+                        <Text style={styles.paidOutHistoryMeta}>
+                          Estado: {ev.match_confidence} ·{" "}
+                          {formatChileDateTime(ev.event_at || ev.created_at)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
 
                 {showEscrowDetail && (
                   <View style={styles.escrowSectionContainer}>
@@ -3962,6 +5061,16 @@ export default function AdminDashboardScreen() {
                                 {formatCLP(totalAmt)}
                               </Text>
                             </View>
+                            {payoutFin.transferDiscountClp > 0 && (
+                              <View style={styles.breakdownRow}>
+                                <Text style={styles.breakdownLabel}>
+                                  Ajuste único Tenpo (absorbido App)
+                                </Text>
+                                <Text style={styles.breakdownValue}>
+                                  -{formatCLP(payoutFin.transferDiscountClp)}
+                                </Text>
+                              </View>
+                            )}
                             <View style={styles.breakdownRow}>
                               <Text style={styles.breakdownLabel}>
                                 Comisión plataforma ({payoutFin.feeLabel}
@@ -4183,7 +5292,8 @@ export default function AdminDashboardScreen() {
                     <View
                       style={[
                         styles.chatStatusPill,
-                        activeChatReq.payment_status === "held"
+                        activeChatReq.payment_status === "held" ||
+                        activeChatReq.payment_status === "not_required"
                           ? styles.chatStatusEscrow
                           : styles.chatStatusPending,
                       ]}
@@ -4191,16 +5301,19 @@ export default function AdminDashboardScreen() {
                       <Text
                         style={[
                           styles.chatStatusPillText,
-                          activeChatReq.payment_status === "held"
+                          activeChatReq.payment_status === "held" ||
+                          activeChatReq.payment_status === "not_required"
                             ? { color: COLORS.statusSuccess }
                             : { color: COLORS.brandPeachDark },
                         ]}
                       >
-                        {activeChatReq.payment_status === "held"
-                          ? "Pago Protegido"
-                          : activeChatReq.status === "accepted"
-                            ? "Aceptada"
-                            : "Pendiente"}
+                        {activeChatReq.payment_status === "not_required"
+                          ? "Piloto 0%"
+                          : activeChatReq.payment_status === "held"
+                            ? "Pago Protegido"
+                            : activeChatReq.status === "accepted"
+                              ? "Pago pendiente"
+                              : "Pendiente"}
                       </Text>
                     </View>
                     {isOvernightTimeRange(activeChatReq.job_time) && (
@@ -4497,6 +5610,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    flexWrap: "wrap",
   },
   btnContentRow: {
     flexDirection: "row",
@@ -5156,7 +6270,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  // TESORERÍA Y PAGO PROTEGIDO
+  // TESORERÍA, MOTOR DE PAGOS, TENPO Y SII (#17 FASE 2A)
   financeGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -5191,6 +6305,311 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginTop: 5,
   },
+  paymentModeCard: {
+    width: "100%",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.lg,
+    padding: 14,
+    marginBottom: 12,
+    ...SHADOWS.subtle,
+  },
+  paymentModesRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 7,
+    marginTop: 12,
+  },
+  paymentModeChip: {
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  paymentModeChipActive: {
+    backgroundColor: COLORS.brandIndigo,
+    borderColor: COLORS.brandIndigo,
+  },
+  paymentModeChipText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  paymentModeChipTextActive: {
+    color: COLORS.textInverse,
+    fontFamily: FONTS.bold,
+  },
+  tenpoSubOptionsBox: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.bgSubtle,
+    gap: 10,
+  },
+  autoConfirmToggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 11,
+  },
+  autoConfirmTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
+  },
+  autoConfirmSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  miniSwitchPill: {
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bgSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  miniSwitchPillOn: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
+  },
+  miniSwitchText: {
+    fontFamily: FONTS.bold,
+    fontSize: 10.5,
+    color: COLORS.textSecondary,
+  },
+  miniSwitchTextOn: {
+    color: COLORS.statusSuccess,
+  },
+  siiMonitorBox: {
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 11,
+  },
+  siiMonitorTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 6,
+    gap: 8,
+  },
+  siiMonitorTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
+  siiMonitorCount: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 12,
+  },
+  siiProgressTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.bgSubtle,
+    overflow: "hidden",
+    marginBottom: 6,
+  },
+  siiProgressFill: {
+    height: "100%",
+    borderRadius: 4,
+  },
+  siiMonitorSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
+  },
+  collectionStatusPill: {
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  collectionStatusOk: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderColor: COLORS.brandSageBorder,
+  },
+  collectionStatusPending: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+  },
+  collectionStatusText: {
+    fontFamily: FONTS.bold,
+    fontSize: 10.5,
+  },
+  miniFieldLabel: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+    marginBottom: -4,
+  },
+  collectionInput: {
+    fontFamily: FONTS.regular,
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  pendingTransfersSection: {
+    width: "100%",
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.lg,
+    padding: 14,
+    marginBottom: 18,
+  },
+  pendingTransfersTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.brandIndigo,
+  },
+  pendingTransferCard: {
+    backgroundColor: COLORS.bgSurface,
+    borderRadius: RADII.md,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.brandPeach,
+  },
+  pendingTransferCardMarked: {
+    borderLeftColor: COLORS.brandIndigo,
+  },
+  bankMatchPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: RADII.pill,
+  },
+  bankMatchPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 10.5,
+    color: COLORS.statusSuccess,
+  },
+  expectedAmountRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.sm,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    marginTop: 8,
+    marginBottom: 6,
+  },
+  expectedAmountLabel: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+  },
+  expectedAmountValue: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 17,
+    color: COLORS.brandIndigo,
+  },
+  transferMicroNote: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
+    marginBottom: 3,
+  },
+  transferMarkedNote: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.brandIndigo,
+    marginTop: 3,
+    marginBottom: 6,
+  },
+  matchedEventBox: {
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.sm,
+    padding: 9,
+    marginVertical: 6,
+  },
+  matchedEventText: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.statusSuccess,
+    lineHeight: 17,
+  },
+  manualRefInput: {
+    fontFamily: FONTS.regular,
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    marginTop: 6,
+    marginBottom: 10,
+  },
+  inboundEventsSection: {
+    width: "100%",
+    backgroundColor: COLORS.bgSurface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.lg,
+    padding: 14,
+    marginBottom: 18,
+  },
+  inboundEventsTitle: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    color: COLORS.textPrimary,
+    marginBottom: 10,
+  },
+  inboundEventCard: {
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 8,
+  },
+  inboundEventAmount: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 15,
+    color: COLORS.statusSuccess,
+  },
+  ignoreEventLink: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.statusDanger,
+    textDecorationLine: "underline",
+  },
   commissionConfigCard: {
     width: "100%",
     backgroundColor: COLORS.bgSurface,
@@ -5198,7 +6617,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderSubtle,
     borderRadius: RADII.lg,
     padding: 14,
-    marginBottom: 16,
+    marginBottom: 14,
     ...SHADOWS.subtle,
   },
   commissionConfigHeader: {

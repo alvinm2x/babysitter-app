@@ -7,6 +7,7 @@ import DateCalendarPicker, {
   buildDateInfo,
   SelectedDateInfo,
 } from "@/components/DateCalendarPicker";
+import ManualTransferModal from "@/components/ManualTransferModal";
 import SitterAvatar from "@/components/SitterAvatar";
 import TermsModal from "@/components/TermsModal";
 import TimeRangePicker from "@/components/TimeRangePicker";
@@ -24,7 +25,10 @@ import { TERMS_VERSION } from "@/utils/chileBankUtils";
 import {
   calculateCommissionSplit,
   DEFAULT_COMMISSION_RATE,
-  fetchActiveCommissionRate,
+  DEFAULT_PAYMENT_MODE,
+  fetchAppPaymentSettings,
+  normalizePaymentMode,
+  PaymentMode,
   resolveRequestFinancials,
 } from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
@@ -60,6 +64,7 @@ import {
   ChevronUp,
   Clock,
   FileText,
+  Landmark,
   Lock,
   LogOut,
   MapPin,
@@ -203,10 +208,20 @@ export default function ParentHomeScreen() {
     null,
   );
 
-  // TASA DE COMISIÓN DINÁMICA (#40)
+  // TASA DE COMISIÓN Y MODO DE PAGO DINÁMICOS (#40 + #17 FASE 2A)
   const [activeCommissionRate, setActiveCommissionRate] = useState<number>(
     DEFAULT_COMMISSION_RATE,
   );
+  const [appPaymentMode, setAppPaymentMode] =
+    useState<PaymentMode>(DEFAULT_PAYMENT_MODE);
+
+  // MODAL DE TRANSFERENCIA TENPO (#17 FASE 2A)
+  const [manualTransferTarget, setManualTransferTarget] = useState<{
+    requestId: string;
+    sitterName: string;
+    jobDate?: string;
+    jobTime?: string;
+  } | null>(null);
 
   // RELOJ REACTIVO Y MODALES DE CIERRE PROTEGIDO (#29 FASE 1)
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -217,6 +232,7 @@ export default function ParentHomeScreen() {
     reqTotal: number;
     reqHoursLabel: string;
     isEarlyClose: boolean;
+    isPilotFree: boolean;
   } | null>(null);
   const [confirmCancelTarget, setConfirmCancelTarget] = useState<{
     sitter: any;
@@ -224,13 +240,16 @@ export default function ParentHomeScreen() {
     hasStarted: boolean;
   } | null>(null);
 
-  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + #30 FASE 2 + #36 + #40)
+  // TÉRMINOS Y CONDICIONES AUDITABLES (#17 FASE 1 + 2A + #30 + #36 + #40)
   const [showTermsModal, setShowTermsModal] = useState<boolean>(false);
   const [termsHighlightSection, setTermsHighlightSection] = useState<
     "mandate" | "cancellation" | "privacy" | "verification" | undefined
   >(undefined);
   const [termsCommissionRate, setTermsCommissionRate] = useState<
     number | undefined
+  >(undefined);
+  const [termsPaymentMode, setTermsPaymentMode] = useState<
+    PaymentMode | undefined
   >(undefined);
   const [acceptedTermsInModal, setAcceptedTermsInModal] =
     useState<boolean>(false);
@@ -339,15 +358,20 @@ export default function ParentHomeScreen() {
   const openTermsModal = (
     section?: "mandate" | "cancellation" | "privacy" | "verification",
     rate?: number,
+    mode?: PaymentMode,
   ) => {
     setTermsHighlightSection(section);
     setTermsCommissionRate(rate);
+    setTermsPaymentMode(mode);
     setShowTermsModal(true);
   };
 
-  const loadActiveCommissionRate = async () => {
-    const rate = await fetchActiveCommissionRate(true);
-    setActiveCommissionRate(rate);
+  const loadAppPaymentSettings = async () => {
+    const settings = await fetchAppPaymentSettings(true);
+    setAppPaymentMode(settings.paymentMode);
+    setActiveCommissionRate(
+      settings.paymentMode === "pilot_free" ? 0 : settings.activeCommissionRate,
+    );
   };
 
   const isAddressVerified = Boolean(
@@ -750,7 +774,7 @@ export default function ParentHomeScreen() {
       }
 
       await Promise.all([
-        loadActiveCommissionRate(),
+        loadAppPaymentSettings(),
         loadMyRequests(),
         loadHistoryRequests(),
         loadParentProfile(),
@@ -1240,7 +1264,7 @@ export default function ParentHomeScreen() {
       const { data, error } = await supabase
         .from("job_requests")
         .select(
-          "id, babysitter_id, status, job_date, job_time, total_amount, commission_rate, platform_fee, babysitter_payout, payment_status, payment_expires_at, payment_confirmed_at, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, terms_version, terms_accepted_at, created_at",
+          "id, babysitter_id, status, job_date, job_time, total_amount, commission_rate, platform_fee, babysitter_payout, payment_mode, transfer_discount_clp, payable_amount_clp, parent_marked_paid_at, parent_payment_note, payment_status, payment_expires_at, payment_confirmed_at, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, terms_version, terms_accepted_at, created_at",
         )
         .eq("parent_id", user.id)
         .in("status", ["pending", "accepted"])
@@ -1323,14 +1347,21 @@ export default function ParentHomeScreen() {
     setSelectedSitter(sitter);
     setShowModalPriceBreakdown(false);
     setAcceptedTermsInModal(false);
-    fetchActiveCommissionRate().then(setActiveCommissionRate);
+    fetchAppPaymentSettings().then((settings) => {
+      setAppPaymentMode(settings.paymentMode);
+      setActiveCommissionRate(
+        settings.paymentMode === "pilot_free"
+          ? 0
+          : settings.activeCommissionRate,
+      );
+    });
   };
 
   const handleInitiateRequestBabysitter = (babysitterId: string) => {
     if (!acceptedTermsInModal) {
       showAlert(
         "Aceptación requerida",
-        "Por favor marca la casilla de Términos del Servicio, Mandato de Pago y Política de Cancelación antes de enviar tu solicitud.",
+        "Por favor marca la casilla de Términos del Servicio y Política de Cancelación antes de enviar tu solicitud.",
       );
       return;
     }
@@ -1499,7 +1530,7 @@ export default function ParentHomeScreen() {
     }
   };
 
-  // CREACIÓN INMUTABLE DE RESERVAS EN JOB_REQUESTS (#17 FASE 1 + #40)
+  // CREACIÓN INMUTABLE DE RESERVAS EN JOB_REQUESTS (#17 FASE 1 + 2A + #40)
   const confirmRequestBabysitter = async (babysitterId: string) => {
     const durationHours = getDurationHours(
       selectedGlobalStartTime,
@@ -1536,13 +1567,17 @@ export default function ParentHomeScreen() {
       } = await supabase.auth.getUser();
       if (!user) throw new Error("No hay sesión activa");
 
-      const latestRate = await fetchActiveCommissionRate(true);
-      setActiveCommissionRate(latestRate);
+      const settings = await fetchAppPaymentSettings(true);
+      const isPilot = settings.paymentMode === "pilot_free";
+      const effectiveRate = isPilot ? 0 : settings.activeCommissionRate;
+      setAppPaymentMode(settings.paymentMode);
+      setActiveCommissionRate(effectiveRate);
+
       const {
         fee: platformFee,
         payout: babysitterPayout,
         commissionRate,
-      } = calculateCommissionSplit(totalAmount, latestRate);
+      } = calculateCommissionSplit(totalAmount, effectiveRate);
 
       const { data: existingPending, error: checkError } = await supabase
         .from("job_requests")
@@ -1564,7 +1599,8 @@ export default function ParentHomeScreen() {
         commission_rate: commissionRate,
         platform_fee: platformFee,
         babysitter_payout: babysitterPayout,
-        payment_status: "unpaid",
+        payment_mode: settings.paymentMode,
+        payment_status: isPilot ? "not_required" : "unpaid",
         terms_version: TERMS_VERSION,
         terms_accepted_at: nowIso,
       };
@@ -1607,7 +1643,7 @@ export default function ParentHomeScreen() {
           timeRangeString +
           " · " +
           formatCLP(babysitterPayout) +
-          " líquidos).",
+          (isPilot ? " pago directo)." : " líquidos)."),
       );
     } catch (error: any) {
       showAlert("Error", error.message);
@@ -1619,6 +1655,7 @@ export default function ParentHomeScreen() {
   const handleCompleteRequest = async (
     babysitterId: string,
     reqId?: string,
+    isPilotFree = false,
   ) => {
     const busyKey = reqId || babysitterId;
     setActionBusyId(busyKey);
@@ -1632,7 +1669,7 @@ export default function ParentHomeScreen() {
         .from("job_requests")
         .update({
           status: "completed",
-          payment_status: "ready_for_payout",
+          payment_status: isPilotFree ? "not_required" : "ready_for_payout",
           completed_by_role: "parent",
         })
         .eq("parent_id", user.id);
@@ -1652,12 +1689,16 @@ export default function ParentHomeScreen() {
       loadCompletedCounts();
       showAlert(
         "¡Servicio completado!",
-        "El pago ha pasado a liberación y ahora puedes calificar la atención en tu historial.",
+        isPilotFree
+          ? "El turno finalizó y ya puedes calificar la atención en tu historial."
+          : "El pago ha pasado a liberación y ahora puedes calificar la atención en tu historial.",
       );
       await sendNotificationToSitter(
         babysitterId,
         "Trabajo Completado",
-        "El padre ha marcado el servicio como completado y tu pago está listo para liquidación (24–48h hábiles). ¡Buen trabajo!",
+        isPilotFree
+          ? "La familia ha marcado el servicio como completado. ¡Buen trabajo!"
+          : "El padre ha marcado el servicio como completado y tu pago está listo para liquidación (24–48h hábiles). ¡Buen trabajo!",
       );
     } catch (error: any) {
       setConfirmCompleteTarget(null);
@@ -1906,13 +1947,14 @@ export default function ParentHomeScreen() {
     (n) => !n.is_read,
   ).length;
 
+  const isGlobalPilotFree = appPaymentMode === "pilot_free";
   const modalDurationHours = selectedDurationHours;
   const modalDurationLabel = selectedDurationLabel;
   const modalHourlyRate = Number(selectedSitter?.hourly_rate) || 10000;
   const modalTotalAmount = Math.round(modalDurationHours * modalHourlyRate);
   const modalSplit = calculateCommissionSplit(
     modalTotalAmount,
-    activeCommissionRate,
+    isGlobalPilotFree ? 0 : activeCommissionRate,
   );
   const modalPlatformFee = modalSplit.fee;
   const modalSitterNet = modalSplit.payout;
@@ -1936,7 +1978,22 @@ export default function ParentHomeScreen() {
     activeChatReq?.payment_status,
   );
 
-  const getPaymentStatusBadge = (paymentStatus?: string) => {
+  const getPaymentStatusBadge = (
+    paymentStatus?: string,
+    paymentMode?: string,
+    parentMarkedPaidAt?: string | null,
+  ) => {
+    if (
+      paymentStatus === "not_required" ||
+      normalizePaymentMode(paymentMode) === "pilot_free"
+    ) {
+      return {
+        label: "Piloto Directo · 0% comisión (pago directo)",
+        isProtected: true,
+        ...BADGE_TONES.verified,
+      };
+    }
+
     switch (paymentStatus) {
       case "held":
         return {
@@ -1975,11 +2032,17 @@ export default function ParentHomeScreen() {
           ...BADGE_TONES.neutral,
         };
       default:
-        return {
-          label: "Pendiente de pago",
-          isProtected: false,
-          ...BADGE_TONES.warning,
-        };
+        return parentMarkedPaidAt
+          ? {
+              label: "Transferencia avisada · Validando abono",
+              isProtected: false,
+              ...BADGE_TONES.overnight,
+            }
+          : {
+              label: "Pendiente de Pago Protegido",
+              isProtected: false,
+              ...BADGE_TONES.warning,
+            };
     }
   };
 
@@ -2350,7 +2413,16 @@ export default function ParentHomeScreen() {
                   );
                   const payBadge = getPaymentStatusBadge(
                     reqData?.payment_status,
+                    reqData?.payment_mode,
+                    reqData?.parent_marked_paid_at,
                   );
+
+                  const isAwaitingPayment =
+                    requestStatus === "accepted" &&
+                    !reqFin.isPilotFree &&
+                    reqData?.payment_status === "unpaid";
+                  const isPaymentCleared =
+                    requestStatus === "accepted" && !isAwaitingPayment;
 
                   const estimatedForSearch = Math.round(
                     selectedDurationHours * reqRate,
@@ -2533,7 +2605,12 @@ export default function ParentHomeScreen() {
 
                       {requestStatus === "accepted" && phaseInfo ? (
                         <View style={styles.statusBoxAccepted}>
-                          <View style={styles.acceptedBanner}>
+                          <View
+                            style={[
+                              styles.acceptedBanner,
+                              isAwaitingPayment && styles.awaitingPaymentBanner,
+                            ]}
+                          >
                             <View
                               style={[
                                 styles.phaseBadgePill,
@@ -2554,22 +2631,60 @@ export default function ParentHomeScreen() {
                             </View>
 
                             <View style={styles.acceptedTitleRow}>
-                              <CheckCircle2
-                                size={17}
-                                color={COLORS.statusSuccess}
-                                strokeWidth={2.1}
-                              />
-                              <Text style={styles.acceptedBannerTitle}>
-                                Servicio confirmado
+                              {isAwaitingPayment ? (
+                                <Clock
+                                  size={17}
+                                  color={COLORS.brandPeachDark}
+                                  strokeWidth={2.1}
+                                />
+                              ) : (
+                                <CheckCircle2
+                                  size={17}
+                                  color={COLORS.statusSuccess}
+                                  strokeWidth={2.1}
+                                />
+                              )}
+                              <Text
+                                style={[
+                                  styles.acceptedBannerTitle,
+                                  isAwaitingPayment && {
+                                    color: COLORS.brandPeachDark,
+                                  },
+                                ]}
+                              >
+                                {isAwaitingPayment
+                                  ? reqData?.parent_marked_paid_at
+                                    ? "Transferencia en validación"
+                                    : "¡Aceptada! Completa tu pago"
+                                  : reqFin.isPilotFree
+                                    ? "Servicio confirmado · Piloto 0%"
+                                    : "Servicio confirmado"}
                               </Text>
                             </View>
 
-                            <Text style={styles.acceptedBannerSub}>
+                            <Text
+                              style={[
+                                styles.acceptedBannerSub,
+                                isAwaitingPayment && {
+                                  color: COLORS.textSecondary,
+                                },
+                              ]}
+                            >
                               {reqData?.job_date || "Día indicado"} ·{" "}
                               <Text style={styles.acceptedBannerBold}>
                                 {reqData?.job_time || "Horario indicado"}
                               </Text>
                             </Text>
+
+                            {isAwaitingPayment && (
+                              <Text style={styles.awaitingPaymentSub}>
+                                {reqData?.parent_marked_paid_at
+                                  ? `Avisaste tu transferencia el ${formatChileDateTime(reqData.parent_marked_paid_at)}. Apenas se acredite se desbloqueará la foto verificada y WhatsApp.`
+                                  : reqData?.payment_expires_at
+                                    ? `Completa tu Pago Protegido antes del ${formatChileDateTime(reqData.payment_expires_at)} (CL) para desbloquear foto y WhatsApp.`
+                                    : "Completa tu Pago Protegido para asegurar la reserva y desbloquear foto verificada y WhatsApp."}
+                              </Text>
+                            )}
 
                             {reqIsOvernight && (
                               <View style={styles.overnightTagPill}>
@@ -2585,6 +2700,50 @@ export default function ParentHomeScreen() {
                             )}
                           </View>
 
+                          {/* CTA PRINCIPAL DE TRANSFERENCIA TENPO (#17 FASE 2A) */}
+                          {isAwaitingPayment &&
+                            reqFin.paymentMode === "manual_escrow_tenpo" && (
+                              <TouchableOpacity
+                                style={[
+                                  BUTTON_STYLES.primary,
+                                  { width: "100%", marginBottom: 10 },
+                                ]}
+                                onPress={() =>
+                                  setManualTransferTarget({
+                                    requestId: String(reqData.id),
+                                    sitterName:
+                                      `${sitter.first_name || ""} ${sitter.last_name || ""}`.trim(),
+                                    jobDate: reqData?.job_date,
+                                    jobTime: reqData?.job_time,
+                                  })
+                                }
+                                activeOpacity={0.85}
+                              >
+                                <View style={styles.btnContentRow}>
+                                  <Landmark
+                                    size={16}
+                                    color={COLORS.textInverse}
+                                    strokeWidth={2}
+                                  />
+                                  <Text style={BUTTON_STYLES.primaryText}>
+                                    {reqData?.parent_marked_paid_at
+                                      ? "Ver datos de transferencia"
+                                      : `Completar Pago Protegido (${formatCLP(reqFin.payableAmount)})`}
+                                  </Text>
+                                </View>
+                              </TouchableOpacity>
+                            )}
+
+                          {isAwaitingPayment &&
+                            reqFin.paymentMode !== "manual_escrow_tenpo" && (
+                              <View style={styles.flowPendingNotice}>
+                                <Text style={styles.flowPendingNoticeText}>
+                                  Pasarela automática en activación. Escríbenos
+                                  por el chat del turno para coordinar el pago.
+                                </Text>
+                              </View>
+                            )}
+
                           <TouchableOpacity
                             style={styles.breakdownToggleBtn}
                             onPress={() =>
@@ -2599,7 +2758,10 @@ export default function ParentHomeScreen() {
                                 strokeWidth={2}
                               />
                               <Text style={styles.breakdownToggleText}>
-                                Total: {formatCLP(reqTotal)}
+                                {isAwaitingPayment &&
+                                reqFin.transferDiscountClp > 0
+                                  ? `A transferir: ${formatCLP(reqFin.payableAmount)}`
+                                  : `Total: ${formatCLP(reqTotal)}`}
                               </Text>
                             </View>
                             <View style={styles.breakdownToggleRight}>
@@ -2643,8 +2805,9 @@ export default function ParentHomeScreen() {
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Pago líquido a {sitter.first_name} (
-                                  {reqFin.payoutLabel})
+                                  {reqFin.isPilotFree
+                                    ? `Pago directo a ${sitter.first_name} (100%)`
+                                    : `Pago líquido a ${sitter.first_name} (${reqFin.payoutLabel})`}
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqNet)}
@@ -2652,23 +2815,42 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Servicio y Pago Protegido ({reqFin.feeLabel}
-                                  {reqFin.commissionRate > 0
-                                    ? " IVA incl."
-                                    : ""}
-                                  )
+                                  {reqFin.isPilotFree
+                                    ? "Comisión plataforma (Piloto 0%)"
+                                    : `Servicio y Pago Protegido (${reqFin.feeLabel}${reqFin.commissionRate > 0 ? " IVA incl." : ""})`}
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
                                 </Text>
                               </View>
+                              {reqFin.transferDiscountClp > 0 && (
+                                <View style={styles.breakdownRow}>
+                                  <Text style={styles.breakdownLabel}>
+                                    Ajuste único de identificación
+                                  </Text>
+                                  <Text
+                                    style={[
+                                      styles.breakdownValue,
+                                      { color: COLORS.statusSuccess },
+                                    ]}
+                                  >
+                                    -{formatCLP(reqFin.transferDiscountClp)}
+                                  </Text>
+                                </View>
+                              )}
                               <View style={styles.breakdownDivider} />
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownTotalLabel}>
-                                  Total del servicio
+                                  {reqFin.transferDiscountClp > 0
+                                    ? "Monto exacto a transferir"
+                                    : "Total del servicio"}
                                 </Text>
                                 <Text style={styles.breakdownTotalValue}>
-                                  {formatCLP(reqTotal)}
+                                  {formatCLP(
+                                    reqFin.transferDiscountClp > 0
+                                      ? reqFin.payableAmount
+                                      : reqTotal,
+                                  )}
                                 </Text>
                               </View>
                               <View
@@ -2780,7 +2962,7 @@ export default function ParentHomeScreen() {
                             </TouchableOpacity>
                           )}
 
-                          {Boolean(rawPhone) && (
+                          {isPaymentCleared && Boolean(rawPhone) && (
                             <TouchableOpacity
                               style={[
                                 BUTTON_STYLES.secondary,
@@ -2817,6 +2999,7 @@ export default function ParentHomeScreen() {
                                   reqTotal,
                                   reqHoursLabel,
                                   isEarlyClose: phaseInfo.isEarlyCloseForParent,
+                                  isPilotFree: reqFin.isPilotFree,
                                 })
                               }
                               disabled={isBusyThis}
@@ -2929,8 +3112,10 @@ export default function ParentHomeScreen() {
                             />
                             <Text style={styles.pendingPrivacyHint}>
                               Tu dirección exacta y WhatsApp permanecen ocultos
-                              hasta que {sitter.first_name} acepte y se confirme
-                              el Pago Protegido.
+                              hasta que {sitter.first_name} acepte
+                              {reqFin.isPilotFree
+                                ? "."
+                                : " y se confirme el Pago Protegido."}
                             </Text>
                           </View>
 
@@ -3014,11 +3199,9 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Servicio y Pago Protegido ({reqFin.feeLabel}
-                                  {reqFin.commissionRate > 0
-                                    ? " IVA incl."
-                                    : ""}
-                                  )
+                                  {reqFin.isPilotFree
+                                    ? "Comisión plataforma (Piloto 0%)"
+                                    : `Servicio y Pago Protegido (${reqFin.feeLabel}${reqFin.commissionRate > 0 ? " IVA incl." : ""})`}
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqFee)}
@@ -3026,8 +3209,9 @@ export default function ParentHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Monto líquido para la niñera (
-                                  {reqFin.payoutLabel})
+                                  {reqFin.isPilotFree
+                                    ? "Pago directo a la niñera (100%)"
+                                    : `Monto líquido para la niñera (${reqFin.payoutLabel})`}
                                 </Text>
                                 <Text style={styles.breakdownValue}>
                                   {formatCLP(reqNet)}
@@ -3104,7 +3288,11 @@ export default function ParentHomeScreen() {
                   const isHistExpanded = Boolean(
                     expandedBreakdownIds["hist_" + item.id],
                   );
-                  const payBadge = getPaymentStatusBadge(item.payment_status);
+                  const payBadge = getPaymentStatusBadge(
+                    item.payment_status,
+                    item.payment_mode,
+                    item.parent_marked_paid_at,
+                  );
 
                   return (
                     <View
@@ -3271,7 +3459,9 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Pago líquido niñera ({histFin.payoutLabel})
+                              {histFin.isPilotFree
+                                ? "Pago directo niñera (100%)"
+                                : `Pago líquido niñera (${histFin.payoutLabel})`}
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histNet)}
@@ -3279,8 +3469,9 @@ export default function ParentHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Servicio y Pago Protegido ({histFin.feeLabel}
-                              {histFin.commissionRate > 0 ? " IVA incl." : ""})
+                              {histFin.isPilotFree
+                                ? "Comisión plataforma (Piloto 0%)"
+                                : `Servicio y Pago Protegido (${histFin.feeLabel}${histFin.commissionRate > 0 ? " IVA incl." : ""})`}
                             </Text>
                             <Text style={styles.breakdownValue}>
                               {formatCLP(histFee)}
@@ -3383,10 +3574,11 @@ export default function ParentHomeScreen() {
                   </Text>
                 </View>
                 <Text style={styles.privacyInfoText}>
-                  Antes de confirmar el pago, la niñera solo ve tu{" "}
+                  Antes de confirmar la reserva, la niñera solo ve tu{" "}
                   <Text style={styles.boldText}>comuna</Text>. Tu dirección
-                  exacta y WhatsApp se revelan únicamente cuando la reserva
-                  queda confirmada con Pago Protegido.
+                  exacta y WhatsApp se revelan únicamente cuando el turno queda
+                  confirmado
+                  {isGlobalPilotFree ? "." : " con Pago Protegido."}
                 </Text>
               </View>
 
@@ -3543,12 +3735,24 @@ export default function ParentHomeScreen() {
         )}
       </ScrollView>
 
+      {/* MODAL DE TRANSFERENCIA TENPO (#17 FASE 2A) */}
+      <ManualTransferModal
+        visible={Boolean(manualTransferTarget)}
+        requestId={manualTransferTarget?.requestId || null}
+        sitterName={manualTransferTarget?.sitterName}
+        jobDate={manualTransferTarget?.jobDate}
+        jobTime={manualTransferTarget?.jobTime}
+        onClose={() => setManualTransferTarget(null)}
+        onMarkedSent={() => loadMyRequests()}
+      />
+
       {/* MODAL LEGAL DE TÉRMINOS, MANDATO, CANCELACIÓN Y VERIFICACIÓN */}
       <TermsModal
         visible={showTermsModal}
         onClose={() => setShowTermsModal(false)}
         highlightSection={termsHighlightSection}
         commissionRate={termsCommissionRate ?? activeCommissionRate}
+        paymentMode={termsPaymentMode ?? appPaymentMode}
       />
 
       {/* MODAL DOBLE CONFIRMACIÓN: FINALIZAR SERVICIO (#29 FASE 1) */}
@@ -3591,8 +3795,9 @@ export default function ParentHomeScreen() {
                   {confirmCompleteTarget.reqHoursLabel})
                 </Text>
                 <Text style={styles.confirmSummaryMoney}>
-                  Monto que pasa a liberación:{" "}
-                  {formatCLP(confirmCompleteTarget.reqTotal)}
+                  {confirmCompleteTarget.isPilotFree
+                    ? `Monto directo (Piloto 0%): ${formatCLP(confirmCompleteTarget.reqTotal)}`
+                    : `Monto que pasa a liberación: ${formatCLP(confirmCompleteTarget.reqTotal)}`}
                 </Text>
               </View>
 
@@ -3615,9 +3820,20 @@ export default function ParentHomeScreen() {
 
               <View style={styles.confirmInfoBox}>
                 <Text style={styles.confirmInfoText}>
-                  Al confirmar, el pago pasará a liquidación para la niñera
-                  (24–48h hábiles) y podrás calificar su atención en tu{" "}
-                  <Text style={styles.boldText}>Historial</Text>.
+                  {confirmCompleteTarget.isPilotFree ? (
+                    <>
+                      Al confirmar, el turno pasará a tu{" "}
+                      <Text style={styles.boldText}>Historial</Text> y podrás
+                      calificar la atención de{" "}
+                      {confirmCompleteTarget.sitter.first_name}.
+                    </>
+                  ) : (
+                    <>
+                      Al confirmar, el pago pasará a liquidación para la niñera
+                      (24–48h hábiles) y podrás calificar su atención en tu{" "}
+                      <Text style={styles.boldText}>Historial</Text>.
+                    </>
+                  )}
                 </Text>
               </View>
 
@@ -3627,6 +3843,7 @@ export default function ParentHomeScreen() {
                   handleCompleteRequest(
                     confirmCompleteTarget.sitter.id,
                     confirmCompleteTarget.reqData?.id,
+                    confirmCompleteTarget.isPilotFree,
                   )
                 }
                 disabled={
@@ -3641,7 +3858,9 @@ export default function ParentHomeScreen() {
                   <ActivityIndicator color={COLORS.textInverse} size="small" />
                 ) : (
                   <Text style={BUTTON_STYLES.primaryText}>
-                    Sí, finalizar y liberar pago
+                    {confirmCompleteTarget.isPilotFree
+                      ? "Sí, finalizar servicio"
+                      : "Sí, finalizar y liberar pago"}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -3682,20 +3901,34 @@ export default function ParentHomeScreen() {
               <Text style={styles.confirmModalTitle}>
                 {confirmCancelTarget.hasStarted
                   ? "Turno ya iniciado"
-                  : "¿Cancelar reserva confirmada?"}
+                  : "¿Cancelar esta reserva?"}
               </Text>
               <Text style={styles.confirmModalSub}>
                 {confirmCancelTarget.hasStarted
                   ? `Tu turno con ${confirmCancelTarget.sitter.first_name} ya comenzó. Si hubo algún inconveniente, te recomendamos escribir primero por el chat antes de cancelar.`
-                  : `Vas a cancelar la reserva confirmada del ${confirmCancelTarget.reqData?.job_date || ""} con ${confirmCancelTarget.sitter.first_name}.`}
+                  : `Vas a cancelar la reserva del ${confirmCancelTarget.reqData?.job_date || ""} con ${confirmCancelTarget.sitter.first_name}.`}
               </Text>
 
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
-                  <Text style={styles.boldText}>Política de Cancelación:</Text>{" "}
-                  con ≥12h de anticipación (o dentro de los primeros 15 min tras
-                  pagar) aplica reembolso 100%; con menos de 12h aplica
-                  retención del 50% por bloqueo de agenda.
+                  {confirmCancelTarget.reqData?.payment_status === "held" ? (
+                    <>
+                      <Text style={styles.boldText}>
+                        Política de Cancelación:
+                      </Text>{" "}
+                      con ≥12h de anticipación (o dentro de los primeros 15 min
+                      tras pagar) aplica reembolso 100%; con menos de 12h aplica
+                      retención del 50% por bloqueo de agenda.
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.boldText}>
+                        Cancelación sin costo:
+                      </Text>{" "}
+                      al no existir un Pago Protegido acreditado, puedes
+                      cancelar libremente y avisaremos de inmediato a la niñera.
+                    </>
+                  )}
                 </Text>
                 <TouchableOpacity
                   onPress={() => {
@@ -3703,7 +3936,11 @@ export default function ParentHomeScreen() {
                       confirmCancelTarget.reqData,
                       activeCommissionRate,
                     );
-                    openTermsModal("cancellation", cancelFin.commissionRate);
+                    openTermsModal(
+                      "cancellation",
+                      cancelFin.commissionRate,
+                      cancelFin.paymentMode,
+                    );
                   }}
                   style={{ marginTop: 8 }}
                 >
@@ -3756,7 +3993,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #36 + #17 FASE 1 + #40) */}
+      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #36 + #17 + #40) */}
       {selectedSitter && (
         <Modal
           visible={!!selectedSitter}
@@ -3994,8 +4231,9 @@ export default function ParentHomeScreen() {
                         </View>
                         <View style={styles.breakdownRow}>
                           <Text style={styles.breakdownLabel}>
-                            Servicio y Pago Protegido ({modalSplit.feeLabel}
-                            {modalSplit.commissionRate > 0 ? " IVA incl." : ""})
+                            {isGlobalPilotFree
+                              ? "Comisión plataforma (Piloto Directo 0%)"
+                              : `Servicio y Pago Protegido (${modalSplit.feeLabel}${modalSplit.commissionRate > 0 ? " IVA incl." : ""})`}
                           </Text>
                           <Text style={styles.breakdownValue}>
                             {formatCLP(modalPlatformFee)}
@@ -4008,10 +4246,9 @@ export default function ParentHomeScreen() {
                             strokeWidth={2.2}
                           />
                           <Text style={styles.protectedPayHelperText}>
-                            No se cobra al solicitar. Solo pagas cuando{" "}
-                            {selectedSitter.first_name} acepte; tu Pago
-                            Protegido queda resguardado hasta el término del
-                            turno.
+                            {isGlobalPilotFree
+                              ? `Modalidad Piloto Directo (0% comisión): coordinas el pago directamente con ${selectedSitter.first_name} una vez que acepte tu solicitud.`
+                              : `No se cobra al solicitar. Solo pagas cuando ${selectedSitter.first_name} acepte; tu Pago Protegido queda resguardado hasta el término del turno.`}
                           </Text>
                         </View>
                       </View>
@@ -4024,10 +4261,9 @@ export default function ParentHomeScreen() {
                     <Text style={styles.boldText}>
                       Resumen legal y cancelación:
                     </Text>{" "}
-                    MiBabysitter.cl actúa como intermediario tecnológico con
-                    mandato de recaudación por cuenta de terceros. Cancelación
-                    gratuita ≥12h antes (o 15 min tras pagar); &lt;12h aplica
-                    50% de retención. Si la niñera cancela, reembolso 100%.
+                    {isGlobalPilotFree
+                      ? "MiBabysitter.cl actúa como intermediario tecnológico en modo Piloto Directo (0% comisión). Si necesitas cancelar, te pedimos avisar con al menos 12h de anticipación."
+                      : "MiBabysitter.cl actúa como intermediario tecnológico con mandato de recaudación por cuenta de terceros. Cancelación gratuita ≥12h antes (o 15 min tras pagar); <12h aplica 50% de retención. Si la niñera cancela, reembolso 100%."}
                   </Text>
                   <TouchableOpacity
                     onPress={() => openTermsModal("mandate")}
@@ -4062,8 +4298,9 @@ export default function ParentHomeScreen() {
                   <Text style={styles.termsCheckboxLabel}>
                     Acepto los{" "}
                     <Text style={styles.boldText}>
-                      Términos de Servicio, Mandato de Recaudación y Política de
-                      Cancelación
+                      {isGlobalPilotFree
+                        ? "Términos de Servicio, Privacidad y Política de Cancelación"
+                        : "Términos de Servicio, Mandato de Recaudación y Política de Cancelación"}
                     </Text>{" "}
                     ({TERMS_VERSION}).
                   </Text>
@@ -4144,7 +4381,8 @@ export default function ParentHomeScreen() {
                     La niñera solo verá tu{" "}
                     <Text style={styles.boldText}>comuna</Text> antes de
                     aceptar. Tu dirección exacta y WhatsApp se desbloquean
-                    únicamente al confirmarse la reserva con Pago Protegido.
+                    únicamente al confirmarse la reserva
+                    {isGlobalPilotFree ? "." : " con Pago Protegido."}
                   </Text>
                 </View>
 
@@ -5217,6 +5455,33 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     alignItems: "center",
     width: "100%",
+  },
+  awaitingPaymentBanner: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+  },
+  awaitingPaymentSub: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.brandPeachDark,
+    textAlign: "center",
+    lineHeight: 18,
+    marginTop: 6,
+  },
+  flowPendingNotice: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.md,
+    padding: 11,
+    marginBottom: 10,
+  },
+  flowPendingNoticeText: {
+    fontFamily: FONTS.medium,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+    textAlign: "center",
+    lineHeight: 18,
   },
   phaseBadgePill: {
     borderWidth: 1,

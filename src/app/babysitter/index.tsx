@@ -19,8 +19,11 @@ import { PayoutAccountData } from "@/utils/chileBankUtils";
 import {
   calculateCommissionSplit,
   DEFAULT_COMMISSION_RATE,
-  fetchActiveCommissionRate,
+  DEFAULT_PAYMENT_MODE,
+  fetchAppPaymentSettings,
   getCommissionLabels,
+  normalizePaymentMode,
+  PaymentMode,
   resolveRequestFinancials,
 } from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
@@ -188,16 +191,27 @@ const extractApproximateZone = (
   return "Sector protegido (Santiago)";
 };
 
-const isLocationUnlocked = (status?: string, paymentStatus?: string) => {
+const isLocationUnlocked = (
+  status?: string,
+  paymentStatus?: string,
+  paymentMode?: string,
+) => {
   const s = String(status || "")
     .toLowerCase()
     .trim();
   const p = String(paymentStatus || "")
     .toLowerCase()
     .trim();
-  const isPaidOrHeld =
-    p === "held" || p === "ready_for_payout" || p === "paid_out";
-  return s === "accepted" && isPaidOrHeld;
+  const m = String(paymentMode || "")
+    .toLowerCase()
+    .trim();
+  const isCleared =
+    p === "held" ||
+    p === "ready_for_payout" ||
+    p === "paid_out" ||
+    p === "not_required" ||
+    m === "pilot_free";
+  return s === "accepted" && isCleared;
 };
 
 const hasValidCoords = (info: any) => {
@@ -311,12 +325,17 @@ export default function BabysitterHomeScreen() {
     null,
   );
 
-  // TASA DE COMISIÓN DINÁMICA (#40)
+  // TASA DE COMISIÓN Y MODO DE PAGO DINÁMICOS (#40 + #17 FASE 2A)
   const [activeCommissionRate, setActiveCommissionRate] = useState<number>(
     DEFAULT_COMMISSION_RATE,
   );
+  const [appPaymentMode, setAppPaymentMode] =
+    useState<PaymentMode>(DEFAULT_PAYMENT_MODE);
   const [termsCommissionRate, setTermsCommissionRate] = useState<
     number | undefined
+  >(undefined);
+  const [termsPaymentMode, setTermsPaymentMode] = useState<
+    PaymentMode | undefined
   >(undefined);
 
   const [currentUserId, setCurrentUserId] = useState<string>("");
@@ -357,6 +376,7 @@ export default function BabysitterHomeScreen() {
     parentDisplayName: string;
     reqNet: number;
     reqHoursLabel: string;
+    isPilotFree: boolean;
   } | null>(null);
   const [confirmCancelTarget, setConfirmCancelTarget] = useState<{
     req: any;
@@ -423,14 +443,18 @@ export default function BabysitterHomeScreen() {
 
   const bioValidation = validateBioNoContactInfo(bio);
 
-  const openTermsModal = (rate?: number) => {
+  const openTermsModal = (rate?: number, mode?: PaymentMode) => {
     setTermsCommissionRate(rate);
+    setTermsPaymentMode(mode);
     setShowTermsModal(true);
   };
 
-  const loadActiveCommissionRate = async () => {
-    const rate = await fetchActiveCommissionRate(true);
-    setActiveCommissionRate(rate);
+  const loadAppPaymentSettings = async () => {
+    const settings = await fetchAppPaymentSettings(true);
+    setAppPaymentMode(settings.paymentMode);
+    setActiveCommissionRate(
+      settings.paymentMode === "pilot_free" ? 0 : settings.activeCommissionRate,
+    );
   };
 
   const toggleBreakdown = (id: string) => {
@@ -902,7 +926,7 @@ export default function BabysitterHomeScreen() {
       }
 
       await Promise.all([
-        loadActiveCommissionRate(),
+        loadAppPaymentSettings(),
         fetchRequests(),
         loadProfile(),
         loadNotifications(),
@@ -1434,8 +1458,13 @@ export default function BabysitterHomeScreen() {
   ) => {
     setUpdatingId(requestId);
     try {
+      const targetReq = requests.find((r) => r.id === requestId);
+      const isPilot =
+        normalizePaymentMode(targetReq?.payment_mode) === "pilot_free" ||
+        String(targetReq?.payment_status || "").toLowerCase() ===
+          "not_required";
+
       if (newStatus === "accepted") {
-        const targetReq = requests.find((r) => r.id === requestId);
         const win = targetReq ? resolveJobWindowDates(targetReq) : null;
         if (win && currentUserIdRef.current) {
           const { data: hasOverlap, error: overlapErr } = await supabase.rpc(
@@ -1458,14 +1487,19 @@ export default function BabysitterHomeScreen() {
         }
       }
 
+      // En #17 Fase 2A: nunca se fuerza 'held' al aceptar; Postgres asigna 'not_required' (pilot_free) o 'unpaid' + monto único + SLA
       const updateData: any = { status: newStatus };
       if (newStatus === "accepted") {
-        updateData.payment_status = "held";
+        updateData.payment_status = isPilot ? "not_required" : "unpaid";
       } else if (newStatus === "completed") {
-        updateData.payment_status = "ready_for_payout";
+        updateData.payment_status = isPilot
+          ? "not_required"
+          : "ready_for_payout";
         updateData.completed_by_role = "babysitter";
       } else if (newStatus === "rejected") {
-        updateData.payment_status = "refunded";
+        if (targetReq?.payment_status === "held") {
+          updateData.payment_status = "refunded";
+        }
         updateData.cancelled_by_role = "babysitter";
       }
 
@@ -1474,11 +1508,20 @@ export default function BabysitterHomeScreen() {
         .update(updateData)
         .eq("id", requestId)
         .select(
-          "id, status, payment_status, commission_rate, platform_fee, babysitter_payout, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, payout_reference, paid_out_at",
+          "id, status, payment_status, payment_mode, commission_rate, platform_fee, babysitter_payout, transfer_discount_clp, payable_amount_clp, payment_expires_at, parent_marked_paid_at, parent_payment_note, scheduled_start_at, scheduled_end_at, completed_at, completed_by_role, payout_reference, paid_out_at",
         )
         .maybeSingle();
 
       if (error) throw error;
+
+      const resolvedPaymentStatus =
+        updatedRow?.payment_status ||
+        updateData.payment_status ||
+        targetReq?.payment_status;
+      const resolvedIsPilot =
+        normalizePaymentMode(
+          updatedRow?.payment_mode || targetReq?.payment_mode,
+        ) === "pilot_free" || resolvedPaymentStatus === "not_required";
 
       setRequests((prev) =>
         prev.map((req) =>
@@ -1486,13 +1529,25 @@ export default function BabysitterHomeScreen() {
             ? {
                 ...req,
                 status: updatedRow?.status || newStatus,
-                payment_status:
-                  updatedRow?.payment_status || updateData.payment_status,
+                payment_status: resolvedPaymentStatus,
+                payment_mode: updatedRow?.payment_mode ?? req.payment_mode,
                 commission_rate:
                   updatedRow?.commission_rate ?? req.commission_rate,
                 platform_fee: updatedRow?.platform_fee ?? req.platform_fee,
                 babysitter_payout:
                   updatedRow?.babysitter_payout ?? req.babysitter_payout,
+                transfer_discount_clp:
+                  updatedRow?.transfer_discount_clp ??
+                  req.transfer_discount_clp,
+                payable_amount_clp:
+                  updatedRow?.payable_amount_clp ?? req.payable_amount_clp,
+                payment_expires_at:
+                  updatedRow?.payment_expires_at ?? req.payment_expires_at,
+                parent_marked_paid_at:
+                  updatedRow?.parent_marked_paid_at ??
+                  req.parent_marked_paid_at,
+                parent_payment_note:
+                  updatedRow?.parent_payment_note ?? req.parent_payment_note,
                 scheduled_start_at:
                   updatedRow?.scheduled_start_at ?? req.scheduled_start_at,
                 scheduled_end_at:
@@ -1519,9 +1574,11 @@ export default function BabysitterHomeScreen() {
         setConfirmCompleteTarget(null);
         showAlert(
           "¡Trabajo completado!",
-          payoutAccount
-            ? "El servicio ha finalizado, tu ganancia pasó a liquidación (24–48h hábiles) y el turno se movió a tu Historial."
-            : "El servicio ha finalizado. Recuerda ingresar tus datos bancarios en el banner o en 'Mi Perfil' para transferirte en 24–48h hábiles.",
+          resolvedIsPilot
+            ? "El turno en Piloto Directo (0% comisión) ha finalizado y se movió a tu Historial."
+            : payoutAccount
+              ? "El servicio ha finalizado, tu ganancia pasó a liquidación (24–48h hábiles) y el turno se movió a tu Historial."
+              : "El servicio ha finalizado. Recuerda ingresar tus datos bancarios en el banner o en 'Mi Perfil' para transferirte en 24–48h hábiles.",
         );
         await sendNotificationToParent(
           parentId,
@@ -1532,7 +1589,9 @@ export default function BabysitterHomeScreen() {
         await sendNotificationToParent(
           parentId,
           "Solicitud Aceptada 🎉",
-          "¡La niñera ha aceptado tu solicitud! Ya pueden coordinar por el chat.",
+          resolvedIsPilot
+            ? "¡La niñera aceptó tu solicitud! Ya están desbloqueados su foto verificada, WhatsApp y chat."
+            : "¡La niñera aceptó tu solicitud! Entra a tu panel para completar tu Pago Protegido y desbloquear su foto verificada y WhatsApp.",
         );
       } else if (newStatus === "rejected") {
         setConfirmCancelTarget(null);
@@ -1953,12 +2012,15 @@ export default function BabysitterHomeScreen() {
     !avatarPath &&
     activeTab !== "profile";
 
-  // ONBOARDING BANCARIO JUST-IN-TIME (#17 FASE 1 + #40)
-  const hasAcceptedOrCompletedShift = requests.some((r) => {
+  // ONBOARDING BANCARIO JUST-IN-TIME (#17 FASE 1 + 2A: oculto si solo hay turnos pilot_free)
+  const hasPaidModeShift = requests.some((r) => {
     const s = String(r.status || "")
       .toLowerCase()
       .trim();
-    return s === "accepted" || s === "completed";
+    const isPilot =
+      normalizePaymentMode(r.payment_mode) === "pilot_free" ||
+      String(r.payment_status || "").toLowerCase() === "not_required";
+    return (s === "accepted" || s === "completed") && !isPilot;
   });
   const readyForPayoutTotal = requests
     .filter(
@@ -1974,7 +2036,7 @@ export default function BabysitterHomeScreen() {
   const showBankJitBanner =
     !loadingPayoutAccount &&
     !payoutAccount &&
-    (hasAcceptedOrCompletedShift || readyForPayoutTotal > 0) &&
+    (hasPaidModeShift || readyForPayoutTotal > 0) &&
     activeTab !== "profile";
 
   const allZonesSelected = AVAILABLE_ZONES.every((z) =>
@@ -1990,7 +2052,22 @@ export default function BabysitterHomeScreen() {
         ? "Guardar y enviar a revisión"
         : "Guardar perfil y disponibilidad";
 
-  const getPaymentStatusBadge = (paymentStatus?: string) => {
+  const getPaymentStatusBadge = (
+    paymentStatus?: string,
+    paymentMode?: string,
+    parentMarkedPaidAt?: string | null,
+  ) => {
+    if (
+      paymentStatus === "not_required" ||
+      normalizePaymentMode(paymentMode) === "pilot_free"
+    ) {
+      return {
+        label: "Piloto Directo · 0% comisión (pago directo)",
+        isProtected: true,
+        ...BADGE_TONES.verified,
+      };
+    }
+
     switch (paymentStatus) {
       case "held":
         return {
@@ -2029,11 +2106,17 @@ export default function BabysitterHomeScreen() {
           ...BADGE_TONES.neutral,
         };
       default:
-        return {
-          label: "Esperando pago de la familia",
-          isProtected: false,
-          ...BADGE_TONES.warning,
-        };
+        return parentMarkedPaidAt
+          ? {
+              label: "Familia avisó pago · Validando abono",
+              isProtected: false,
+              ...BADGE_TONES.overnight,
+            }
+          : {
+              label: "Esperando pago de la familia",
+              isProtected: false,
+              ...BADGE_TONES.warning,
+            };
     }
   };
 
@@ -2384,6 +2467,7 @@ export default function BabysitterHomeScreen() {
                   const exactLocationUnlocked = isLocationUnlocked(
                     req.status,
                     req.payment_status,
+                    req.payment_mode,
                   );
                   const approximateZone = extractApproximateZone(
                     parentInfo.address,
@@ -2412,7 +2496,14 @@ export default function BabysitterHomeScreen() {
                   const reqFee = reqFin.fee;
                   const reqNet = reqFin.payout;
                   const isExpanded = Boolean(expandedBreakdownIds[req.id]);
-                  const payBadge = getPaymentStatusBadge(req.payment_status);
+                  const payBadge = getPaymentStatusBadge(
+                    req.payment_status,
+                    req.payment_mode,
+                    req.parent_marked_paid_at,
+                  );
+
+                  const isAwaitingFamilyPayment =
+                    isAccepted && !exactLocationUnlocked;
 
                   return (
                     <View
@@ -2454,15 +2545,19 @@ export default function BabysitterHomeScreen() {
                             Familia {parentDisplayName}
                           </Text>
                           <Text style={styles.parentNameSubtitle}>
-                            {isAccepted
-                              ? "Turno confirmado"
-                              : "Nueva solicitud de cuidado"}
+                            {isAwaitingFamilyPayment
+                              ? "Aceptado · Esperando pago de la familia"
+                              : isAccepted
+                                ? reqFin.isPilotFree
+                                  ? "Turno confirmado · Piloto 0%"
+                                  : "Turno confirmado · Pago Asegurado"
+                                : "Nueva solicitud de cuidado"}
                           </Text>
                         </View>
                         <View
                           style={[
                             styles.statusPillBadge,
-                            isAccepted
+                            isAccepted && exactLocationUnlocked
                               ? styles.statusPillAccepted
                               : styles.statusPillPending,
                           ]}
@@ -2470,12 +2565,16 @@ export default function BabysitterHomeScreen() {
                           <Text
                             style={[
                               styles.statusPillText,
-                              isAccepted
+                              isAccepted && exactLocationUnlocked
                                 ? styles.statusPillTextAccepted
                                 : styles.statusPillTextPending,
                             ]}
                           >
-                            {isAccepted ? "Confirmada" : "Pendiente"}
+                            {isAwaitingFamilyPayment
+                              ? "Por pagar"
+                              : isAccepted
+                                ? "Confirmada"
+                                : "Pendiente"}
                           </Text>
                         </View>
                       </View>
@@ -2551,8 +2650,10 @@ export default function BabysitterHomeScreen() {
                           </View>
                           <Text style={styles.privacyLockDesc}>
                             Por seguridad de las familias, la dirección exacta y
-                            el WhatsApp se desbloquean al confirmarse la reserva
-                            con Pago Protegido.
+                            el WhatsApp se desbloquean{" "}
+                            {reqFin.isPilotFree
+                              ? "apenas aceptes la solicitud."
+                              : "al acreditarse el Pago Protegido de la familia."}
                           </Text>
 
                           {canShowApproxMap && (
@@ -2612,7 +2713,9 @@ export default function BabysitterHomeScreen() {
                             strokeWidth={2}
                           />
                           <Text style={styles.breakdownToggleText}>
-                            Ganancia líquida: {formatCLP(reqNet)}
+                            {reqFin.isPilotFree
+                              ? `Pago directo (100%): ${formatCLP(reqNet)}`
+                              : `Ganancia líquida: ${formatCLP(reqNet)}`}
                           </Text>
                         </View>
                         <View style={styles.breakdownToggleRight}>
@@ -2655,23 +2758,31 @@ export default function BabysitterHomeScreen() {
                           </View>
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>
-                              Comisión plataforma ({reqFin.feeLabel}
-                              {reqFin.commissionRate > 0 ? " IVA incl." : ""})
+                              {reqFin.isPilotFree
+                                ? "Comisión plataforma (Piloto Directo 0%)"
+                                : `Comisión plataforma (${reqFin.feeLabel}${reqFin.commissionRate > 0 ? " IVA incl." : ""})`}
                             </Text>
                             <Text
                               style={[
                                 styles.breakdownValue,
-                                { color: COLORS.statusDanger },
+                                {
+                                  color: reqFin.isPilotFree
+                                    ? COLORS.statusSuccess
+                                    : COLORS.statusDanger,
+                                },
                               ]}
                             >
-                              -{formatCLP(reqFee)}
+                              {reqFin.isPilotFree
+                                ? "$0 CLP"
+                                : `-${formatCLP(reqFee)}`}
                             </Text>
                           </View>
                           <View style={styles.breakdownDivider} />
                           <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownTotalLabel}>
-                              A transferir ({reqFin.payoutLabel} · 24–48h
-                              hábiles)
+                              {reqFin.isPilotFree
+                                ? "A acordar directo con la familia (100%)"
+                                : `A transferir (${reqFin.payoutLabel} · 24–48h hábiles)`}
                             </Text>
                             <Text style={styles.breakdownTotalValue}>
                               {formatCLP(reqNet)}
@@ -2683,17 +2794,16 @@ export default function BabysitterHomeScreen() {
                               <Text style={styles.boldText}>
                                 Transparencia:
                               </Text>{" "}
-                              La aplicación actúa como intermediario. La
-                              comisión del {reqFin.feeLabel}
-                              {reqFin.commissionRate > 0
-                                ? " (IVA incluido)"
-                                : ""}{" "}
-                              cubre verificación, procesamiento de pagos, Pago
-                              Protegido, soporte y tecnología.
+                              {reqFin.isPilotFree
+                                ? "Este turno opera en modalidad Piloto Directo (0% comisión): recibes el 100% directamente de la familia."
+                                : `La aplicación actúa como intermediario. La comisión del ${reqFin.feeLabel}${reqFin.commissionRate > 0 ? " (IVA incluido)" : ""} cubre verificación, procesamiento de pagos, Pago Protegido, soporte y tecnología.`}
                             </Text>
                             <TouchableOpacity
                               onPress={() =>
-                                openTermsModal(reqFin.commissionRate)
+                                openTermsModal(
+                                  reqFin.commissionRate,
+                                  reqFin.paymentMode,
+                                )
                               }
                               style={{ marginTop: 6 }}
                             >
@@ -2734,7 +2844,13 @@ export default function BabysitterHomeScreen() {
                       )}
 
                       {isAccepted && (
-                        <View style={styles.acceptedBanner}>
+                        <View
+                          style={[
+                            styles.acceptedBanner,
+                            isAwaitingFamilyPayment &&
+                              styles.awaitingPaymentBanner,
+                          ]}
+                        >
                           <View
                             style={[
                               styles.phaseBadgePill,
@@ -2754,18 +2870,47 @@ export default function BabysitterHomeScreen() {
                             </Text>
                           </View>
                           <View style={styles.acceptedTitleRow}>
-                            <CheckCircle2
-                              size={16}
-                              color={COLORS.statusSuccess}
-                              strokeWidth={2.1}
-                            />
-                            <Text style={styles.acceptedBannerTitle}>
-                              Servicio confirmado
+                            {isAwaitingFamilyPayment ? (
+                              <Clock
+                                size={16}
+                                color={COLORS.brandPeachDark}
+                                strokeWidth={2.1}
+                              />
+                            ) : (
+                              <CheckCircle2
+                                size={16}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2.1}
+                              />
+                            )}
+                            <Text
+                              style={[
+                                styles.acceptedBannerTitle,
+                                isAwaitingFamilyPayment && {
+                                  color: COLORS.brandPeachDark,
+                                },
+                              ]}
+                            >
+                              {isAwaitingFamilyPayment
+                                ? "Aceptado · Esperando pago"
+                                : "Servicio confirmado"}
                             </Text>
                           </View>
-                          <Text style={styles.acceptedBannerSub}>
-                            Agendado para el{" "}
-                            <Text style={styles.boldText}>{req.job_date}</Text>
+                          <Text
+                            style={[
+                              styles.acceptedBannerSub,
+                              isAwaitingFamilyPayment && {
+                                color: COLORS.textSecondary,
+                              },
+                            ]}
+                          >
+                            {isAwaitingFamilyPayment
+                              ? req.parent_marked_paid_at
+                                ? "La familia avisó que ya transfirió. Validando abono para desbloquear dirección y WhatsApp."
+                                : req.payment_expires_at
+                                  ? `La familia tiene hasta el ${formatChileDateTime(req.payment_expires_at)} (CL) para acreditar el Pago Protegido.`
+                                  : "Apenas la familia acredite el Pago Protegido se desbloqueará la dirección exacta y el WhatsApp."
+                              : `Agendado para el ${req.job_date || ""}`}
                           </Text>
                         </View>
                       )}
@@ -2906,7 +3051,7 @@ export default function BabysitterHomeScreen() {
                               </Text>
                               <Text style={styles.contactTextMuted}>
                                 Dirección exacta y teléfono disponibles al
-                                acreditarse el pago.
+                                acreditarse el Pago Protegido.
                               </Text>
                               <Text style={styles.contactText}>
                                 <Text style={styles.boldText}>Niños: </Text>
@@ -3131,6 +3276,7 @@ export default function BabysitterHomeScreen() {
                                   parentDisplayName,
                                   reqNet,
                                   reqHoursLabel,
+                                  isPilotFree: reqFin.isPilotFree,
                                 })
                               }
                               disabled={isUpdatingThis}
@@ -3280,7 +3426,11 @@ export default function BabysitterHomeScreen() {
                   const isHistExpanded = Boolean(
                     expandedBreakdownIds["hist_" + req.id],
                   );
-                  const payBadge = getPaymentStatusBadge(req.payment_status);
+                  const payBadge = getPaymentStatusBadge(
+                    req.payment_status,
+                    req.payment_mode,
+                    req.parent_marked_paid_at,
+                  );
 
                   return (
                     <View
@@ -3403,7 +3553,9 @@ export default function BabysitterHomeScreen() {
                                 strokeWidth={2}
                               />
                               <Text style={styles.breakdownToggleText}>
-                                Ganancia líquida: {formatCLP(histNet)}
+                                {histFin.isPilotFree
+                                  ? `Pago directo (100%): ${formatCLP(histNet)}`
+                                  : `Ganancia líquida: ${formatCLP(histNet)}`}
                               </Text>
                             </View>
                             <View style={styles.breakdownToggleRight}>
@@ -3446,19 +3598,23 @@ export default function BabysitterHomeScreen() {
                               </View>
                               <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>
-                                  Comisión plataforma ({histFin.feeLabel}
-                                  {histFin.commissionRate > 0
-                                    ? " IVA incl."
-                                    : ""}
-                                  )
+                                  {histFin.isPilotFree
+                                    ? "Comisión plataforma (Piloto Directo 0%)"
+                                    : `Comisión plataforma (${histFin.feeLabel}${histFin.commissionRate > 0 ? " IVA incl." : ""})`}
                                 </Text>
                                 <Text
                                   style={[
                                     styles.breakdownValue,
-                                    { color: COLORS.statusDanger },
+                                    {
+                                      color: histFin.isPilotFree
+                                        ? COLORS.statusSuccess
+                                        : COLORS.statusDanger,
+                                    },
                                   ]}
                                 >
-                                  -{formatCLP(histFee)}
+                                  {histFin.isPilotFree
+                                    ? "$0 CLP"
+                                    : `-${formatCLP(histFee)}`}
                                 </Text>
                               </View>
                               <View style={styles.breakdownDivider} />
@@ -3476,12 +3632,9 @@ export default function BabysitterHomeScreen() {
                                   <Text style={styles.boldText}>
                                     Transparencia:
                                   </Text>{" "}
-                                  La comisión del {histFin.feeLabel}
-                                  {histFin.commissionRate > 0
-                                    ? " (IVA incluido)"
-                                    : ""}{" "}
-                                  cubre verificación, procesamiento de pagos,
-                                  Pago Protegido, soporte y uso de plataforma.
+                                  {histFin.isPilotFree
+                                    ? "Turno realizado en modalidad Piloto Directo (0% comisión)."
+                                    : `La comisión del ${histFin.feeLabel}${histFin.commissionRate > 0 ? " (IVA incluido)" : ""} cubre verificación, procesamiento de pagos, Pago Protegido, soporte y uso de plataforma.`}
                                 </Text>
                               </View>
 
@@ -3683,15 +3836,27 @@ export default function BabysitterHomeScreen() {
                   </View>
                   {previewHourlyRateNum >= 10000 && (
                     <Text style={styles.bioHelperText}>
-                      Recibes {previewHourlySplit.payoutLabel} líquido:{" "}
-                      <Text style={styles.boldText}>
-                        {formatCLP(previewHourlySplit.payout)}/hr
-                      </Text>{" "}
-                      (comisión {previewHourlySplit.feeLabel}
-                      {previewHourlySplit.commissionRate > 0
-                        ? " IVA incl."
-                        : ""}
-                      ).
+                      {appPaymentMode === "pilot_free" ? (
+                        <>
+                          Piloto Directo activo: recibes el{" "}
+                          <Text style={styles.boldText}>
+                            100% ({formatCLP(previewHourlyRateNum)}/hr)
+                          </Text>{" "}
+                          directo de la familia.
+                        </>
+                      ) : (
+                        <>
+                          Recibes {previewHourlySplit.payoutLabel} líquido:{" "}
+                          <Text style={styles.boldText}>
+                            {formatCLP(previewHourlySplit.payout)}/hr
+                          </Text>{" "}
+                          (comisión {previewHourlySplit.feeLabel}
+                          {previewHourlySplit.commissionRate > 0
+                            ? " IVA incl."
+                            : ""}
+                          ).
+                        </>
+                      )}
                     </Text>
                   )}
 
@@ -3999,6 +4164,7 @@ export default function BabysitterHomeScreen() {
         visible={showTermsModal}
         onClose={() => setShowTermsModal(false)}
         commissionRate={termsCommissionRate ?? activeCommissionRate}
+        paymentMode={termsPaymentMode ?? appPaymentMode}
       />
 
       <DirectSupportChatModal
@@ -4055,21 +4221,35 @@ export default function BabysitterHomeScreen() {
                   {confirmCompleteTarget.reqHoursLabel})
                 </Text>
                 <Text style={styles.confirmSummaryMoney}>
-                  Ganancia líquida a liberar:{" "}
-                  {formatCLP(confirmCompleteTarget.reqNet)}
+                  {confirmCompleteTarget.isPilotFree
+                    ? `Monto directo (100%): ${formatCLP(confirmCompleteTarget.reqNet)}`
+                    : `Ganancia líquida a liberar: ${formatCLP(confirmCompleteTarget.reqNet)}`}
                 </Text>
               </View>
 
               <View style={styles.confirmWarningBox}>
                 <Text style={styles.confirmWarningText}>
-                  Al confirmar, este turno pasará a tu{" "}
-                  <Text style={styles.boldText}>Historial</Text>, tu liquidación
-                  se procesará en{" "}
-                  <Text style={styles.boldText}>24–48h hábiles</Text> y la{" "}
-                  <Text style={styles.boldText}>
-                    dirección exacta y WhatsApp de la familia se archivarán
-                  </Text>{" "}
-                  por privacidad.
+                  {confirmCompleteTarget.isPilotFree ? (
+                    <>
+                      Al confirmar, este turno pasará a tu{" "}
+                      <Text style={styles.boldText}>Historial</Text> y la{" "}
+                      <Text style={styles.boldText}>
+                        dirección exacta y WhatsApp de la familia se archivarán
+                      </Text>{" "}
+                      por privacidad.
+                    </>
+                  ) : (
+                    <>
+                      Al confirmar, este turno pasará a tu{" "}
+                      <Text style={styles.boldText}>Historial</Text>, tu
+                      liquidación se procesará en{" "}
+                      <Text style={styles.boldText}>24–48h hábiles</Text> y la{" "}
+                      <Text style={styles.boldText}>
+                        dirección exacta y WhatsApp de la familia se archivarán
+                      </Text>{" "}
+                      por privacidad.
+                    </>
+                  )}
                 </Text>
               </View>
 
@@ -4125,18 +4305,19 @@ export default function BabysitterHomeScreen() {
               <Text style={styles.confirmModalTitle}>
                 {confirmCancelTarget.hasStarted
                   ? "Turno ya iniciado"
-                  : "¿Cancelar este turno confirmado?"}
+                  : "¿Cancelar este turno aceptado?"}
               </Text>
               <Text style={styles.confirmModalSub}>
                 {confirmCancelTarget.hasStarted
                   ? `Este turno con la familia de ${confirmCancelTarget.parentDisplayName} ya comenzó. Si hubo un inconveniente, te recomendamos escribir primero por el chat o a Soporte MiBabysitter antes de cancelar.`
-                  : `Vas a cancelar el turno confirmado del ${confirmCancelTarget.req.job_date || ""} con la familia de ${confirmCancelTarget.parentDisplayName}.`}
+                  : `Vas a cancelar el turno del ${confirmCancelTarget.req.job_date || ""} con la familia de ${confirmCancelTarget.parentDisplayName}.`}
               </Text>
 
               <View style={styles.confirmDangerBox}>
                 <Text style={styles.confirmDangerText}>
-                  Al cancelar, la reserva quedará anulada y el Pago Protegido se
-                  marcará para reembolso 100% a la familia.
+                  {confirmCancelTarget.req.payment_status === "held"
+                    ? "Al cancelar, la reserva quedará anulada y el Pago Protegido se marcará para reembolso 100% a la familia."
+                    : "Al cancelar, la reserva quedará anulada y se notificará de inmediato a la familia."}
                 </Text>
               </View>
 
@@ -5148,6 +5329,10 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     alignItems: "center",
   },
+  awaitingPaymentBanner: {
+    backgroundColor: COLORS.brandPeachSoft,
+    borderColor: COLORS.brandPeachBorder,
+  },
   phaseBadgePill: {
     borderWidth: 1,
     borderRadius: RADII.pill,
@@ -5175,6 +5360,7 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: COLORS.brandSageDark,
     textAlign: "center",
+    lineHeight: 19,
   },
 
   parentContactBox: {

@@ -21,6 +21,7 @@ export type JobLifecyclePhase =
 export interface JobTimingInput {
   status?: string | null;
   payment_status?: string | null;
+  payment_mode?: string | null;
   job_date?: string | null;
   job_time?: string | null;
   scheduled_start_at?: string | null;
@@ -307,7 +308,7 @@ export const parseJobStartEndDates = (
 };
 
 // -----------------------------------------------------------------------------
-// CONTROL TEMPORAL Y AUDITORÍA DE CIERRE (ÍTEM #29 FASE 1)
+// CONTROL TEMPORAL Y AUDITORÍA DE CIERRE (ÍTEM #29 FASE 1 + #17 FASE 2A)
 // -----------------------------------------------------------------------------
 
 const getChileDateParts = (date: Date) => {
@@ -427,35 +428,46 @@ export const getJobPhaseInfo = (
   const payStatus = String(job?.payment_status || "")
     .toLowerCase()
     .trim();
-  const isPaid =
+  const payMode = String(job?.payment_mode || "")
+    .toLowerCase()
+    .trim();
+  const isPaymentCleared =
     payStatus === "held" ||
     payStatus === "ready_for_payout" ||
-    payStatus === "paid_out";
-  const isPaymentLocked = role !== "admin" && !isPaid;
+    payStatus === "paid_out" ||
+    payStatus === "not_required" ||
+    payMode === "pilot_free";
+  const isPaymentLocked = role !== "admin" && !isPaymentCleared;
 
   if (!window) {
     return {
       phase: "unknown",
-      badgeLabel: "🗓️ Confirmado",
-      badgeBg: "#ebf8ff",
-      badgeColor: "#2b6cb0",
-      badgeBorder: "#bee3f8",
+      badgeLabel: isPaymentLocked
+        ? role === "parent"
+          ? "⏳ Pago Protegido pendiente"
+          : "⏳ Esperando pago de la familia"
+        : "🗓️ Confirmado",
+      badgeBg: isPaymentLocked ? "#FDF4F0" : "#EEF0F8",
+      badgeColor: isPaymentLocked ? "#9E4F33" : "#333C6B",
+      badgeBorder: isPaymentLocked ? "#F3D5C9" : "#D4DAE9",
       startDate: null,
       endDate: null,
       isOvernight: isOvernightTimeRange(job?.job_time),
       hasStarted: true,
       isEarlyCloseForParent: false,
       isPaymentLocked,
-      canComplete: role === "admin" || isPaid,
+      canComplete: role === "admin" || isPaymentCleared,
       unlockAt: null,
       unlockLabel: "",
       completeButtonLabel: isPaymentLocked
-        ? "🔒 Pago pendiente de acreditación"
+        ? role === "parent"
+          ? "🔒 Completa el Pago Protegido para activar"
+          : "🔒 Esperando acreditación del pago"
         : role === "parent"
           ? "✅ Finalizar Servicio"
           : "✅ Finalizar Turno",
       blockReason: isPaymentLocked
-        ? "El pago aún no está acreditado en custodia."
+        ? "El Pago Protegido aún no está acreditado."
         : null,
     };
   }
@@ -472,22 +484,22 @@ export const getJobPhaseInfo = (
 
   let phase: JobLifecyclePhase = "scheduled";
   let badgeLabel = "🗓️ Agendado";
-  let badgeBg = "#ebf8ff";
-  let badgeColor = "#2b6cb0";
-  let badgeBorder = "#90cdf4";
+  let badgeBg = "#EEF0F8";
+  let badgeColor = "#333C6B";
+  let badgeBorder = "#D4DAE9";
 
   if (inClosingWindow) {
     phase = "ready_to_complete";
     badgeLabel = "🏁 Listo para finalizar";
-    badgeBg = "#e6fffa";
-    badgeColor = "#234e52";
-    badgeBorder = "#81e6d9";
+    badgeBg = "#EEF6F4";
+    badgeColor = "#2F6356";
+    badgeBorder = "#C8E2DC";
   } else if (hasStarted) {
     phase = "in_progress";
     badgeLabel = "🟢 En curso";
-    badgeBg = "#c6f6d5";
-    badgeColor = "#22543d";
-    badgeBorder = "#68d391";
+    badgeBg = "#EEF6F4";
+    badgeColor = "#2F6356";
+    badgeBorder = "#C8E2DC";
   }
 
   if (role === "admin") {
@@ -514,10 +526,13 @@ export const getJobPhaseInfo = (
   if (isPaymentLocked) {
     return {
       phase,
-      badgeLabel,
-      badgeBg,
-      badgeColor,
-      badgeBorder,
+      badgeLabel:
+        role === "parent"
+          ? "⏳ Pago Protegido pendiente"
+          : "⏳ Esperando pago de la familia",
+      badgeBg: "#FDF4F0",
+      badgeColor: "#9E4F33",
+      badgeBorder: "#F3D5C9",
       startDate: start,
       endDate: end,
       isOvernight,
@@ -527,9 +542,12 @@ export const getJobPhaseInfo = (
       canComplete: false,
       unlockAt: role === "parent" ? start : sitterUnlockDate,
       unlockLabel: "",
-      completeButtonLabel: "🔒 Pago pendiente de acreditación",
+      completeButtonLabel:
+        role === "parent"
+          ? "🔒 Completa el Pago Protegido para activar"
+          : "🔒 Esperando acreditación del pago",
       blockReason:
-        "No se puede finalizar el turno hasta que el pago esté acreditado en custodia.",
+        "No se puede finalizar el turno hasta que el Pago Protegido esté acreditado.",
     };
   }
 

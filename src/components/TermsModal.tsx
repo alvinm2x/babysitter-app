@@ -3,6 +3,8 @@ import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
 import {
   DEFAULT_COMMISSION_RATE,
+  DEFAULT_PAYMENT_MODE,
+  PaymentMode,
   getCommissionLabels,
 } from "@/utils/pricingUtils";
 import { X } from "lucide-react-native";
@@ -20,6 +22,7 @@ interface TermsModalProps {
   onClose: () => void;
   highlightSection?: "mandate" | "cancellation" | "privacy" | "verification";
   commissionRate?: number;
+  paymentMode?: PaymentMode;
 }
 
 export default function TermsModal({
@@ -27,9 +30,12 @@ export default function TermsModal({
   onClose,
   highlightSection,
   commissionRate = DEFAULT_COMMISSION_RATE,
+  paymentMode = DEFAULT_PAYMENT_MODE,
 }: TermsModalProps) {
+  const isPilotFree = paymentMode === "pilot_free";
+  const effectiveRate = isPilotFree ? 0 : commissionRate;
   const { feeLabel, payoutLabel, splitLabel } =
-    getCommissionLabels(commissionRate);
+    getCommissionLabels(effectiveRate);
 
   return (
     <Modal
@@ -88,47 +94,83 @@ export default function TermsModal({
               ]}
             >
               <Text style={styles.sectionTitle}>
-                2. Mandato de Recaudación, Pago Protegido y Liquidación
+                {isPilotFree
+                  ? "2. Modalidad Piloto Directo (0% Comisión)"
+                  : "2. Mandato de Recaudación, Pago Protegido y Liquidación"}
               </Text>
-              <Text style={styles.paragraph}>
-                Al pagar una reserva bajo modalidad de Pago Protegido, la
-                familia otorga a MiBabysitter.cl mandato expreso para recaudar
-                el 100% del monto acordado por cuenta de terceros, resguardar
-                los fondos hasta el término del turno, descontar la comisión de
-                uso de plataforma (
-                <Text style={styles.bold}>{feeLabel} IVA incluido</Text>, que
-                cubre verificación, tecnología, soporte, Pago Protegido y
-                procesamiento de pagos) y transferir el saldo líquido (
-                <Text style={styles.bold}>{payoutLabel}</Text>) a la cuenta
-                bancaria informada por la niñera.
-              </Text>
-              <Text style={styles.paragraph}>
-                • <Text style={styles.bold}>Plazo de pago (SLA):</Text> Una vez
-                que la niñera acepta una solicitud, la familia dispone de{" "}
-                <Text style={styles.bold}>12 horas</Text> para pagar si el turno
-                comienza en 24 horas o más, o de{" "}
-                <Text style={styles.bold}>2 horas</Text> si comienza dentro de
-                las próximas 24 horas (siempre con un tope máximo de 60 minutos
-                antes del inicio). Si no se paga a tiempo, la reserva expira
-                automáticamente sin cobro.
-              </Text>
-              <Text style={styles.paragraph}>
-                • <Text style={styles.bold}>Liquidación a niñeras:</Text> Las
-                transferencias se ejecutan dentro de{" "}
-                <Text style={styles.bold}>24 a 48 horas hábiles</Text>{" "}
-                posteriores al cierre del turno. Cada niñera es responsable de
-                sus obligaciones tributarias y de emitir su Boleta de Honorarios
-                a la familia cuando corresponda.
-              </Text>
-              <Text style={styles.paragraph}>
-                •{" "}
-                <Text style={styles.bold}>
-                  Vigencia y actualización de comisión:
-                </Text>{" "}
-                Cada reserva congela la tasa vigente al momento de crearse.
-                MiBabysitter.cl podrá actualizar la comisión para nuevas
-                reservas informando previamente a los usuarios en la plataforma.
-              </Text>
+
+              {isPilotFree ? (
+                <>
+                  <Text style={styles.paragraph}>
+                    Esta reserva opera bajo modalidad{" "}
+                    <Text style={styles.bold}>
+                      Piloto Directo (0% comisión)
+                    </Text>
+                    . Durante el piloto, MiBabysitter.cl facilita la conexión,
+                    verificación y coordinación sin recaudar ni retener fondos:
+                    el pago del servicio se coordina y realiza directamente
+                    entre la familia y la niñera.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Honorarios:</Text> La niñera
+                    recibe el 100% del monto pactado directamente de la familia
+                    y es responsable de emitir su Boleta de Honorarios cuando
+                    corresponda.
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.paragraph}>
+                    Al pagar una reserva bajo modalidad de Pago Protegido, la
+                    familia otorga a MiBabysitter.cl mandato expreso para
+                    recaudar el 100% del monto acordado por cuenta de terceros,
+                    resguardar los fondos hasta el término del turno, descontar
+                    la comisión de uso de plataforma (
+                    <Text style={styles.bold}>{feeLabel} IVA incluido</Text>,
+                    que cubre verificación, tecnología, soporte, Pago Protegido
+                    y gestión de pagos) y transferir el saldo líquido (
+                    <Text style={styles.bold}>{payoutLabel}</Text>) a la cuenta
+                    bancaria informada por la niñera.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Transferencia directa:</Text> En
+                    pagos por transferencia bancaria, el sistema puede aplicar
+                    un pequeño ajuste único de identificación (entre $1 y $99
+                    CLP de descuento para la familia) asumido íntegramente por
+                    MiBabysitter.cl, manteniendo intacto el{" "}
+                    <Text style={styles.bold}>{payoutLabel}</Text> líquido de la
+                    niñera.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Plazo de pago (SLA):</Text> Una
+                    vez que la niñera acepta una solicitud, la familia dispone
+                    de <Text style={styles.bold}>12 horas</Text> para pagar si
+                    el turno comienza en 24 horas o más, o de{" "}
+                    <Text style={styles.bold}>2 horas</Text> si comienza dentro
+                    de las próximas 24 horas (siempre con un tope máximo de 60
+                    minutos antes del inicio). Si no se acredita el pago a
+                    tiempo, la reserva expira automáticamente sin cobro.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Liquidación a niñeras:</Text>{" "}
+                    Las transferencias se ejecutan dentro de{" "}
+                    <Text style={styles.bold}>24 a 48 horas hábiles</Text>{" "}
+                    posteriores al cierre del turno. Cada niñera es responsable
+                    de sus obligaciones tributarias y de emitir su Boleta de
+                    Honorarios a la familia cuando corresponda.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    •{" "}
+                    <Text style={styles.bold}>
+                      Vigencia y actualización de comisión:
+                    </Text>{" "}
+                    Cada reserva congela la tasa vigente al momento de crearse.
+                    MiBabysitter.cl podrá actualizar la comisión para nuevas
+                    reservas informando previamente a los usuarios en la
+                    plataforma.
+                  </Text>
+                </>
+              )}
             </View>
 
             <View
@@ -140,54 +182,76 @@ export default function TermsModal({
               <Text style={styles.sectionTitle}>
                 3. Política de Cancelación, Regreso Anticipado y Disputas
               </Text>
-              <Text style={styles.paragraph}>
-                • <Text style={styles.bold}>Antes del pago:</Text> Cancelación
-                libre y sin costo para ambas partes.
-              </Text>
-              <Text style={styles.paragraph}>
-                •{" "}
-                <Text style={styles.bold}>
-                  Familia cancela con 12 horas o más de anticipación
-                </Text>{" "}
-                (o dentro de los primeros 15 minutos tras pagar, siempre que
-                falten más de 2 horas para el inicio):{" "}
-                <Text style={styles.bold}>reembolso del 100%</Text>.
-              </Text>
-              <Text style={styles.paragraph}>
-                •{" "}
-                <Text style={styles.bold}>
-                  Familia cancela con menos de 12 horas de anticipación:
-                </Text>{" "}
-                se aplica una <Text style={styles.bold}>retención del 50%</Text>{" "}
-                del monto reservado para compensar el bloqueo de agenda de la
-                niñera y costos operativos (repartido según la proporción
-                vigente de la reserva: {splitLabel}) y se reembolsa el{" "}
-                <Text style={styles.bold}>50% restante</Text> a la familia.
-              </Text>
-              <Text style={styles.paragraph}>
-                •{" "}
-                <Text style={styles.bold}>
-                  Regreso anticipado durante el turno:
-                </Text>{" "}
-                si la familia finaliza antes del horario pactado, se respeta el{" "}
-                <Text style={styles.bold}>100% del monto reservado</Text>.
-              </Text>
-              <Text style={styles.paragraph}>
-                •{" "}
-                <Text style={styles.bold}>
-                  Cancelación o inasistencia de la niñera:
-                </Text>{" "}
-                <Text style={styles.bold}>reembolso del 100%</Text> a la
-                familia, o reasignación asistida por Soporte si la familia lo
-                prefiere.
-              </Text>
-              <Text style={styles.paragraph}>
-                • <Text style={styles.bold}>Disputas e incidentes:</Text>{" "}
-                cualquier reclamo debe reportarse a Soporte MiBabysitter dentro
-                de las <Text style={styles.bold}>24 horas</Text> siguientes al
-                término del turno para suspender la liquidación mientras se
-                revisa el caso.
-              </Text>
+              {isPilotFree ? (
+                <>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Cancelación con aviso:</Text> Te
+                    pedimos avisar a la niñera con al menos{" "}
+                    <Text style={styles.bold}>12 horas</Text> de anticipación si
+                    necesitas cancelar o reprogramar, respetando su bloqueo de
+                    agenda.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Acuerdo directo:</Text> Al no
+                    existir cobro intermedio en modo Piloto Directo, cualquier
+                    ajuste de horario o compensación se acuerda directamente
+                    entre familia y niñera.
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Antes del pago:</Text>{" "}
+                    Cancelación libre y sin costo para ambas partes.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    •{" "}
+                    <Text style={styles.bold}>
+                      Familia cancela con 12 horas o más de anticipación
+                    </Text>{" "}
+                    (o dentro de los primeros 15 minutos tras pagar, siempre que
+                    falten más de 2 horas para el inicio):{" "}
+                    <Text style={styles.bold}>reembolso del 100%</Text>.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    •{" "}
+                    <Text style={styles.bold}>
+                      Familia cancela con menos de 12 horas de anticipación:
+                    </Text>{" "}
+                    se aplica una{" "}
+                    <Text style={styles.bold}>retención del 50%</Text> del monto
+                    reservado para compensar el bloqueo de agenda de la niñera y
+                    costos operativos (repartido según la proporción vigente de
+                    la reserva: {splitLabel}) y se reembolsa el{" "}
+                    <Text style={styles.bold}>50% restante</Text> a la familia.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    •{" "}
+                    <Text style={styles.bold}>
+                      Regreso anticipado durante el turno:
+                    </Text>{" "}
+                    si la familia finaliza antes del horario pactado, se respeta
+                    el <Text style={styles.bold}>100% del monto reservado</Text>
+                    .
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    •{" "}
+                    <Text style={styles.bold}>
+                      Cancelación o inasistencia de la niñera:
+                    </Text>{" "}
+                    <Text style={styles.bold}>reembolso del 100%</Text> a la
+                    familia, o reasignación asistida por Soporte si la familia
+                    lo prefiere.
+                  </Text>
+                  <Text style={styles.paragraph}>
+                    • <Text style={styles.bold}>Disputas e incidentes:</Text>{" "}
+                    cualquier reclamo debe reportarse a Soporte MiBabysitter
+                    dentro de las <Text style={styles.bold}>24 horas</Text>{" "}
+                    siguientes al término del turno para suspender la
+                    liquidación mientras se revisa el caso.
+                  </Text>
+                </>
+              )}
             </View>
 
             <View
@@ -204,15 +268,18 @@ export default function TermsModal({
                 • <Text style={styles.bold}>Tarjetas y bancos:</Text>{" "}
                 MiBabysitter.cl nunca captura, procesa ni almacena números de
                 tarjetas ni claves bancarias. Los pagos electrónicos son
-                procesados íntegramente por pasarelas certificadas (Flow.cl /
-                Webpay Plus).
+                procesados mediante transferencia bancaria directa o pasarelas
+                certificadas (Flow.cl / Webpay Plus).
               </Text>
               <Text style={styles.paragraph}>
                 • <Text style={styles.bold}>Privacidad de ubicación:</Text>{" "}
-                Antes de confirmarse el pago, la niñera solo visualiza la comuna
-                y un radio aproximado. La dirección exacta y el teléfono se
-                revelan únicamente en turnos confirmados con Pago Protegido y se
-                archivan al finalizar el servicio.
+                Antes de confirmarse la reserva, la niñera solo visualiza la
+                comuna y un radio aproximado. La dirección exacta y el teléfono
+                se revelan únicamente en turnos confirmados{" "}
+                {isPilotFree
+                  ? "y aceptados por la niñera"
+                  : "con Pago Protegido"}{" "}
+                y se archivan al finalizar el servicio.
               </Text>
               <Text style={styles.paragraph}>
                 •{" "}
