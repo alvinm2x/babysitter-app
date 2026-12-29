@@ -49,6 +49,8 @@ function buildUnreadChatEmail(batch: UnreadChatBatch): {
 } {
   const isSupportThread =
     batch.thread_type === "support" || batch.has_support_message;
+  const isPeachTone = isSupportThread || batch.is_urgent_shift;
+
   const firstName =
     escapeHtml(batch.recipient_name.trim().split(/\s+/)[0]) || "Hola";
   const senderLabel = escapeHtml(batch.sender_name || "Tu contraparte");
@@ -65,25 +67,26 @@ function buildUnreadChatEmail(batch: UnreadChatBatch): {
       ? `${APP_BASE_URL}/${rolePath}?supportChat=1`
       : `${APP_BASE_URL}/${rolePath}?openChat=${encodeURIComponent(batch.thread_id)}`;
 
-  const accentColor = isSupportThread ? "#D69E2E" : "#3182CE";
-  const badgeBg = isSupportThread ? "#FFFAF0" : "#EBF8FF";
-  const badgeBorder = isSupportThread ? "#F6E05E" : "#BEE3F8";
-  const badgeTextColor = isSupportThread ? "#975A16" : "#2B6CB0";
+  const accentColor = isPeachTone ? "#E29578" : "#333C6B";
+  const badgeBg = isPeachTone ? "#FDF4F0" : "#EEF0F8";
+  const badgeBorder = isPeachTone ? "#F3D5C9" : "#D4DAE9";
+  const badgeTextColor = isPeachTone ? "#9E4F33" : "#333C6B";
+
   const badgeTitle = isSupportThread
-    ? "🛡️ Mensaje de Soporte MiBabysitter"
+    ? "Soporte MiBabysitter"
     : batch.is_urgent_shift
-      ? "⚡ Mensaje urgente de tu próximo turno"
-      : "💬 Nuevo mensaje en el chat de tu turno";
+      ? "Mensaje urgente · Próximo turno"
+      : "Nuevo mensaje en tu turno";
 
   const subject = isSupportThread
-    ? `🛡️ Soporte MiBabysitter te envió ${count === 1 ? "un mensaje" : `${count} mensajes`}`
-    : `💬 ${batch.sender_name} te envió ${count === 1 ? "un mensaje" : `${count} mensajes`} en MiBabysitter.cl`;
+    ? `Soporte MiBabysitter te envió ${count === 1 ? "un mensaje" : `${count} mensajes`}`
+    : `${batch.sender_name} te envió ${count === 1 ? "un mensaje" : `${count} mensajes`} en MiBabysitter.cl`;
 
   const shiftContextHtml =
     batch.thread_type === "job_request" && (batch.job_date || batch.job_time)
       ? `
-        <div style="background-color:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:13px;color:#4A5568;">
-          <strong>Turno asociado:</strong> ${escapeHtml(batch.job_date || "")}${
+        <div style="background-color:#FFFFFF;border:1px solid #EAE4DF;border-radius:10px;padding:11px 14px;margin:0 0 20px 0;font-size:13px;color:#575361;font-variant-numeric:tabular-nums;">
+          <strong style="color:#231F28;">Turno asociado:</strong> ${escapeHtml(batch.job_date || "")}${
             batch.job_time ? ` · ${escapeHtml(batch.job_time)}` : ""
           }
         </div>
@@ -97,53 +100,73 @@ function buildUnreadChatEmail(batch: UnreadChatBatch): {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(subject)}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#F7FAF6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1A202C;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F7FAF6;padding:24px 12px;">
+<body style="margin:0;padding:0;background-color:#FAF7F5;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#231F28;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FAF7F5;padding:24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:540px;background-color:#FFFFFF;border-radius:14px;border:1px solid #E2E8F0;overflow:hidden;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#FFFFFF;border-radius:18px;border:1px solid #EAE4DF;overflow:hidden;">
+          <!-- CABECERA RUTA C -->
           <tr>
-            <td style="background-color:#1A365D;padding:18px 24px;text-align:left;">
-              <span style="color:#FFFFFF;font-size:18px;font-weight:700;letter-spacing:0.2px;">MiBabysitter.cl</span>
-              <span style="color:#CBD5E0;font-size:12px;margin-left:8px;">Cuidado infantil de confianza</span>
+            <td style="background-color:#333C6B;padding:22px 24px;text-align:center;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
+                <tr>
+                  <td style="width:34px;height:34px;border-radius:10px;background-color:rgba(255,255,255,0.14);text-align:center;vertical-align:middle;font-size:17px;font-weight:800;color:#FFFFFF;letter-spacing:-0.5px;">
+                    M
+                  </td>
+                  <td style="padding-left:10px;text-align:left;vertical-align:middle;">
+                    <div style="color:#FFFFFF;font-size:19px;font-weight:700;letter-spacing:-0.3px;line-height:1.1;">
+                      MiBabysitter<span style="color:#A9D6CA;">.cl</span>
+                    </div>
+                    <div style="color:#CFD5EB;font-size:11px;font-weight:500;margin-top:2px;">
+                      Confianza y cuidado en casa
+                    </div>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
+
+          <!-- CUERPO -->
           <tr>
-            <td style="padding:24px;">
-              <div style="display:inline-block;background-color:${badgeBg};border:1px solid ${badgeBorder};color:${badgeTextColor};font-size:12px;font-weight:700;padding:5px 12px;border-radius:999px;margin-bottom:14px;">
-                ${badgeTitle}
+            <td style="padding:28px 24px 24px 24px;">
+              <div style="margin-bottom:14px;">
+                <span style="display:inline-block;background-color:${badgeBg};border:1px solid ${badgeBorder};color:${badgeTextColor};font-size:11.5px;font-weight:700;letter-spacing:0.4px;text-transform:uppercase;padding:4px 11px;border-radius:999px;">
+                  ${badgeTitle}
+                </span>
               </div>
 
-              <h1 style="margin:0 0 10px 0;font-size:20px;line-height:28px;color:#1A202C;">
+              <h1 style="margin:0 0 10px 0;font-size:20px;line-height:1.3;font-weight:700;letter-spacing:-0.3px;color:#231F28;">
                 Hola ${firstName}, tienes ${countLabel} sin leer
               </h1>
 
-              <p style="margin:0 0 14px 0;font-size:14px;line-height:21px;color:#4A5568;">
-                <strong>${senderLabel}</strong> te escribió a través del chat interno de MiBabysitter.cl:
+              <p style="margin:0 0 16px 0;font-size:14.5px;line-height:1.6;color:#575361;">
+                <strong style="color:#231F28;">${senderLabel}</strong> te escribió a través del chat interno de MiBabysitter.cl:
               </p>
 
-              <div style="background-color:#F7FAFC;border-left:4px solid ${accentColor};border-radius:6px;padding:14px 16px;margin:14px 0;">
-                <p style="margin:0;font-size:14px;line-height:21px;color:#2D3748;font-style:italic;">
+              <div style="background-color:#FAF7F5;border:1px solid #EAE4DF;border-left:4px solid ${accentColor};border-radius:12px;padding:15px 18px;margin:0 0 16px 0;">
+                <p style="margin:0;font-size:14.5px;line-height:1.55;color:#231F28;font-style:italic;">
                   “${previewText}”
                 </p>
               </div>
 
               ${shiftContextHtml}
 
-              <div style="margin:24px 0 12px 0;text-align:center;">
-                <a href="${deepLinkUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:${accentColor};color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:700;padding:13px 26px;border-radius:10px;">
-                  Responder en el Chat →
+              <div style="margin:22px 0 12px 0;text-align:center;">
+                <a href="${deepLinkUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#333C6B;color:#FFFFFF;text-decoration:none;font-size:14.5px;font-weight:700;padding:13px 28px;border-radius:12px;">
+                  Responder en el Chat
                 </a>
               </div>
 
-              <p style="margin:18px 0 0 0;font-size:12px;line-height:18px;color:#718096;text-align:center;">
+              <p style="margin:16px 0 0 0;font-size:12px;line-height:1.5;color:#8A8592;text-align:center;">
                 Por tu seguridad y respaldo, mantén siempre tus coordinaciones dentro del chat de MiBabysitter.cl.
               </p>
             </td>
           </tr>
+
+          <!-- PIE -->
           <tr>
-            <td style="background-color:#F8FAFC;border-top:1px solid #E2E8F0;padding:14px 24px;text-align:center;font-size:11px;color:#718096;">
-              Enviado automáticamente por MiBabysitter.cl · Santiago, Chile.<br/>
+            <td style="background-color:#FAF7F5;border-top:1px solid #EAE4DF;padding:16px 24px;text-align:center;font-size:12px;line-height:1.5;color:#8A8592;">
+              Correo automático de <strong style="color:#575361;">MiBabysitter.cl</strong> · Privacidad escalonada y Pago Protegido.<br/>
               Si ya revisaste este mensaje en la app, puedes ignorar este aviso.
             </td>
           </tr>

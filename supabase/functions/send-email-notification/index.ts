@@ -7,6 +7,16 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
 const FALLBACK_EMAIL = 'alvin_m2x@hotmail.com';
 const APP_BASE_URL = 'https://www.mibabysitter.cl';
+const DEFAULT_COMMISSION_RATE = 0.155;
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers':
+    'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+type EmailTone = 'indigo' | 'sage' | 'peach' | 'neutral';
 
 interface EmailJob {
   role: 'parent' | 'babysitter';
@@ -35,10 +45,71 @@ const getFirstName = (fullName?: string | null) => {
 const getShortDateLabel = (jobDate?: string | null) => {
   const raw = String(jobDate ?? '').trim();
   if (!raw) return '';
-  const match = raw.match(/^([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\s+(\d{2})\/(\d{2})\/(\d{4})/);
+  const match = raw.match(
+    /^([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\s+(\d{2})\/(\d{2})\/(\d{4})/,
+  );
   if (!match) return raw;
   const dayShort = match[1].slice(0, 3);
   return `${dayShort} ${match[2]}/${match[3]}`;
+};
+
+const formatCLP = (amount: number) =>
+  `$${Math.round(amount).toLocaleString('es-CL')} CLP`;
+
+const formatPercentCL = (rate: number) => {
+  const safeRate = Number.isFinite(rate) ? Math.max(0, rate) : 0;
+  const pct = Number((safeRate * 100).toFixed(2));
+  return `${String(pct).replace('.', ',')}%`;
+};
+
+const resolveFinancialSummary = (record: any) => {
+  const totalNum = Number(record?.total_amount);
+  const hasTotal = Number.isFinite(totalNum) && totalNum > 0;
+
+  const hasStoredRate =
+    record?.commission_rate !== null &&
+    record?.commission_rate !== undefined &&
+    Number.isFinite(Number(record.commission_rate));
+
+  const hasStoredFee =
+    record?.platform_fee !== null &&
+    record?.platform_fee !== undefined &&
+    Number.isFinite(Number(record.platform_fee));
+
+  const hasStoredPayout =
+    record?.babysitter_payout !== null &&
+    record?.babysitter_payout !== undefined &&
+    Number.isFinite(Number(record.babysitter_payout));
+
+  let commissionRate = DEFAULT_COMMISSION_RATE;
+  if (hasStoredRate) {
+    commissionRate = Math.min(0.5, Math.max(0, Number(record.commission_rate)));
+  } else if (hasTotal && hasStoredFee) {
+    commissionRate = Math.min(
+      0.5,
+      Math.max(0, Number(record.platform_fee) / totalNum),
+    );
+  }
+
+  const payoutRate = Number(Math.max(0, 1 - commissionRate).toFixed(4));
+  const payoutLabel = formatPercentCL(payoutRate);
+
+  const montoTotal = hasTotal ? formatCLP(totalNum) : 'Ver en la app';
+
+  let gananciaNanny = 'Ver en la app';
+  if (hasStoredPayout) {
+    gananciaNanny = formatCLP(Number(record.babysitter_payout));
+  } else if (hasTotal) {
+    const fee = Math.round(totalNum * commissionRate);
+    gananciaNanny = formatCLP(Math.max(0, totalNum - fee));
+  }
+
+  return {
+    montoTotal,
+    gananciaNanny,
+    payoutLabel,
+    commissionRate,
+  };
 };
 
 const buildGoogleCalendarUrl = (
@@ -96,6 +167,36 @@ const buildGoogleCalendarUrl = (
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 };
 
+const TONE_STYLES: Record<
+  EmailTone,
+  { accent: string; pillBg: string; pillBorder: string; pillText: string }
+> = {
+  indigo: {
+    accent: '#333C6B',
+    pillBg: '#EEF0F8',
+    pillBorder: '#D4DAE9',
+    pillText: '#333C6B',
+  },
+  sage: {
+    accent: '#4E8C7D',
+    pillBg: '#EEF6F4',
+    pillBorder: '#C8E2DC',
+    pillText: '#2F6356',
+  },
+  peach: {
+    accent: '#E29578',
+    pillBg: '#FDF4F0',
+    pillBorder: '#F3D5C9',
+    pillText: '#9E4F33',
+  },
+  neutral: {
+    accent: '#8A8592',
+    pillBg: '#F4F1EE',
+    pillBorder: '#E5DFD9',
+    pillText: '#575361',
+  },
+};
+
 const buildEmailTemplate = (
   badgeText: string,
   title: string,
@@ -103,61 +204,104 @@ const buildEmailTemplate = (
   detailsHtml: string,
   ctaText: string,
   ctaUrl: string,
+  tone: EmailTone = 'indigo',
   secondaryActionHtml?: string,
-) => `
-  <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; background-color: #F7FAF6; border: 1px solid #E2E8F0; border-radius: 16px; overflow: hidden;">
-    <div style="background-color: #3182CE; padding: 22px 24px; text-align: center;">
-      <h2 style="color: #FFFFFF; margin: 0; font-size: 20px;">MiBabysitter.cl</h2>
-      <p style="color: #EBF8FF; margin: 6px 0 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px;">${badgeText}</p>
-    </div>
+) => {
+  const palette = TONE_STYLES[tone];
 
-    <div style="padding: 28px 24px;">
-      <h3 style="color: #1A202C; margin-top: 0; font-size: 18px;">${title}</h3>
-      <p style="color: #4A5568; font-size: 15px; line-height: 1.5; margin-bottom: 20px;">
-        ${intro}
-      </p>
+  return `
+  <div style="margin: 0; padding: 24px 12px; background-color: #FAF7F5; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 560px; margin: 0 auto; background-color: #FFFFFF; border: 1px solid #EAE4DF; border-radius: 18px; overflow: hidden;">
+      <!-- CABECERA RUTA C -->
+      <tr>
+        <td style="background-color: #333C6B; padding: 22px 24px; text-align: center;">
+          <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto;">
+            <tr>
+              <td style="width: 34px; height: 34px; border-radius: 10px; background-color: rgba(255,255,255,0.14); text-align: center; vertical-align: middle; font-size: 17px; font-weight: 800; color: #FFFFFF; letter-spacing: -0.5px;">
+                M
+              </td>
+              <td style="padding-left: 10px; text-align: left; vertical-align: middle;">
+                <div style="color: #FFFFFF; font-size: 19px; font-weight: 700; letter-spacing: -0.3px; line-height: 1.1;">
+                  MiBabysitter<span style="color: #A9D6CA;">.cl</span>
+                </div>
+                <div style="color: #CFD5EB; font-size: 11px; font-weight: 500; margin-top: 2px;">
+                  Confianza y cuidado en casa
+                </div>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
 
-      <div style="background-color: #FFFFFF; border-left: 4px solid #D69E2E; border-radius: 12px; padding: 18px; margin-bottom: 24px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-        ${detailsHtml}
-      </div>
+      <!-- CUERPO -->
+      <tr>
+        <td style="padding: 28px 24px 24px 24px;">
+          <div style="margin-bottom: 14px;">
+            <span style="display: inline-block; background-color: ${palette.pillBg}; border: 1px solid ${palette.pillBorder}; color: ${palette.pillText}; font-size: 11.5px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; padding: 4px 11px; border-radius: 999px;">
+              ${badgeText}
+            </span>
+          </div>
 
-      <div style="text-align: center; margin: 24px 0 12px 0;">
-        <a href="${ctaUrl}" style="background-color: #D69E2E; color: #FFFFFF; padding: 14px 32px; text-decoration: none; border-radius: 9999px; font-weight: bold; font-size: 15px; display: inline-block;">
-          ${ctaText}
-        </a>
-      </div>
+          <h2 style="color: #231F28; margin: 0 0 10px 0; font-size: 20px; line-height: 1.3; font-weight: 700; letter-spacing: -0.3px;">
+            ${title}
+          </h2>
 
-      ${secondaryActionHtml ? `<div style="text-align: center; margin: 12px 0 20px 0;">${secondaryActionHtml}</div>` : ''}
+          <p style="color: #575361; font-size: 14.5px; line-height: 1.6; margin: 0 0 20px 0;">
+            ${intro}
+          </p>
 
-      <p style="font-size: 12px; color: #718096; text-align: center; margin-top: 24px; border-top: 1px solid #E2E8F0; padding-top: 16px;">
-        Este es un correo automático de <strong>MiBabysitter.cl</strong>. Por favor no respondas a este mensaje; presiona el botón dorado para gestionar tu turno en la aplicación.
-      </p>
-    </div>
+          <!-- TARJETA DE DETALLES -->
+          <div style="background-color: #FAF7F5; border: 1px solid #EAE4DF; border-left: 4px solid ${palette.accent}; border-radius: 12px; padding: 16px 18px; margin-bottom: 24px;">
+            ${detailsHtml}
+          </div>
+
+          <!-- CTA PRINCIPAL -->
+          <div style="text-align: center; margin: 22px 0 12px 0;">
+            <a href="${ctaUrl}" style="background-color: #333C6B; color: #FFFFFF; padding: 13px 28px; text-decoration: none; border-radius: 12px; font-weight: 700; font-size: 14.5px; display: inline-block;">
+              ${ctaText}
+            </a>
+          </div>
+
+          ${
+            secondaryActionHtml
+              ? `<div style="text-align: center; margin: 12px 0 6px 0;">${secondaryActionHtml}</div>`
+              : ''
+          }
+        </td>
+      </tr>
+
+      <!-- PIE -->
+      <tr>
+        <td style="background-color: #FAF7F5; border-top: 1px solid #EAE4DF; padding: 16px 24px; text-align: center;">
+          <p style="font-size: 12px; color: #8A8592; line-height: 1.5; margin: 0;">
+            Correo automático de <strong style="color: #575361;">MiBabysitter.cl</strong> · Privacidad escalonada y Pago Protegido.<br/>
+            Por favor no respondas a este mensaje; gestiona tu turno directamente en la aplicación.
+          </p>
+        </td>
+      </tr>
+    </table>
   </div>
 `;
+};
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: { 'Access-Control-Allow-Origin': '*' } });
+    return new Response('ok', { headers: corsHeaders });
   }
 
   try {
     if (!RESEND_API_KEY) {
       return new Response(
         JSON.stringify({ ok: false, error: 'Missing RESEND_API_KEY secret' }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } },
+        {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
       );
     }
 
     const payload = await req.json();
     const { type, record, old_record } = payload;
-
-    if (!record) {
-      return new Response(
-        JSON.stringify({ ok: true, message: 'No record found' }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
 
     const supabase =
       SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -174,7 +318,7 @@ serve(async (req) => {
         return { email: FALLBACK_EMAIL, usedFallback: true };
       }
       if (!userId) {
-        lookupErrors.push('Missing userId in job_requests record');
+        lookupErrors.push('Missing userId in payload');
         return { email: FALLBACK_EMAIL, usedFallback: true };
       }
 
@@ -196,6 +340,93 @@ serve(async (req) => {
       return { email: FALLBACK_EMAIL, usedFallback: true };
     };
 
+    // =========================================================================
+    // Caso Especial Admin: Recordatorio manual "Apurar por correo" (nudge_pending)
+    // =========================================================================
+    if (String(type ?? '').toLowerCase() === 'nudge_pending' && !record) {
+      const recipientId = payload.recipientId ? String(payload.recipientId) : undefined;
+      const requestId = payload.requestId ? String(payload.requestId) : '';
+      const jobDate = String(payload.jobDate || 'Por confirmar');
+      const jobTime = String(payload.jobTime || 'Ver en la aplicación');
+      const shortDate = getShortDateLabel(jobDate);
+
+      const [nannyLookup, nannyProfileRes] = await Promise.all([
+        getUserEmail(recipientId),
+        supabase && recipientId
+          ? supabase
+              .from('babysitter_profiles')
+              .select('first_name')
+              .eq('id', recipientId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      const nannyFirst = getFirstName(nannyProfileRes?.data?.first_name);
+      const ctaUrl = requestId
+        ? `${APP_BASE_URL}/babysitter?requestId=${encodeURIComponent(requestId)}`
+        : `${APP_BASE_URL}/babysitter`;
+
+      const detailsHtml = `
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Fecha del turno:</strong> ${escapeHtml(jobDate)}</p>
+        <p style="margin: 0; color: #231F28; font-size: 14px;"><strong>Horario:</strong> ${escapeHtml(jobTime)}</p>
+      `;
+
+      const html = buildEmailTemplate(
+        'Recordatorio de Solicitud',
+        nannyFirst
+          ? `¡Hola ${escapeHtml(nannyFirst)}, una familia espera tu respuesta!`
+          : '¡Una familia espera tu respuesta!',
+        'Tienes una solicitud de cuidado pendiente en MiBabysitter.cl. Entra a tu panel para aceptarla o rechazarla y así ayudar a la familia a coordinar a tiempo:',
+        detailsHtml,
+        'Responder Solicitud en mi Panel',
+        ctaUrl,
+        'peach',
+      );
+
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${RESEND_API_KEY}`,
+        },
+        body: JSON.stringify({
+          from: 'MiBabysitter.cl <notificaciones@mibabysitter.cl>',
+          to: nannyLookup.email,
+          subject: shortDate
+            ? `Recordatorio: solicitud pendiente — ${shortDate}`
+            : 'Recordatorio: tienes una solicitud pendiente en MiBabysitter.cl',
+          html,
+        }),
+      });
+
+      const data = await res.json();
+      return new Response(
+        JSON.stringify({
+          ok: res.ok,
+          matchedCase: 'admin_nudge_pending',
+          to: nannyLookup.email,
+          usedFallback: nannyLookup.usedFallback,
+          resendId: data?.id ?? null,
+          error: res.ok ? null : data?.message || JSON.stringify(data),
+          lookupErrors,
+        }),
+        {
+          status: res.ok ? 200 : 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
+    }
+
+    if (!record) {
+      return new Response(
+        JSON.stringify({ ok: true, message: 'No record found' }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
+    }
+
     const loadContextInfo = async () => {
       let parentFullName = '';
       let nannyFullName = '';
@@ -206,42 +437,48 @@ serve(async (req) => {
       }
 
       try {
-        const [parentProfileRes, parentMasterRes, nannyProfileRes, nannyMasterRes] =
-          await Promise.all([
-            record.parent_id
-              ? supabase
-                  .from('parent_profiles')
-                  .select('commune')
-                  .eq('id', record.parent_id)
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-            record.parent_id
-              ? supabase
-                  .from('profiles')
-                  .select('full_name')
-                  .eq('id', record.parent_id)
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-            record.babysitter_id
-              ? supabase
-                  .from('babysitter_profiles')
-                  .select('first_name, last_name')
-                  .eq('id', record.babysitter_id)
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-            record.babysitter_id
-              ? supabase
-                  .from('profiles')
-                  .select('full_name')
-                  .eq('id', record.babysitter_id)
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-          ]);
+        const [
+          parentProfileRes,
+          parentMasterRes,
+          nannyProfileRes,
+          nannyMasterRes,
+        ] = await Promise.all([
+          record.parent_id
+            ? supabase
+                .from('parent_profiles')
+                .select('commune')
+                .eq('id', record.parent_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          record.parent_id
+            ? supabase
+                .from('profiles')
+                .select('full_name')
+                .eq('id', record.parent_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          record.babysitter_id
+            ? supabase
+                .from('babysitter_profiles')
+                .select('first_name, last_name')
+                .eq('id', record.babysitter_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          record.babysitter_id
+            ? supabase
+                .from('profiles')
+                .select('full_name')
+                .eq('id', record.babysitter_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+        ]);
 
         commune = String(parentProfileRes?.data?.commune ?? '').trim();
         parentFullName = String(parentMasterRes?.data?.full_name ?? '').trim();
 
-        const nannyFirst = String(nannyProfileRes?.data?.first_name ?? '').trim();
+        const nannyFirst = String(
+          nannyProfileRes?.data?.first_name ?? '',
+        ).trim();
         const nannyLast = String(nannyProfileRes?.data?.last_name ?? '').trim();
         nannyFullName =
           [nannyFirst, nannyLast].filter(Boolean).join(' ') ||
@@ -257,8 +494,12 @@ serve(async (req) => {
 
     const status = String(record.status ?? '').trim().toLowerCase();
     const oldStatus = String(old_record?.status ?? '').trim().toLowerCase();
-    const paymentStatus = String(record.payment_status ?? '').trim().toLowerCase();
-    const oldPaymentStatus = String(old_record?.payment_status ?? '').trim().toLowerCase();
+    const paymentStatus = String(record.payment_status ?? '')
+      .trim()
+      .toLowerCase();
+    const oldPaymentStatus = String(old_record?.payment_status ?? '')
+      .trim()
+      .toLowerCase();
 
     const isInsert =
       String(type ?? '').toUpperCase() === 'INSERT' ||
@@ -269,20 +510,14 @@ serve(async (req) => {
     const horario = String(record.job_time || 'Ver en la aplicación');
     const shortDate = getShortDateLabel(record.job_date);
 
-    const montoTotal = record.total_amount
-      ? `$${Number(record.total_amount).toLocaleString('es-CL')} CLP`
-      : 'Ver en la app';
-    const gananciaNanny = record.babysitter_payout
-      ? `$${Number(record.babysitter_payout).toLocaleString('es-CL')} CLP`
-      : record.total_amount
-        ? `$${Math.round(Number(record.total_amount) * 0.7).toLocaleString('es-CL')} CLP`
-        : 'Ver en la app';
+    const { montoTotal, gananciaNanny, payoutLabel } =
+      resolveFinancialSummary(record);
 
     let matchedCase: string | null = null;
     const emailsToSend: EmailJob[] = [];
 
     // =========================================================================
-    // Caso 1: Nueva Solicitud (INSERT o reactivación desde dismissed/otro estado -> pending)
+    // Caso 1: Nueva Solicitud (INSERT o reactivación desde dismissed/otro -> pending)
     // =========================================================================
     if (status === 'pending' && (isInsert || oldStatus !== 'pending')) {
       matchedCase = 'case_1_new_request';
@@ -302,12 +537,12 @@ serve(async (req) => {
       const ctaUrl = `${APP_BASE_URL}/babysitter?requestId=${record.id}`;
 
       const detailsHtml = `
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>👨‍👩‍👧 Familia:</strong> ${familyDisplay}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha:</strong> ${escapeHtml(fecha)}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${escapeHtml(horario)}</p>
-        <p style="margin: 0 0 12px 0; color: #2D3748; font-size: 14px;"><strong>📍 Comuna / Sector:</strong> ${sector}</p>
-        <p style="margin: 0; color: #1A202C; font-size: 16px; border-top: 1px solid #EDF2F7; padding-top: 10px;">
-          <strong>💰 Tu ganancia líquida (70%):</strong> <span style="color: #2F855A; font-weight: bold;">${escapeHtml(gananciaNanny)}</span>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Familia:</strong> ${familyDisplay}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Fecha:</strong> ${escapeHtml(fecha)}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Horario:</strong> ${escapeHtml(horario)}</p>
+        <p style="margin: 0 0 12px 0; color: #231F28; font-size: 14px;"><strong>Comuna / Sector:</strong> ${sector}</p>
+        <p style="margin: 0; color: #231F28; font-size: 15.5px; border-top: 1px solid #EAE4DF; padding-top: 10px; font-variant-numeric: tabular-nums;">
+          <strong>Tu ganancia líquida (${escapeHtml(payoutLabel)}):</strong> <span style="color: #2F6356; font-weight: 700;">${escapeHtml(gananciaNanny)}</span>
         </p>
       `;
 
@@ -316,8 +551,8 @@ serve(async (req) => {
         to: nannyLookup.email,
         usedFallback: nannyLookup.usedFallback,
         subject: shortDate
-          ? `🔔 Nueva Solicitud de Cuidado — ${shortDate}`
-          : '🔔 Nueva Solicitud de Cuidado',
+          ? `Nueva solicitud de cuidado — ${shortDate}`
+          : 'Nueva solicitud de cuidado en MiBabysitter.cl',
         html: buildEmailTemplate(
           'Nueva Solicitud',
           nannyFirst
@@ -327,12 +562,13 @@ serve(async (req) => {
           detailsHtml,
           'Ver y Aceptar Solicitud',
           ctaUrl,
+          'peach',
         ),
       });
     }
 
     // =========================================================================
-    // Caso 2: Solicitud Aceptada pendiente de pago (Niñera -> Padre)
+    // Caso 2: Solicitud Aceptada pendiente de pago (Niñera -> Familia)
     // =========================================================================
     else if (
       !isInsert &&
@@ -353,11 +589,11 @@ serve(async (req) => {
       const ctaUrl = `${APP_BASE_URL}/parent?requestId=${record.id}`;
 
       const detailsHtml = `
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>👩‍🍼 Niñera confirmada:</strong> ${nannyDisplay}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha confirmada:</strong> ${escapeHtml(fecha)}</p>
-        <p style="margin: 0 0 12px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${escapeHtml(horario)}</p>
-        <p style="margin: 0; color: #1A202C; font-size: 16px; border-top: 1px solid #EDF2F7; padding-top: 10px;">
-          <strong>💳 Total a pagar para reservar:</strong> <span style="color: #3182CE; font-weight: bold;">${escapeHtml(montoTotal)}</span>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Niñera confirmada:</strong> ${nannyDisplay}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Fecha confirmada:</strong> ${escapeHtml(fecha)}</p>
+        <p style="margin: 0 0 12px 0; color: #231F28; font-size: 14px;"><strong>Horario:</strong> ${escapeHtml(horario)}</p>
+        <p style="margin: 0; color: #231F28; font-size: 15.5px; border-top: 1px solid #EAE4DF; padding-top: 10px; font-variant-numeric: tabular-nums;">
+          <strong>Total con Pago Protegido:</strong> <span style="color: #333C6B; font-weight: 700;">${escapeHtml(montoTotal)}</span>
         </p>
       `;
 
@@ -366,17 +602,18 @@ serve(async (req) => {
         to: parentLookup.email,
         usedFallback: parentLookup.usedFallback,
         subject: shortDate
-          ? `💳 ¡Tu solicitud fue aceptada! — ${shortDate}`
-          : '💳 ¡Tu solicitud fue aceptada!',
+          ? `Tu solicitud fue aceptada — ${shortDate}`
+          : 'Tu solicitud fue aceptada en MiBabysitter.cl',
         html: buildEmailTemplate(
           'Niñera Confirmada',
           parentFirst
             ? `¡${escapeHtml(parentFirst)}, tu solicitud fue aceptada!`
             : '¡Tu solicitud fue aceptada!',
-          `${nannyDisplay} confirmó su disponibilidad para tu turno. Entra a la aplicación y realiza el pago en custodia para asegurar la reserva y desbloquear los datos de contacto:`,
+          `${nannyDisplay} confirmó su disponibilidad para tu turno. Entra a la aplicación y completa tu Pago Protegido para asegurar la reserva y desbloquear la foto verificada y los datos de contacto:`,
           detailsHtml,
-          'Ir a Pagar y Confirmar Reserva',
+          'Completar Pago Protegido',
           ctaUrl,
+          'indigo',
         ),
       });
     }
@@ -405,7 +642,7 @@ serve(async (req) => {
         `Niñera MiBabysitter: ${nannyDisplay}`,
         record.job_date,
         record.job_time,
-        `Reserva confirmada en MiBabysitter.cl\nNiñera: ${nannyDisplay}\nMonto protegido en custodia: ${montoTotal}\nVer turno: ${parentCtaUrl}`,
+        `Reserva confirmada en MiBabysitter.cl\nNiñera: ${nannyDisplay}\nPago Protegido: ${montoTotal}\nVer turno: ${parentCtaUrl}`,
         ctx.commune || undefined,
       );
 
@@ -413,25 +650,25 @@ serve(async (req) => {
         `Turno MiBabysitter: Familia de ${parentFirst || parentDisplay}`,
         record.job_date,
         record.job_time,
-        `Turno confirmado en MiBabysitter.cl\nFamilia: ${parentDisplay}\nComuna: ${communeDisplay}\nGanancia líquida: ${gananciaNanny}\nVer dirección exacta y mapa: ${nannyCtaUrl}`,
+        `Turno confirmado en MiBabysitter.cl\nFamilia: ${parentDisplay}\nComuna: ${communeDisplay}\nGanancia líquida (${payoutLabel}): ${gananciaNanny}\nVer dirección exacta y mapa: ${nannyCtaUrl}`,
         ctx.commune || undefined,
       );
 
       const renderCalendarLink = (url: string | null) =>
         url
-          ? `<a href="${url}" style="color: #3182CE; font-size: 13px; font-weight: 600; text-decoration: none;">📅 Agregar a Google Calendar</a>`
+          ? `<a href="${url}" style="color: #333C6B; font-size: 13px; font-weight: 700; text-decoration: underline;">Agregar a Google Calendar</a>`
           : undefined;
 
       // 3A. Correo para la Familia
       const parentDetailsHtml = `
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>👩‍🍼 Niñera confirmada:</strong> ${escapeHtml(nannyDisplay)}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha:</strong> ${escapeHtml(fecha)}</p>
-        <p style="margin: 0 0 12px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${escapeHtml(horario)}</p>
-        <p style="margin: 0 0 12px 0; color: #1A202C; font-size: 16px; border-top: 1px solid #EDF2F7; padding-top: 10px;">
-          <strong>🔒 Total protegido en custodia:</strong> <span style="color: #3182CE; font-weight: bold;">${escapeHtml(montoTotal)}</span>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Niñera verificada:</strong> ${escapeHtml(nannyDisplay)}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Fecha:</strong> ${escapeHtml(fecha)}</p>
+        <p style="margin: 0 0 12px 0; color: #231F28; font-size: 14px;"><strong>Horario:</strong> ${escapeHtml(horario)}</p>
+        <p style="margin: 0 0 12px 0; color: #231F28; font-size: 15.5px; border-top: 1px solid #EAE4DF; padding-top: 10px; font-variant-numeric: tabular-nums;">
+          <strong>Pago Protegido:</strong> <span style="color: #333C6B; font-weight: 700;">${escapeHtml(montoTotal)}</span>
         </p>
-        <div style="background-color: #EBF8FF; border-radius: 8px; padding: 10px 12px; color: #2B6CB0; font-size: 12px; line-height: 1.45;">
-          🛡️ Tu pago queda resguardado en custodia (Escrow) y solo se libera a la niñera cuando confirmas que el servicio finalizó con éxito.
+        <div style="background-color: #EEF6F4; border: 1px solid #C8E2DC; border-radius: 10px; padding: 10px 12px; color: #2F6356; font-size: 12.5px; line-height: 1.5;">
+          <strong>Pago Protegido activo:</strong> Tu pago queda resguardado por MiBabysitter hasta el término del turno y solo se libera a la niñera una vez finalizado el servicio. Ya puedes ver su foto verificada y coordinar por chat o WhatsApp.
         </div>
       `;
 
@@ -439,31 +676,32 @@ serve(async (req) => {
         role: 'parent',
         to: parentLookup.email,
         usedFallback: parentLookup.usedFallback,
-        subject: `✅ Reserva confirmada${nannyFirst ? ` con ${nannyFirst}` : ''}${shortDate ? ` — ${shortDate}` : ''}`,
+        subject: `Reserva confirmada${nannyFirst ? ` con ${nannyFirst}` : ''}${shortDate ? ` — ${shortDate}` : ''}`,
         html: buildEmailTemplate(
-          'Reserva Confirmada',
+          'Reserva Confirmada · Pago Protegido',
           parentFirst
             ? `¡${escapeHtml(parentFirst)}, tu turno está confirmado!`
             : '¡Tu reserva está confirmada!',
-          `<strong>${escapeHtml(nannyDisplay)}</strong> confirmó el servicio y tu reserva ya cuenta con pago protegido en custodia. Ya puedes coordinar los últimos detalles por el chat o WhatsApp desde tu panel:`,
+          `<strong>${escapeHtml(nannyDisplay)}</strong> confirmó el servicio y tu reserva ya cuenta con <strong>Pago Protegido</strong>. Ya puedes coordinar los últimos detalles por el chat o WhatsApp desde tu panel:`,
           parentDetailsHtml,
           'Ver mi Reserva y Chat',
           parentCtaUrl,
+          'sage',
           renderCalendarLink(parentCalendarUrl),
         ),
       });
 
       // 3B. Correo para la Niñera (sin exponer dirección exacta en texto plano)
       const nannyDetailsHtml = `
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>👨‍👩‍👧 Familia:</strong> ${escapeHtml(parentDisplay)}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha:</strong> ${escapeHtml(fecha)}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${escapeHtml(horario)}</p>
-        <p style="margin: 0 0 12px 0; color: #2D3748; font-size: 14px;"><strong>📍 Comuna:</strong> ${escapeHtml(communeDisplay)}</p>
-        <p style="margin: 0 0 12px 0; color: #1A202C; font-size: 16px; border-top: 1px solid #EDF2F7; padding-top: 10px;">
-          <strong>💰 Tu ganancia líquida (70%):</strong> <span style="color: #2F855A; font-weight: bold;">${escapeHtml(gananciaNanny)}</span>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Familia:</strong> ${escapeHtml(parentDisplay)}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Fecha:</strong> ${escapeHtml(fecha)}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Horario:</strong> ${escapeHtml(horario)}</p>
+        <p style="margin: 0 0 12px 0; color: #231F28; font-size: 14px;"><strong>Comuna:</strong> ${escapeHtml(communeDisplay)}</p>
+        <p style="margin: 0 0 12px 0; color: #231F28; font-size: 15.5px; border-top: 1px solid #EAE4DF; padding-top: 10px; font-variant-numeric: tabular-nums;">
+          <strong>Tu ganancia líquida (${escapeHtml(payoutLabel)}):</strong> <span style="color: #2F6356; font-weight: 700;">${escapeHtml(gananciaNanny)}</span>
         </p>
-        <div style="background-color: #F0FFF4; border: 1px solid #C6F6D5; border-radius: 8px; padding: 10px 12px; color: #22543D; font-size: 12px; line-height: 1.45;">
-          🔓 <strong>Datos desbloqueados en tu panel:</strong> ya puedes revisar la dirección exacta, abrir tu ruta en Google Maps / Waze y escribir por WhatsApp o chat directo a la familia.
+        <div style="background-color: #EEF6F4; border: 1px solid #C8E2DC; border-radius: 10px; padding: 10px 12px; color: #2F6356; font-size: 12.5px; line-height: 1.5;">
+          <strong>Pago Asegurado y datos desbloqueados:</strong> Tu ganancia se transferirá en 24–48h hábiles tras finalizar el turno. Ya puedes revisar la dirección exacta, abrir tu ruta en Google Maps / Waze y escribir por WhatsApp o chat a la familia.
         </div>
       `;
 
@@ -471,16 +709,17 @@ serve(async (req) => {
         role: 'babysitter',
         to: nannyLookup.email,
         usedFallback: nannyLookup.usedFallback,
-        subject: `✅ Turno confirmado${parentFirst ? ` (${parentFirst})` : ''}${shortDate ? ` — ${shortDate}` : ''}`,
+        subject: `Turno confirmado${parentFirst ? ` (${parentFirst})` : ''}${shortDate ? ` — ${shortDate}` : ''}`,
         html: buildEmailTemplate(
-          'Turno Confirmado',
+          'Turno Confirmado · Pago Asegurado',
           nannyFirst
             ? `¡${escapeHtml(nannyFirst)}, todo listo para tu turno!`
             : '¡Todo listo para tu turno!',
-          `Tu turno con <strong>${escapeHtml(parentDisplay)}</strong> quedó confirmado con pago protegido en custodia. Ingresa a tu panel para ver la dirección exacta y coordinar tu llegada:`,
+          `Tu turno con <strong>${escapeHtml(parentDisplay)}</strong> quedó confirmado con <strong>Pago Asegurado</strong>. Ingresa a tu panel para ver la dirección exacta y coordinar tu llegada:`,
           nannyDetailsHtml,
           'Ver Dirección, Mapa y Chat',
           nannyCtaUrl,
+          'sage',
           renderCalendarLink(nannyCalendarUrl),
         ),
       });
@@ -491,11 +730,13 @@ serve(async (req) => {
     // =========================================================================
     else if (
       (status === 'rejected' && oldStatus !== 'rejected') ||
-      (status === 'dismissed' && (oldStatus === 'pending' || oldStatus === 'accepted')) ||
+      (status === 'dismissed' &&
+        (oldStatus === 'pending' || oldStatus === 'accepted')) ||
       (paymentStatus === 'refunded' && oldPaymentStatus !== 'refunded')
     ) {
       matchedCase = 'case_4_cancelled_or_rejected';
-      const isParentCancelPending = status === 'dismissed' && oldStatus === 'pending';
+      const isParentCancelPending =
+        status === 'dismissed' && oldStatus === 'pending';
 
       const [parentLookup, nannyLookup, ctx] = await Promise.all([
         isParentCancelPending
@@ -516,9 +757,9 @@ serve(async (req) => {
             : 'No confirmado / Cancelado';
 
       const detailsHtml = `
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>📅 Fecha del turno:</strong> ${escapeHtml(fecha)}</p>
-        <p style="margin: 0 0 10px 0; color: #2D3748; font-size: 14px;"><strong>⏰ Horario:</strong> ${escapeHtml(horario)}</p>
-        <p style="margin: 0; color: #2D3748; font-size: 14px;"><strong>📌 Estado actual:</strong> ${statusLabel}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Fecha del turno:</strong> ${escapeHtml(fecha)}</p>
+        <p style="margin: 0 0 8px 0; color: #231F28; font-size: 14px;"><strong>Horario:</strong> ${escapeHtml(horario)}</p>
+        <p style="margin: 0; color: #231F28; font-size: 14px;"><strong>Estado actual:</strong> ${statusLabel}</p>
       `;
 
       emailsToSend.push({
@@ -526,8 +767,8 @@ serve(async (req) => {
         to: nannyLookup.email,
         usedFallback: nannyLookup.usedFallback,
         subject: isParentCancelPending
-          ? 'ℹ️ Una familia canceló su solicitud'
-          : 'ℹ️ Actualización de tu solicitud de turno',
+          ? 'Una familia canceló su solicitud'
+          : 'Actualización de tu solicitud de turno',
         html: buildEmailTemplate(
           'Actualización de Turno',
           isParentCancelPending
@@ -537,6 +778,7 @@ serve(async (req) => {
           detailsHtml,
           'Ir a mi Panel de Niñera',
           `${APP_BASE_URL}/babysitter?requestId=${record.id}`,
+          'neutral',
         ),
       });
 
@@ -545,14 +787,15 @@ serve(async (req) => {
           role: 'parent',
           to: parentLookup.email,
           usedFallback: parentLookup.usedFallback,
-          subject: 'ℹ️ Actualización de tu solicitud de niñera',
+          subject: 'Actualización de tu solicitud en MiBabysitter.cl',
           html: buildEmailTemplate(
             'Actualización de Turno',
             `${parentFirst ? `${escapeHtml(parentFirst)}, tu` : 'Tu'} solicitud fue actualizada`,
-            'El estado de esta solicitud cambió en la plataforma. Puedes revisar el detalle o buscar otra niñera disponible desde tu panel:',
+            'El estado de esta solicitud cambió en la plataforma. Puedes revisar el detalle o buscar otra niñera verificada disponible desde tu panel:',
             detailsHtml,
-            'Ir a mi Panel de Padres',
+            'Ir a mi Panel de Familias',
             `${APP_BASE_URL}/parent?requestId=${record.id}`,
+            'neutral',
           ),
         });
       }
@@ -572,7 +815,10 @@ serve(async (req) => {
             oldPaymentStatus,
           },
         }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
+        {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
       );
     }
 
@@ -643,14 +889,14 @@ serve(async (req) => {
       }),
       {
         status: allOk ? 200 : 500,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       },
     );
   } catch (error) {
     const err = error as Error;
-    return new Response(
-      JSON.stringify({ ok: false, error: err.message }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } },
-    );
+    return new Response(JSON.stringify({ ok: false, error: err.message }), {
+      status: 400,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
   }
 });
