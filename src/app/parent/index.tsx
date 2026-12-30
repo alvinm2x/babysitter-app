@@ -121,6 +121,15 @@ const PARENT_COMMUNES = [
   "Otra",
 ];
 
+interface SitterReviewItem {
+  id: string;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+  author_label?: string | null;
+  commune?: string | null;
+}
+
 const normalizeText = (text: string) =>
   text
     .toLowerCase()
@@ -230,6 +239,18 @@ const formatMsgTime = (iso?: string) => {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
+    });
+  } catch {
+    return "";
+  }
+};
+
+const formatReviewDate = (iso?: string | null) => {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleDateString("es-CL", {
+      month: "short",
+      year: "numeric",
     });
   } catch {
     return "";
@@ -354,6 +375,16 @@ export default function ParentHomeScreen() {
     useState<boolean>(false);
   const [expandedBreakdownIds, setExpandedBreakdownIds] = useState<{
     [key: string]: boolean;
+  }>({});
+
+  // RESEÑAS ESCRITAS VISIBLES EN EL PERFIL DE LA NIÑERA (#38)
+  const [sitterReviews, setSitterReviews] = useState<SitterReviewItem[]>([]);
+  const [loadingSitterReviews, setLoadingSitterReviews] =
+    useState<boolean>(false);
+  const [showAllSitterReviews, setShowAllSitterReviews] =
+    useState<boolean>(false);
+  const [reviewedRequestIds, setReviewedRequestIds] = useState<{
+    [reqId: string]: boolean;
   }>({});
 
   const [reviewingSitter, setReviewingSitter] = useState<any | null>(null);
@@ -555,6 +586,47 @@ export default function ParentHomeScreen() {
       }
     } catch (err) {
       console.error("Error cargando conteo de turnos completados:", err);
+    }
+  };
+
+  const loadSitterReviews = async (sitterId: string) => {
+    setLoadingSitterReviews(true);
+    setSitterReviews([]);
+    setShowAllSitterReviews(false);
+    try {
+      const { data, error } = await supabase.rpc("get_babysitter_reviews", {
+        p_babysitter_id: sitterId,
+        p_limit: 10,
+      });
+
+      if (!error && Array.isArray(data)) {
+        setSitterReviews(data as SitterReviewItem[]);
+        return;
+      }
+
+      const { data: fallbackData, error: fallbackErr } = await supabase
+        .from("reviews")
+        .select("id, rating, comment, created_at")
+        .eq("babysitter_id", sitterId)
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      if (!fallbackErr && Array.isArray(fallbackData)) {
+        setSitterReviews(
+          fallbackData.map((r: any) => ({
+            id: String(r.id),
+            rating: Number(r.rating) || 5,
+            comment: r.comment || null,
+            created_at: r.created_at,
+            author_label: "Familia verificada",
+            commune: null,
+          })),
+        );
+      }
+    } catch (err) {
+      console.error("Error cargando reseñas de niñera:", err);
+    } finally {
+      setLoadingSitterReviews(false);
     }
   };
 
@@ -1397,6 +1469,7 @@ export default function ParentHomeScreen() {
       if (error) throw error;
       if (!reqs || reqs.length === 0) {
         setHistoryRequests([]);
+        setReviewedRequestIds({});
         setLoadingHistory(false);
         return;
       }
@@ -1417,6 +1490,33 @@ export default function ParentHomeScreen() {
           });
       }
 
+      // Detectar qué turnos completados ya tienen reseña publicada (#38)
+      try {
+        const completedIds = reqs
+          .filter((r) => r.status === "completed")
+          .map((r) => r.id);
+        if (completedIds.length > 0) {
+          const { data: myRevs, error: myRevsErr } = await supabase
+            .from("reviews")
+            .select("request_id")
+            .eq("parent_id", user.id)
+            .in("request_id", completedIds);
+          if (!myRevsErr && Array.isArray(myRevs)) {
+            const nextReviewed: { [reqId: string]: boolean } = {};
+            myRevs.forEach((row: any) => {
+              if (row?.request_id) {
+                nextReviewed[String(row.request_id)] = true;
+              }
+            });
+            setReviewedRequestIds(nextReviewed);
+          }
+        } else {
+          setReviewedRequestIds({});
+        }
+      } catch {
+        // Silencioso si request_id no estuviera disponible
+      }
+
       const combined = reqs.map((r) => ({
         ...r,
         babysitter_profiles: sittersMap[r.babysitter_id] || {},
@@ -1433,6 +1533,11 @@ export default function ParentHomeScreen() {
     setSelectedSitter(sitter);
     setShowModalPriceBreakdown(false);
     setAcceptedTermsInModal(false);
+    if (sitter?.id) {
+      loadSitterReviews(String(sitter.id));
+    } else {
+      setSitterReviews([]);
+    }
     fetchAppPaymentSettings().then((settings) => {
       setAppPaymentMode(settings.paymentMode);
       setActiveCommissionRate(
@@ -1885,15 +1990,49 @@ export default function ParentHomeScreen() {
 
       const sitterIdToReview =
         reviewingSitter.babysitter_id || reviewingSitter.id;
-      const { error: revError } = await supabase.from("reviews").insert([
-        {
-          babysitter_id: sitterIdToReview,
-          parent_id: user.id,
-          rating: reviewRating,
-          comment: reviewComment,
-        },
-      ]);
-      if (revError) throw revError;
+      const relatedRequestId = reviewingSitter.babysitter_id
+        ? reviewingSitter.id
+        : null;
+      const cleanComment = reviewComment.trim();
+
+      const reviewPayload: any = {
+        babysitter_id: sitterIdToReview,
+        parent_id: user.id,
+        rating: reviewRating,
+        comment: cleanComment,
+      };
+      if (relatedRequestId) {
+        reviewPayload.request_id = relatedRequestId;
+      }
+
+      let { error: revError } = await supabase
+        .from("reviews")
+        .insert([reviewPayload]);
+
+      if (
+        revError &&
+        relatedRequestId &&
+        String(revError.message || "")
+          .toLowerCase()
+          .includes("request_id")
+      ) {
+        delete reviewPayload.request_id;
+        const retry = await supabase.from("reviews").insert([reviewPayload]);
+        revError = retry.error;
+      }
+
+      if (revError) {
+        if (revError.code === "23505") {
+          showAlert(
+            "Turno ya calificado",
+            "Ya publicaste una reseña para este servicio.",
+          );
+          setReviewingSitter(null);
+          loadHistoryRequests();
+          return;
+        }
+        throw revError;
+      }
 
       const { data: allReviews, error: fetchErr } = await supabase
         .from("reviews")
@@ -1910,6 +2049,13 @@ export default function ParentHomeScreen() {
         .update({ rating: newAverage, reviews_count: totalReviews })
         .eq("id", sitterIdToReview);
       if (updateErr) throw updateErr;
+
+      if (relatedRequestId) {
+        setReviewedRequestIds((prev) => ({
+          ...prev,
+          [String(relatedRequestId)]: true,
+        }));
+      }
 
       showAlert("¡Gracias!", "Tu reseña ha sido publicada con éxito.");
       setReviewingSitter(null);
@@ -3357,6 +3503,9 @@ export default function ParentHomeScreen() {
                   const sitter = item.babysitter_profiles || {};
                   const isCompleted = item.status === "completed";
                   const isRejected = item.status === "rejected";
+                  const alreadyReviewed = Boolean(
+                    reviewedRequestIds[String(item.id)],
+                  );
 
                   const histHours = getHoursFromTimeRange(item.job_time);
                   const histHoursLabel = formatDurationLabel(histHours);
@@ -3611,27 +3760,43 @@ export default function ParentHomeScreen() {
                         {new Date(item.created_at).toLocaleDateString("es-CL")}
                       </Text>
 
-                      {isCompleted && (
-                        <TouchableOpacity
-                          style={[
-                            BUTTON_STYLES.primary,
-                            { width: "100%", marginTop: 4 },
-                          ]}
-                          onPress={() => setReviewingSitter(item)}
-                          activeOpacity={0.85}
-                        >
-                          <View style={styles.btnContentRow}>
-                            <Star
-                              size={16}
-                              color={COLORS.textInverse}
-                              strokeWidth={2}
+                      {isCompleted &&
+                        (alreadyReviewed ? (
+                          <View style={styles.reviewedDonePill}>
+                            <CheckCircle2
+                              size={15}
+                              color={COLORS.statusSuccess}
+                              strokeWidth={2.2}
                             />
-                            <Text style={BUTTON_STYLES.primaryText}>
-                              Calificar niñera
+                            <Text style={styles.reviewedDonePillText}>
+                              Reseña publicada · ¡Gracias!
                             </Text>
                           </View>
-                        </TouchableOpacity>
-                      )}
+                        ) : (
+                          <TouchableOpacity
+                            style={[
+                              BUTTON_STYLES.primary,
+                              { width: "100%", marginTop: 4 },
+                            ]}
+                            onPress={() => {
+                              setReviewRating(5);
+                              setReviewComment("");
+                              setReviewingSitter(item);
+                            }}
+                            activeOpacity={0.85}
+                          >
+                            <View style={styles.btnContentRow}>
+                              <Star
+                                size={16}
+                                color={COLORS.textInverse}
+                                strokeWidth={2}
+                              />
+                              <Text style={BUTTON_STYLES.primaryText}>
+                                Calificar niñera
+                              </Text>
+                            </View>
+                          </TouchableOpacity>
+                        ))}
                     </View>
                   );
                 })}
@@ -4079,7 +4244,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE (#30 FASE 2 + #36 + #17 + #40) */}
+      {/* MODAL DE PERFIL Y RESERVA CON CONFIANZA VERIFICABLE Y RESEÑAS (#30 + #36 + #38 + #17 + #40) */}
       {selectedSitter && (
         <Modal
           visible={!!selectedSitter}
@@ -4228,6 +4393,126 @@ export default function ParentHomeScreen() {
                     <Text style={styles.modalEmptySkills}>
                       Sin habilidades registradas.
                     </Text>
+                  )}
+                </View>
+
+                {/* RESEÑAS ESCRITAS DE FAMILIAS (#38) */}
+                <View style={styles.modalSection}>
+                  <View style={styles.reviewsSectionHeaderRow}>
+                    <Text
+                      style={[
+                        styles.modalSectionTitle,
+                        {
+                          marginBottom: 0,
+                          borderBottomWidth: 0,
+                          paddingBottom: 0,
+                        },
+                      ]}
+                    >
+                      Reseñas de familias
+                    </Text>
+                    {sitterReviews.length > 0 && (
+                      <View style={styles.reviewsCountPill}>
+                        <Text style={styles.reviewsCountPillText}>
+                          {sitterReviews.length}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={styles.reviewsSectionDivider} />
+
+                  {loadingSitterReviews ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={COLORS.brandIndigo}
+                      style={{ marginVertical: 14 }}
+                    />
+                  ) : sitterReviews.length === 0 ? (
+                    <View style={styles.reviewsEmptyBox}>
+                      <Text style={styles.reviewsEmptyText}>
+                        Aún no tiene reseñas escritas. Las opiniones verificadas
+                        aparecen aquí después de cada turno completado.
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.reviewsListWrap}>
+                      {(showAllSitterReviews
+                        ? sitterReviews
+                        : sitterReviews.slice(0, 3)
+                      ).map((rev) => {
+                        const authorLabel =
+                          (rev.author_label || "").trim() ||
+                          "Familia verificada";
+                        const communeLabel = (rev.commune || "").trim();
+                        const dateLabel = formatReviewDate(rev.created_at);
+                        const commentText = (rev.comment || "").trim();
+
+                        return (
+                          <View key={rev.id} style={styles.reviewItemCard}>
+                            <View style={styles.reviewItemTopRow}>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={styles.reviewAuthorText}>
+                                  {authorLabel}
+                                  {communeLabel ? ` · ${communeLabel}` : ""}
+                                </Text>
+                                {Boolean(dateLabel) && (
+                                  <Text style={styles.reviewDateText}>
+                                    {dateLabel}
+                                  </Text>
+                                )}
+                              </View>
+                              <View style={styles.reviewStarsBadge}>
+                                <Star
+                                  size={12}
+                                  color={COLORS.statusWarn}
+                                  fill={COLORS.statusWarn}
+                                  strokeWidth={2}
+                                />
+                                <Text style={styles.reviewStarsBadgeText}>
+                                  {Number(rev.rating || 5).toFixed(1)}
+                                </Text>
+                              </View>
+                            </View>
+
+                            {commentText ? (
+                              <Text style={styles.reviewCommentText}>
+                                &ldquo;{commentText}&rdquo;
+                              </Text>
+                            ) : (
+                              <Text style={styles.reviewCommentMuted}>
+                                Calificación verificada sin comentario escrito.
+                              </Text>
+                            )}
+
+                            <View style={styles.reviewVerifiedFooter}>
+                              <CheckCircle2
+                                size={11}
+                                color={COLORS.statusSuccess}
+                                strokeWidth={2.2}
+                              />
+                              <Text style={styles.reviewVerifiedFooterText}>
+                                Turno completado en MiBabysitter
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })}
+
+                      {sitterReviews.length > 3 && (
+                        <TouchableOpacity
+                          style={styles.reviewsToggleMoreBtn}
+                          onPress={() =>
+                            setShowAllSitterReviews((prev) => !prev)
+                          }
+                        >
+                          <Text style={styles.reviewsToggleMoreText}>
+                            {showAllSitterReviews
+                              ? "Ver menos reseñas"
+                              : `Ver todas las reseñas (${sitterReviews.length})`}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   )}
                 </View>
 
@@ -4617,7 +4902,7 @@ export default function ParentHomeScreen() {
         </Modal>
       )}
 
-      {/* MODAL CALIFICACIÓN */}
+      {/* MODAL CALIFICACIÓN CON GUARDRAIL DE PRIVACIDAD (#38) */}
       {reviewingSitter && (
         <Modal
           visible={!!reviewingSitter}
@@ -4666,13 +4951,31 @@ export default function ParentHomeScreen() {
                     Comentario (Opcional)
                   </Text>
                   <TextInput
-                    style={[styles.input, styles.textArea]}
-                    placeholder="Ej: Muy atenta y puntual..."
+                    style={[
+                      styles.input,
+                      styles.textArea,
+                      { marginBottom: 10 },
+                    ]}
+                    placeholder="Ej: Muy atenta, puntual y cariñosa durante todo el turno..."
                     placeholderTextColor={COLORS.textMuted}
                     value={reviewComment}
                     onChangeText={setReviewComment}
                     multiline
+                    maxLength={500}
                   />
+                  <View style={styles.reviewPrivacyNotice}>
+                    <Lock
+                      size={13}
+                      color={COLORS.brandIndigo}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.reviewPrivacyNoticeText}>
+                      Tu comentario será visible para otras familias en el
+                      perfil de la niñera (solo mostraremos tu primer nombre y
+                      comuna). No incluyas direcciones, teléfonos ni nombres de
+                      tus hijos.
+                    </Text>
+                  </View>
                 </View>
               </ScrollView>
               <View style={styles.modalActions}>
@@ -5867,6 +6170,166 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginBottom: 10,
     marginTop: 4,
+  },
+  reviewedDonePill: {
+    width: "100%",
+    marginTop: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    backgroundColor: COLORS.brandSageSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandSageBorder,
+    borderRadius: RADII.md,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  reviewedDonePillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.statusSuccess,
+  },
+
+  // RESEÑAS EN MODAL DE PERFIL (#38)
+  reviewsSectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 6,
+  },
+  reviewsSectionDivider: {
+    height: 1,
+    backgroundColor: COLORS.bgSubtle,
+    marginBottom: 10,
+  },
+  reviewsCountPill: {
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
+  },
+  reviewsCountPillText: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 11.5,
+    color: COLORS.brandIndigo,
+  },
+  reviewsEmptyBox: {
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 12,
+  },
+  reviewsEmptyText: {
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    color: COLORS.textMuted,
+    lineHeight: 19,
+  },
+  reviewsListWrap: {
+    gap: 9,
+  },
+  reviewItemCard: {
+    backgroundColor: COLORS.bgCanvas,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADII.md,
+    padding: 12,
+    gap: 6,
+  },
+  reviewItemTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  reviewAuthorText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  reviewDateText: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+    marginTop: 1,
+  },
+  reviewStarsBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.statusWarnSoft,
+    borderWidth: 1,
+    borderColor: COLORS.statusWarnBorder,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+  },
+  reviewStarsBadgeText: {
+    fontFamily: FONTS.bold,
+    fontVariant: ["tabular-nums"],
+    fontSize: 12,
+    color: COLORS.statusWarn,
+  },
+  reviewCommentText: {
+    fontFamily: FONTS.regular,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
+  },
+  reviewCommentMuted: {
+    fontFamily: FONTS.regular,
+    fontSize: 12.5,
+    color: COLORS.textMuted,
+    fontStyle: "italic",
+  },
+  reviewVerifiedFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 2,
+  },
+  reviewVerifiedFooterText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 11,
+    color: COLORS.statusSuccess,
+  },
+  reviewsToggleMoreBtn: {
+    alignSelf: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    marginTop: 2,
+  },
+  reviewsToggleMoreText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.brandIndigo,
+  },
+  reviewPrivacyNotice: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 7,
+    backgroundColor: COLORS.brandIndigoSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandIndigoBorder,
+    borderRadius: RADII.md,
+    padding: 10,
+  },
+  reviewPrivacyNoticeText: {
+    flex: 1,
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
   },
 
   // EMPTY STATE
