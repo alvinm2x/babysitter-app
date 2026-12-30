@@ -20,6 +20,10 @@ import {
   RADII,
   SHADOWS,
 } from "@/theme/tokens";
+import {
+  consumeLandingSearchDraft,
+  LandingSearchDraft,
+} from "@/utils/authRouting";
 import { isAvatarUnlockedForJob } from "@/utils/avatarUtils";
 import { TERMS_VERSION } from "@/utils/chileBankUtils";
 import {
@@ -123,6 +127,66 @@ const normalizeText = (text: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 
+const resolveLandingZone = (commune?: string | null): string => {
+  const norm = normalizeText(String(commune || "").trim());
+  if (!norm) return "Todas";
+  if (norm === "santiago") return "Santiago Centro";
+  const matched = FILTER_ZONES.find(
+    (z) => z !== "Todas" && normalizeText(z) === norm,
+  );
+  return matched || "Todas";
+};
+
+const resolveLandingSchedulePreset = (
+  draft: LandingSearchDraft,
+): {
+  dateInfo: SelectedDateInfo;
+  startTime: string;
+  endTime: string;
+} => {
+  const hours = Math.min(12, Math.max(2, Math.round(draft.hours || 4)));
+  let startMins: number;
+
+  if (draft.moment === "day") {
+    startMins = hours >= 10 ? 9 * 60 : 10 * 60;
+  } else if (draft.moment === "overnight") {
+    startMins = 21 * 60;
+    if (startMins + hours * 60 <= 24 * 60) {
+      startMins = Math.min(23 * 60, 25 * 60 - hours * 60);
+    }
+    if (startMins + hours * 60 > 30 * 60) {
+      startMins = 30 * 60 - hours * 60;
+    }
+  } else {
+    startMins = hours >= 12 ? 18 * 60 : 19 * 60;
+  }
+
+  const startTime = minutesToHHMM(startMins);
+  const desiredEndMins = (startMins + hours * 60) % (24 * 60);
+  const desiredEndTime = minutesToHHMM(desiredEndMins);
+
+  const validEndOptions = getValidEndTimeOptions(startTime);
+  const matchedEnd = validEndOptions.find(
+    (opt) => opt.value === desiredEndTime,
+  );
+  const endTime =
+    matchedEnd?.value ||
+    (validEndOptions.length > 0 ? validEndOptions[0].value : desiredEndTime);
+
+  const now = new Date();
+  const currentMins = now.getHours() * 60 + now.getMinutes();
+  const targetDate = new Date(now);
+  if (startMins <= currentMins + 30) {
+    targetDate.setDate(targetDate.getDate() + 1);
+  }
+
+  return {
+    dateInfo: buildDateInfo(targetDate),
+    startTime,
+    endTime,
+  };
+};
+
 const detectCommuneFromAddress = (address?: string | null): string => {
   const norm = normalizeText(String(address || ""));
   if (!norm) return "";
@@ -195,6 +259,7 @@ export default function ParentHomeScreen() {
   const chatScrollRef = useRef<ScrollView | null>(null);
   const handledParamRequestIdRef = useRef<string | null>(null);
   const handledOpenChatIdRef = useRef<string | null>(null);
+  const appliedLandingDraftRef = useRef<boolean>(false);
 
   // Refs para Chat 2.0 (badges en vivo + typing broadcast)
   const currentUserIdRef = useRef<string | null>(null);
@@ -492,6 +557,27 @@ export default function ParentHomeScreen() {
       console.error("Error cargando conteo de turnos completados:", err);
     }
   };
+
+  // HANDOFF DE BÚSQUEDA DESDE LA PORTADA LANDING 2.0 (#43 FASE 2)
+  useEffect(() => {
+    if (appliedLandingDraftRef.current) return;
+    appliedLandingDraftRef.current = true;
+
+    const draft = consumeLandingSearchDraft();
+    if (!draft) return;
+
+    const nextZone = resolveLandingZone(draft.commune);
+    const preset = resolveLandingSchedulePreset(draft);
+
+    setSelectedZone(nextZone);
+    setSelectedGlobalDate(preset.dateInfo);
+    setSelectedGlobalStartTime(preset.startTime);
+    setSelectedGlobalEndTime(preset.endTime);
+
+    if (!paramRequestId && !paramOpenChat) {
+      setActiveTab("nannies");
+    }
+  }, []);
 
   useEffect(() => {
     const clockTimer = setInterval(() => {
