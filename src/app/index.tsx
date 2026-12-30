@@ -32,15 +32,21 @@ import {
   MessageCircle,
   Minus,
   Moon,
+  Pause,
+  Phone,
+  Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
+  Star,
   Sun,
   UserCheck,
 } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Image,
   Platform,
   Pressable,
@@ -107,6 +113,51 @@ const MOMENT_OPTIONS: {
 ];
 
 const QUICK_HOURS = [2, 4, 6, 8];
+
+const DEMO_STEP_DURATION_MS = 4500;
+
+interface DemoStepMeta {
+  stepNum: string;
+  shortLabel: string;
+  title: string;
+  description: string;
+  durationTag: string;
+}
+
+const DEMO_STEPS: DemoStepMeta[] = [
+  {
+    stepNum: "01",
+    shortLabel: "Cotiza",
+    title: "Eliges comuna y horario en segundos",
+    description:
+      "Indicas día, noche o trasnoche hasta las 06:00 y ves disponibilidad verificada y tarifa estimada antes de crear tu cuenta.",
+    durationTag: "Sin registro previo",
+  },
+  {
+    stepNum: "02",
+    shortLabel: "Verifica",
+    title: "Revisas controles manuales visibles",
+    description:
+      "Cada perfil muestra iniciales protegidas, experiencia y el detalle de Identidad e Inhabilidades (SRCEI) con mes y año de validación.",
+    durationTag: "Revisión 1 a 1",
+  },
+  {
+    stepNum: "03",
+    shortLabel: "Protege",
+    title: "Solo pagas cuando la niñera acepta",
+    description:
+      "Tu Pago Protegido queda recaudado y resguardado hasta el término del turno, sin cargos extra sobre la tarifa por hora publicada.",
+    durationTag: "Sin recargos",
+  },
+  {
+    stepNum: "04",
+    shortLabel: "Coordina",
+    title: "Se desbloquean foto verificada y WhatsApp",
+    description:
+      "Al confirmarse el pago se habilitan el enlace temporal de foto verificada, WhatsApp directo, chat en tiempo real y cierre protegido.",
+    durationTag: "Privacidad Escalonada",
+  },
+];
 
 interface PreviewCard {
   card_idx: number;
@@ -228,6 +279,13 @@ export default function LandingPage() {
     DEFAULT_COMMISSION_RATE,
   );
 
+  // Estados del walkthrough animado de 4 pasos (Fase 3 sin video)
+  const [demoStep, setDemoStep] = useState<number>(0);
+  const [demoPlaying, setDemoPlaying] = useState<boolean>(true);
+  const demoProgress = useRef(new Animated.Value(0)).current;
+  const demoScreenFade = useRef(new Animated.Value(1)).current;
+  const demoScreenSlide = useRef(new Animated.Value(0)).current;
+
   // Estados interactivos de secciones inferiores
   const [privacyUnlockedDemo, setPrivacyUnlockedDemo] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
@@ -346,6 +404,81 @@ export default function LandingPage() {
     };
   }, [checkingAuth]);
 
+  // -------------------------------------------------------------------------
+  // 3. Animación de transición y reproducción automática del walkthrough 4 pasos
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    if (checkingAuth) return;
+
+    demoScreenFade.setValue(0);
+    demoScreenSlide.setValue(10);
+
+    const useNative = Platform.OS !== "web";
+    const transitionAnim = Animated.parallel([
+      Animated.timing(demoScreenFade, {
+        toValue: 1,
+        duration: 280,
+        useNativeDriver: useNative,
+      }),
+      Animated.timing(demoScreenSlide, {
+        toValue: 0,
+        duration: 280,
+        useNativeDriver: useNative,
+      }),
+    ]);
+    transitionAnim.start();
+
+    return () => {
+      transitionAnim.stop();
+    };
+  }, [demoStep, checkingAuth, demoScreenFade, demoScreenSlide]);
+
+  useEffect(() => {
+    if (checkingAuth) return;
+
+    if (!demoPlaying) {
+      demoProgress.stopAnimation();
+      return;
+    }
+
+    demoProgress.setValue(0);
+    const progressAnim = Animated.timing(demoProgress, {
+      toValue: 1,
+      duration: DEMO_STEP_DURATION_MS,
+      useNativeDriver: false,
+    });
+
+    progressAnim.start(({ finished }) => {
+      if (finished) {
+        setDemoStep((prev) => (prev + 1) % DEMO_STEPS.length);
+      }
+    });
+
+    return () => {
+      progressAnim.stop();
+    };
+  }, [demoStep, demoPlaying, checkingAuth, demoProgress]);
+
+  const handleSelectDemoStep = (index: number) => {
+    setDemoStep(index);
+    if (!demoPlaying) {
+      demoProgress.setValue(1);
+    }
+  };
+
+  const handleToggleDemoPlay = () => {
+    setDemoPlaying((prev) => !prev);
+  };
+
+  const handleRestartDemo = () => {
+    setDemoStep(0);
+    setDemoPlaying(true);
+  };
+
+  const handleAdvanceDemoFromPhone = () => {
+    setDemoStep((prev) => (prev + 1) % DEMO_STEPS.length);
+  };
+
   const runLivePreview = useCallback(
     async (commune: string, moment: LandingMoment, hours: number) => {
       setPreviewLoading(true);
@@ -414,6 +547,10 @@ export default function LandingPage() {
     }
   };
 
+  const scrollToHeroCotizador = () => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
   const adjustHours = (delta: number) => {
     setSelectedHours((prev) => Math.min(12, Math.max(2, prev + delta)));
   };
@@ -434,6 +571,12 @@ export default function LandingPage() {
   const netBabysitterPct = Math.round((1 - commissionRate) * 1000) / 10;
   const formattedNetPct = netBabysitterPct.toString().replace(".", ",");
   const paymentTrustLabel = getPaymentTrustCopy(paymentMode);
+  const isPilotMode = paymentMode === "pilot_free";
+
+  const demoProgressWidth = demoProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+  });
 
   const previewHeadline = (() => {
     if (!previewData) return "";
@@ -457,6 +600,219 @@ export default function LandingPage() {
         : "niñeras verificadas activas";
     return `${previewData.santiago_count} ${noun} en Santiago Oriente`;
   })();
+
+  const renderPhoneStepContent = () => {
+    if (demoStep === 0) {
+      return (
+        <View style={styles.phoneScreenBody}>
+          <View style={styles.phoneStepPill}>
+            <MapPin size={12} color={PALETTE.indigo} />
+            <Text style={styles.phoneStepPillText}>
+              Paso 1 · Cotiza en vivo
+            </Text>
+          </View>
+
+          <View style={styles.phoneMockCard}>
+            <Text style={styles.phoneMockLabel}>COMUNA Y HORARIO</Text>
+            <View style={styles.phoneMockRowBetween}>
+              <Text style={styles.phoneMockStrong}>Las Condes</Text>
+              <View style={styles.phoneNightTag}>
+                <Moon size={11} color={PALETTE.indigo} />
+                <Text style={styles.phoneNightTagText}>Noche · 4h</Text>
+              </View>
+            </View>
+            <Text style={styles.phoneMockMuted}>
+              19:00 a 23:00 · También disponible trasnoche hasta 06:00
+            </Text>
+          </View>
+
+          <View style={styles.phoneSageCard}>
+            <View style={styles.phoneInlineRow}>
+              <CheckCircle2 size={14} color={PALETTE.sageDark} />
+              <Text style={styles.phoneSageTitle}>
+                Niñeras verificadas disponibles
+              </Text>
+            </View>
+            <View style={styles.phonePriceHighlightRow}>
+              <View>
+                <Text style={styles.phoneMockSmall}>Estimado 4 horas</Text>
+                <Text style={styles.phonePriceBig}>$40.000 CLP</Text>
+              </View>
+              <View style={styles.phoneZeroFeeTag}>
+                <Text style={styles.phoneZeroFeeText}>Sin cargos extra</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.phoneMiniCta}>
+            <Text style={styles.phoneMiniCtaText}>
+              Ver perfiles verificados
+            </Text>
+            <ArrowRight size={13} color={PALETTE.surface} />
+          </View>
+        </View>
+      );
+    }
+
+    if (demoStep === 1) {
+      return (
+        <View style={styles.phoneScreenBody}>
+          <View style={styles.phoneStepPillSage}>
+            <BadgeCheck size={12} color={PALETTE.sageDark} />
+            <Text style={styles.phoneStepPillTextSage}>
+              Paso 2 · Revisión manual 1 a 1
+            </Text>
+          </View>
+
+          <View style={styles.phoneMockCard}>
+            <View style={styles.phoneSitterRow}>
+              <View style={styles.phoneAvatarLocked}>
+                <Text style={styles.phoneAvatarInitials}>C.R.</Text>
+                <View style={styles.phoneAvatarLockDot}>
+                  <Lock size={9} color={PALETTE.surface} />
+                </View>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.phoneMockStrong}>Niñera verificada</Text>
+                <Text style={styles.phoneMockMuted}>
+                  Las Condes · 4 años exp. · ★ 4.9
+                </Text>
+              </View>
+              <Text style={styles.phoneRateTag}>$10.000/h</Text>
+            </View>
+
+            <View style={styles.phoneDivider} />
+
+            <View style={styles.phoneChecksList}>
+              <View style={styles.phoneCheckItem}>
+                <CheckCircle2 size={13} color={PALETTE.sageDark} />
+                <Text style={styles.phoneCheckText}>
+                  Identidad confirmada manualmente
+                </Text>
+              </View>
+              <View style={styles.phoneCheckItem}>
+                <CheckCircle2 size={13} color={PALETTE.sageDark} />
+                <Text style={styles.phoneCheckText}>
+                  Inhabilidades SRCEI al día (Dic 2026)
+                </Text>
+              </View>
+              <View style={styles.phoneCheckItem}>
+                <CheckCircle2 size={13} color={PALETTE.sageDark} />
+                <Text style={styles.phoneCheckText}>
+                  Entrevista y foto aprobadas por el equipo
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.phonePrivacyHintBox}>
+            <Lock size={12} color={PALETTE.indigo} />
+            <Text style={styles.phonePrivacyHintText}>
+              Foto y WhatsApp protegidos hasta confirmar el turno.
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
+    if (demoStep === 2) {
+      return (
+        <View style={styles.phoneScreenBody}>
+          <View style={styles.phoneStepPillPeach}>
+            <Clock size={12} color={PALETTE.peachDark} />
+            <Text style={styles.phoneStepPillTextPeach}>
+              Paso 3 · ¡Solicitud aceptada!
+            </Text>
+          </View>
+
+          <View style={styles.phoneMockCard}>
+            <Text style={styles.phoneMockLabel}>RESUMEN DEL TURNO</Text>
+            <View style={styles.phoneMockRowBetween}>
+              <Text style={styles.phoneMockMuted}>4 horas × $10.000/h</Text>
+              <Text style={styles.phoneMockStrong}>$40.000 CLP</Text>
+            </View>
+            <View style={styles.phoneMockRowBetween}>
+              <Text style={styles.phoneMockMuted}>
+                {isPilotMode ? "Comisión Piloto" : "Servicio y Pago Protegido"}
+              </Text>
+              <Text style={styles.phoneSageValue}>Incluido</Text>
+            </View>
+            <View style={styles.phoneDivider} />
+            <View style={styles.phoneMockRowBetween}>
+              <Text style={styles.phoneMockStrong}>Total a pagar</Text>
+              <Text style={styles.phonePriceMedium}>$40.000 CLP</Text>
+            </View>
+          </View>
+
+          <View style={styles.phoneSageBanner}>
+            <ShieldCheck size={16} color={PALETTE.sageDark} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.phoneSageTitle}>
+                {isPilotMode ? "Piloto Directo · 0%" : "Pago Protegido"}
+              </Text>
+              <Text style={styles.phoneSageDesc}>
+                {isPilotMode
+                  ? "Coordinas el pago directo sin comisión durante el piloto."
+                  : "Tu pago queda resguardado hasta el término del turno y se liquida en 24–48h hábiles."}
+              </Text>
+            </View>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.phoneScreenBody}>
+        <View style={styles.phoneStepPillSage}>
+          <ShieldCheck size={12} color={PALETTE.sageDark} />
+          <Text style={styles.phoneStepPillTextSage}>
+            Paso 4 · Pago Protegido confirmado
+          </Text>
+        </View>
+
+        <View style={styles.phoneMockCard}>
+          <View style={styles.phoneSitterRow}>
+            <View style={styles.phoneAvatarUnlocked}>
+              <UserCheck size={18} color={PALETTE.surface} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.phoneMockStrong}>
+                Foto verificada desbloqueada
+              </Text>
+              <Text style={styles.phoneMockMuted}>
+                Enlace privado temporal · C.R. confirmada
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.phoneUnlockedActions}>
+            <View style={styles.phoneActionChipSage}>
+              <Phone size={12} color={PALETTE.sageDark} />
+              <Text style={styles.phoneActionChipSageText}>WhatsApp</Text>
+            </View>
+            <View style={styles.phoneActionChipIndigo}>
+              <MessageCircle size={12} color={PALETTE.indigo} />
+              <Text style={styles.phoneActionChipIndigoText}>Chat en vivo</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.phoneMockCardSoft}>
+          <View style={styles.phoneMockRowBetween}>
+            <View style={styles.phoneInlineRow}>
+              <Star size={13} color="#D97706" fill="#D97706" />
+              <Text style={styles.phoneMockStrong}>Cierre protegido</Text>
+            </View>
+            <Text style={styles.phoneSageValue}>Listo para salir</Text>
+          </View>
+          <Text style={styles.phoneMockMuted}>
+            Al volver a casa confirmas el término del turno y calificas la
+            atención.
+          </Text>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <View style={styles.pageRoot}>
@@ -1243,6 +1599,245 @@ export default function LandingPage() {
               Privacidad) →
             </Text>
           </Pressable>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 3.5: DEMOSTRACIÓN INTERACTIVA ANIMADA EN 4 PASOS (FASE 3) */}
+        {/* ================================================================ */}
+        <View
+          style={styles.sectionContainer}
+          onLayout={(e) => {
+            sectionOffsets.current["demo-interactiva"] = e.nativeEvent.layout.y;
+          }}
+        >
+          <View style={styles.demoSectionCard}>
+            <View
+              style={[
+                styles.demoSplitLayout,
+                isDesktop && styles.demoSplitLayoutDesktop,
+              ]}
+            >
+              {/* Columna izquierda: Marco de celular animado */}
+              <View
+                style={[
+                  styles.demoPhoneColumn,
+                  isDesktop ? { flex: 0.9 } : { width: "100%" },
+                ]}
+              >
+                <Pressable
+                  onPress={handleAdvanceDemoFromPhone}
+                  accessibilityRole="button"
+                  accessibilityLabel="Avanzar al siguiente paso de la demostración"
+                  style={styles.phoneBezel}
+                >
+                  {/* Barra superior del marco de celular */}
+                  <View style={styles.phoneNotchBar}>
+                    <Text style={styles.phoneStatusTime}>19:15</Text>
+                    <View style={styles.phoneNotchPill} />
+                    <Text style={styles.phoneStatusSignal}>5G</Text>
+                  </View>
+
+                  {/* Encabezado interno de la app */}
+                  <View style={styles.phoneAppTopBar}>
+                    <View style={styles.phoneBrandRow}>
+                      <View style={styles.phoneBrandDot}>
+                        <Text style={styles.phoneBrandDotText}>M</Text>
+                      </View>
+                      <Text style={styles.phoneAppBrandName}>MiBabysitter</Text>
+                    </View>
+                    <Text style={styles.phoneStepCounter}>
+                      {demoStep + 1} / {DEMO_STEPS.length}
+                    </Text>
+                  </View>
+
+                  {/* Barra de progreso segmentada por paso */}
+                  <View style={styles.phoneProgressSegments}>
+                    {DEMO_STEPS.map((s, idx) => {
+                      const isDone = idx < demoStep;
+                      const isCurrent = idx === demoStep;
+                      return (
+                        <View key={s.stepNum} style={styles.phoneProgressTrack}>
+                          {isDone ? (
+                            <View style={styles.phoneProgressFillFull} />
+                          ) : isCurrent ? (
+                            <Animated.View
+                              style={[
+                                styles.phoneProgressFillActive,
+                                { width: demoProgressWidth },
+                              ]}
+                            />
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {/* Pantalla animada del paso activo */}
+                  <Animated.View
+                    style={[
+                      styles.phoneAnimatedStage,
+                      {
+                        opacity: demoScreenFade,
+                        transform: [{ translateY: demoScreenSlide }],
+                      },
+                    ]}
+                  >
+                    {renderPhoneStepContent()}
+                  </Animated.View>
+
+                  {/* Pie discreto dentro del celular */}
+                  <View style={styles.phoneFooterHint}>
+                    <Text style={styles.phoneFooterHintText}>
+                      Toca la pantalla para ver el siguiente paso
+                    </Text>
+                  </View>
+                </Pressable>
+
+                {/* Controles de reproducción */}
+                <View style={styles.demoControlsRow}>
+                  <Pressable
+                    onPress={handleToggleDemoPlay}
+                    style={styles.demoControlBtn}
+                  >
+                    {demoPlaying ? (
+                      <>
+                        <Pause size={14} color={PALETTE.indigo} />
+                        <Text style={styles.demoControlBtnText}>Pausar</Text>
+                      </>
+                    ) : (
+                      <>
+                        <Play size={14} color={PALETTE.indigo} />
+                        <Text style={styles.demoControlBtnText}>
+                          Reproducir
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleRestartDemo}
+                    style={styles.demoControlGhostBtn}
+                  >
+                    <RotateCcw size={13} color={PALETTE.inkMuted} />
+                    <Text style={styles.demoControlGhostText}>Reiniciar</Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* Columna derecha: Narrativa sincronizada + selector de pasos */}
+              <View
+                style={[
+                  styles.demoStepsColumn,
+                  isDesktop
+                    ? { flex: 1.1, paddingLeft: 28 }
+                    : { marginTop: 22 },
+                ]}
+              >
+                <View style={styles.indigoKicker}>
+                  <Sparkles size={13} color={PALETTE.indigo} />
+                  <Text style={styles.indigoKickerText}>
+                    Recorrido interactivo · 20 segundos
+                  </Text>
+                </View>
+
+                <Text style={styles.sectionTitle}>
+                  Mira cómo se coordina un turno real desde tu celular
+                </Text>
+                <Text style={styles.sectionLead}>
+                  Sin descargas pesadas ni llamadas incómodas. Selecciona
+                  cualquier paso para inspeccionarlo en detalle.
+                </Text>
+
+                <View style={styles.demoStepCardsList}>
+                  {DEMO_STEPS.map((item, idx) => {
+                    const active = idx === demoStep;
+                    return (
+                      <Pressable
+                        key={item.stepNum}
+                        onPress={() => handleSelectDemoStep(idx)}
+                        style={[
+                          styles.demoStepCard,
+                          active && styles.demoStepCardActive,
+                        ]}
+                      >
+                        <View style={styles.demoStepCardHeader}>
+                          <View style={styles.demoStepCardLeft}>
+                            <View
+                              style={[
+                                styles.demoStepNumBadge,
+                                active && styles.demoStepNumBadgeActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.demoStepNumText,
+                                  active && styles.demoStepNumTextActive,
+                                ]}
+                              >
+                                {item.stepNum}
+                              </Text>
+                            </View>
+                            <Text
+                              style={[
+                                styles.demoStepTitle,
+                                active && styles.demoStepTitleActive,
+                              ]}
+                            >
+                              {item.title}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.demoStepTag,
+                              active && styles.demoStepTagActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.demoStepTagText,
+                                active && styles.demoStepTagTextActive,
+                              ]}
+                            >
+                              {item.durationTag}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {active && (
+                          <View style={styles.demoStepActiveBody}>
+                            <Text style={styles.demoStepDesc}>
+                              {item.description}
+                            </Text>
+                            <View style={styles.demoStepInlineBarTrack}>
+                              <Animated.View
+                                style={[
+                                  styles.demoStepInlineBarFill,
+                                  { width: demoProgressWidth },
+                                ]}
+                              />
+                            </View>
+                          </View>
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.demoBottomActions}>
+                  <Pressable
+                    onPress={scrollToHeroCotizador}
+                    style={styles.primaryCtaBtn}
+                  >
+                    <Text style={styles.primaryCtaText}>
+                      Probar cotizador arriba
+                    </Text>
+                    <ArrowRight size={16} color={PALETTE.surface} />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          </View>
         </View>
 
         {/* ================================================================ */}
@@ -2306,6 +2901,604 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: PALETTE.indigo,
     textDecorationLine: "underline",
+  },
+
+  // Bloque 3.5: Demostración Interactiva Animada en 4 pasos (Ruta C)
+  demoSectionCard: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 24,
+    shadowColor: "#231F28",
+    shadowOpacity: 0.05,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  demoSplitLayout: {
+    flexDirection: "column",
+    alignItems: "center",
+  },
+  demoSplitLayoutDesktop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  demoPhoneColumn: {
+    alignItems: "center",
+    gap: 12,
+  },
+  phoneBezel: {
+    width: "100%",
+    maxWidth: 320,
+    backgroundColor: PALETTE.canvas,
+    borderRadius: 34,
+    borderWidth: 7,
+    borderColor: PALETTE.ink,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 14,
+    shadowColor: "#231F28",
+    shadowOpacity: 0.14,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 5,
+  },
+  phoneNotchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 6,
+    marginBottom: 10,
+  },
+  phoneStatusTime: {
+    fontFamily: FONT.bold,
+    fontSize: 11,
+    color: PALETTE.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  phoneNotchPill: {
+    width: 68,
+    height: 14,
+    borderRadius: 999,
+    backgroundColor: PALETTE.ink,
+  },
+  phoneStatusSignal: {
+    fontFamily: FONT.semibold,
+    fontSize: 10,
+    color: PALETTE.inkMuted,
+  },
+  phoneAppTopBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+  phoneBrandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  phoneBrandDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: PALETTE.indigo,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  phoneBrandDotText: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.surface,
+  },
+  phoneAppBrandName: {
+    fontFamily: FONT.bold,
+    fontSize: 14,
+    color: PALETTE.ink,
+  },
+  phoneStepCounter: {
+    fontFamily: FONT.bold,
+    fontSize: 11,
+    color: PALETTE.indigo,
+    backgroundColor: PALETTE.indigoSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    fontVariant: ["tabular-nums"],
+  },
+  phoneProgressSegments: {
+    flexDirection: "row",
+    gap: 5,
+    marginBottom: 14,
+  },
+  phoneProgressTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: PALETTE.border,
+    overflow: "hidden",
+  },
+  phoneProgressFillFull: {
+    width: "100%",
+    height: "100%",
+    backgroundColor: PALETTE.indigo,
+  },
+  phoneProgressFillActive: {
+    height: "100%",
+    backgroundColor: PALETTE.sage,
+  },
+  phoneAnimatedStage: {
+    minHeight: 274,
+    justifyContent: "center",
+  },
+  phoneScreenBody: {
+    gap: 10,
+  },
+  phoneStepPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: PALETTE.indigoSoft,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  phoneStepPillText: {
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    color: PALETTE.indigo,
+  },
+  phoneStepPillSage: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: PALETTE.sageSoft,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  phoneStepPillTextSage: {
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    color: PALETTE.sageDark,
+  },
+  phoneStepPillPeach: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: PALETTE.peachSoft,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  phoneStepPillTextPeach: {
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    color: PALETTE.peachDark,
+  },
+  phoneMockCard: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 12,
+    gap: 6,
+  },
+  phoneMockCardSoft: {
+    backgroundColor: PALETTE.surfaceSoft,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 11,
+    gap: 4,
+  },
+  phoneMockLabel: {
+    fontFamily: FONT.bold,
+    fontSize: 10,
+    letterSpacing: 0.6,
+    color: PALETTE.inkSubtle,
+  },
+  phoneMockRowBetween: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  phoneInlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  phoneMockStrong: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.ink,
+  },
+  phoneMockMuted: {
+    fontFamily: FONT.regular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: PALETTE.inkMuted,
+  },
+  phoneMockSmall: {
+    fontFamily: FONT.medium,
+    fontSize: 10.5,
+    color: PALETTE.sageDark,
+  },
+  phoneNightTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: PALETTE.indigoSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  phoneNightTagText: {
+    fontFamily: FONT.semibold,
+    fontSize: 10.5,
+    color: PALETTE.indigo,
+  },
+  phoneSageCard: {
+    backgroundColor: PALETTE.sageSoft,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#C5E2DA",
+    padding: 12,
+    gap: 8,
+  },
+  phoneSageTitle: {
+    fontFamily: FONT.bold,
+    fontSize: 12.5,
+    color: PALETTE.sageDark,
+  },
+  phoneSageDesc: {
+    fontFamily: FONT.regular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: PALETTE.sageDark,
+    marginTop: 2,
+  },
+  phoneSageValue: {
+    fontFamily: FONT.bold,
+    fontSize: 12,
+    color: PALETTE.sageDark,
+  },
+  phonePriceHighlightRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  phonePriceBig: {
+    fontFamily: FONT.bold,
+    fontSize: 18,
+    color: PALETTE.indigo,
+    fontVariant: ["tabular-nums"],
+  },
+  phonePriceMedium: {
+    fontFamily: FONT.bold,
+    fontSize: 15,
+    color: PALETTE.indigo,
+    fontVariant: ["tabular-nums"],
+  },
+  phoneZeroFeeTag: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  phoneZeroFeeText: {
+    fontFamily: FONT.semibold,
+    fontSize: 10.5,
+    color: PALETTE.sageDark,
+  },
+  phoneMiniCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: PALETTE.indigo,
+    borderRadius: 10,
+    paddingVertical: 10,
+  },
+  phoneMiniCtaText: {
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+    color: PALETTE.surface,
+  },
+  phoneSitterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  phoneAvatarLocked: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: PALETTE.indigoSoft,
+    borderWidth: 1.5,
+    borderColor: PALETTE.indigo,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  phoneAvatarInitials: {
+    fontFamily: FONT.bold,
+    fontSize: 12,
+    color: PALETTE.indigo,
+  },
+  phoneAvatarLockDot: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 16,
+    height: 16,
+    borderRadius: 999,
+    backgroundColor: PALETTE.indigo,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.5,
+    borderColor: PALETTE.surface,
+  },
+  phoneAvatarUnlocked: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: PALETTE.sage,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  phoneRateTag: {
+    fontFamily: FONT.bold,
+    fontSize: 12,
+    color: PALETTE.indigo,
+    fontVariant: ["tabular-nums"],
+  },
+  phoneDivider: {
+    height: 1,
+    backgroundColor: PALETTE.border,
+    marginVertical: 2,
+  },
+  phoneChecksList: {
+    gap: 6,
+  },
+  phoneCheckItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  phoneCheckText: {
+    fontFamily: FONT.medium,
+    fontSize: 11.5,
+    color: PALETTE.ink,
+    flexShrink: 1,
+  },
+  phonePrivacyHintBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: PALETTE.indigoSoft,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  phonePrivacyHintText: {
+    flex: 1,
+    fontFamily: FONT.medium,
+    fontSize: 11,
+    color: PALETTE.indigo,
+    lineHeight: 15,
+  },
+  phoneSageBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: PALETTE.sageSoft,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#C5E2DA",
+    padding: 12,
+  },
+  phoneUnlockedActions: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 4,
+  },
+  phoneActionChipSage: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: PALETTE.sageSoft,
+    borderRadius: 10,
+    paddingVertical: 8,
+  },
+  phoneActionChipSageText: {
+    fontFamily: FONT.bold,
+    fontSize: 11.5,
+    color: PALETTE.sageDark,
+  },
+  phoneActionChipIndigo: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: PALETTE.indigoSoft,
+    borderRadius: 10,
+    paddingVertical: 8,
+  },
+  phoneActionChipIndigoText: {
+    fontFamily: FONT.bold,
+    fontSize: 11.5,
+    color: PALETTE.indigo,
+  },
+  phoneFooterHint: {
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: PALETTE.border,
+    alignItems: "center",
+  },
+  phoneFooterHintText: {
+    fontFamily: FONT.medium,
+    fontSize: 10.5,
+    color: PALETTE.inkSubtle,
+  },
+  demoControlsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  demoControlBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: PALETTE.indigoSoft,
+    borderWidth: 1,
+    borderColor: "#D3D9EE",
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  demoControlBtnText: {
+    fontFamily: FONT.semibold,
+    fontSize: 12.5,
+    color: PALETTE.indigo,
+  },
+  demoControlGhostBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: PALETTE.canvas,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  demoControlGhostText: {
+    fontFamily: FONT.medium,
+    fontSize: 12.5,
+    color: PALETTE.inkMuted,
+  },
+  demoStepsColumn: {
+    width: "100%",
+    gap: 10,
+  },
+  demoStepCardsList: {
+    gap: 10,
+    marginTop: 6,
+  },
+  demoStepCard: {
+    backgroundColor: PALETTE.canvas,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  demoStepCardActive: {
+    backgroundColor: PALETTE.surface,
+    borderColor: PALETTE.indigo,
+    shadowColor: "#231F28",
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  demoStepCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  demoStepCardLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+  },
+  demoStepNumBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    backgroundColor: PALETTE.surfaceSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  demoStepNumBadgeActive: {
+    backgroundColor: PALETTE.indigo,
+  },
+  demoStepNumText: {
+    fontFamily: FONT.bold,
+    fontSize: 11.5,
+    color: PALETTE.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  demoStepNumTextActive: {
+    color: PALETTE.surface,
+  },
+  demoStepTitle: {
+    fontFamily: FONT.semibold,
+    fontSize: 14.5,
+    color: PALETTE.ink,
+    flex: 1,
+  },
+  demoStepTitleActive: {
+    fontFamily: FONT.bold,
+    color: PALETTE.indigo,
+  },
+  demoStepTag: {
+    backgroundColor: PALETTE.surfaceSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  demoStepTagActive: {
+    backgroundColor: PALETTE.sageSoft,
+  },
+  demoStepTagText: {
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    color: PALETTE.inkSubtle,
+  },
+  demoStepTagTextActive: {
+    color: PALETTE.sageDark,
+  },
+  demoStepActiveBody: {
+    marginTop: 10,
+    paddingLeft: 38,
+    gap: 10,
+  },
+  demoStepDesc: {
+    fontFamily: FONT.regular,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: PALETTE.inkMuted,
+  },
+  demoStepInlineBarTrack: {
+    width: "100%",
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: PALETTE.border,
+    overflow: "hidden",
+  },
+  demoStepInlineBarFill: {
+    height: "100%",
+    backgroundColor: PALETTE.sage,
+  },
+  demoBottomActions: {
+    marginTop: 10,
+    alignItems: "flex-start",
   },
 
   // 3 Steps
