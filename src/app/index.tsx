@@ -4,7 +4,7 @@ import TermsModal from "@/components/TermsModal";
 import {
   buildPanelTargetUrl,
   captureDeepLinkFromUrl,
-  consumePendingDeepLink,
+  hasDeepLinkInCurrentUrl,
   LandingMoment,
   saveLandingSearchDraft,
 } from "@/utils/authRouting";
@@ -113,7 +113,6 @@ const MOMENT_OPTIONS: {
 ];
 
 const QUICK_HOURS = [2, 4, 6, 8];
-
 const DEMO_STEP_DURATION_MS = 4500;
 
 interface DemoStepMeta {
@@ -191,6 +190,11 @@ interface LandingPreviewResponse {
   preview_cards: PreviewCard[];
 }
 
+interface SessionAccountInfo {
+  role: string | null;
+  isAdmin: boolean;
+}
+
 const FAQ_ITEMS = [
   {
     q: "¿Cómo verifican a cada niñera antes de que aparezca en la app?",
@@ -257,9 +261,10 @@ export default function LandingPage() {
   const scrollRef = useRef<ScrollView>(null);
   const sectionOffsets = useRef<Record<string, number>>({});
 
-  // Estado de sesión / OIDC / preview admin
+  // Estado de sesión en portada (Opción 1: nunca secuestra al usuario logueado)
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [isAdminPreview, setIsAdminPreview] = useState(false);
+  const [sessionAccount, setSessionAccount] =
+    useState<SessionAccountInfo | null>(null);
 
   // Estado del Hero interactivo
   const [selectedCommune, setSelectedCommune] = useState<string>("Las Condes");
@@ -292,34 +297,39 @@ export default function LandingPage() {
   const [termsVisible, setTermsVisible] = useState(false);
 
   // -------------------------------------------------------------------------
-  // 1. Auth bypass, retorno Google OIDC, recovery, deep links y ?preview=1
+  // 1. Boot limpio (Opción 1): solo redirige en recovery, retorno OIDC o deep link
   // -------------------------------------------------------------------------
   useEffect(() => {
     let active = true;
 
     async function bootLanding() {
       try {
-        let previewFlag = false;
+        let cameFromOidc = false;
+        let hasUrlDeepLink = false;
 
         if (Platform.OS === "web" && typeof window !== "undefined") {
           const searchParams = new URLSearchParams(window.location.search);
           const hashStr = window.location.hash || "";
 
-          // Recuperación de contraseña desde correo Supabase
+          // 1. Recuperación de contraseña desde correo Supabase
           if (
             searchParams.get("type") === "recovery" ||
             hashStr.includes("type=recovery")
           ) {
-            router.replace("/update-password");
+            router.replace("/update-password" as any);
             return;
           }
 
-          previewFlag = searchParams.get("preview") === "1";
-          captureDeepLinkFromUrl();
+          // 2. Capturar deep links de correo si vienen en la URL
+          hasUrlDeepLink = hasDeepLinkInCurrentUrl();
+          if (hasUrlDeepLink) {
+            captureDeepLinkFromUrl();
+          }
 
-          // Completar Google OIDC si volvió con id_token en el hash
+          // 3. Completar retorno Google OIDC si volvió con id_token en el hash
           if (hashStr.includes("id_token=")) {
-            await completeGoogleOidcFromUrl();
+            const oidcResult = await completeGoogleOidcFromUrl();
+            cameFromOidc = Boolean(oidcResult?.handled && oidcResult?.user);
           }
         }
 
@@ -329,36 +339,49 @@ export default function LandingPage() {
 
         if (!active) return;
 
-        if (session?.user) {
-          const { data: profile } = await supabase
-            .from("profiles")
-            .select("role, is_admin")
-            .eq("id", session.user.id)
-            .maybeSingle();
+        // Anónimo con deep link de correo -> enviar a /login conservando destino
+        if (!session?.user) {
+          setSessionAccount(null);
+          if (hasUrlDeepLink) {
+            router.replace("/login" as any);
+            return;
+          }
+          setCheckingAuth(false);
+          return;
+        }
 
-          if (!active) return;
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("role, is_admin")
+          .eq("id", session.user.id)
+          .maybeSingle();
 
-          if (previewFlag && profile?.is_admin) {
-            setIsAdminPreview(true);
-            setCheckingAuth(false);
+        if (!active) return;
+
+        const isAdmin = Boolean(profile?.is_admin);
+        const role = profile?.role || session.user.user_metadata?.role || null;
+
+        setSessionAccount({ role, isAdmin });
+
+        // Solo redirigir automáticamente si llegó desde retorno Google OIDC o desde un deep link de correo
+        if (cameFromOidc || hasUrlDeepLink) {
+          if (isAdmin) {
+            // Super Admin aterriza en el Fast-Switch de /login para elegir panel sin bucles
+            router.replace("/login" as any);
             return;
           }
 
-          if (!profile?.role && !profile?.is_admin) {
-            // Usuario nuevo desde Google OIDC sin rol elegido todavía
-            router.replace("/login");
+          if (!role) {
+            router.replace("/login" as any);
             return;
           }
 
-          const deepLink = consumePendingDeepLink();
-          const target = buildPanelTargetUrl(
-            profile?.role,
-            deepLink,
-            Boolean(profile?.is_admin),
-          );
+          const target = buildPanelTargetUrl(role, undefined, false);
           router.replace(target as any);
           return;
         }
+
+        // Visita normal a mibabysitter.cl estando logueado -> mostrar portada con header adaptado
       } catch {
         // Si falla el check de sesión, mostramos la portada pública igualmente
       } finally {
@@ -369,8 +392,16 @@ export default function LandingPage() {
     }
 
     bootLanding();
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        setSessionAccount(null);
+      }
+    });
+
     return () => {
       active = false;
+      authSub.subscription.unsubscribe();
     };
   }, [router]);
 
@@ -507,7 +538,7 @@ export default function LandingPage() {
         }
       } catch {
         setPreviewError(
-          "No pudimos consultar la disponibilidad en este momento. Puedes continuar igualmente creando tu cuenta.",
+          "No pudimos consultar la disponibilidad en este momento. Puedes continuar igualmente.",
         );
       } finally {
         setPreviewLoading(false);
@@ -537,7 +568,41 @@ export default function LandingPage() {
       moment: selectedMoment,
       hours: selectedHours,
     });
+
+    if (sessionAccount) {
+      if (sessionAccount.isAdmin || sessionAccount.role === "parent") {
+        router.push("/parent" as any);
+        return;
+      }
+      if (sessionAccount.role === "babysitter") {
+        router.push("/babysitter" as any);
+        return;
+      }
+      router.push("/login" as any);
+      return;
+    }
+
     router.push("/register?role=parent&from=landing_hero" as any);
+  };
+
+  const handleGoToOwnPanel = () => {
+    if (!sessionAccount) {
+      router.push("/login" as any);
+      return;
+    }
+    if (sessionAccount.isAdmin) {
+      router.push("/login" as any);
+      return;
+    }
+    if (sessionAccount.role === "parent") {
+      router.push("/parent" as any);
+      return;
+    }
+    if (sessionAccount.role === "babysitter") {
+      router.push("/babysitter" as any);
+      return;
+    }
+    router.push("/login" as any);
   };
 
   const scrollToSection = (key: string) => {
@@ -816,24 +881,7 @@ export default function LandingPage() {
 
   return (
     <View style={styles.pageRoot}>
-      {/* Banner exclusivo para Super Admin en modo ?preview=1 */}
-      {isAdminPreview && (
-        <View style={styles.adminPreviewBar}>
-          <View style={styles.adminPreviewInner}>
-            <Text style={styles.adminPreviewText}>
-              Vista previa de portada pública (?preview=1)
-            </Text>
-            <Pressable
-              onPress={() => router.replace("/admin" as any)}
-              style={styles.adminPreviewBtn}
-            >
-              <Text style={styles.adminPreviewBtnText}>Volver a /admin</Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
-
-      {/* Header sticky limpio */}
+      {/* Header sticky consciente de sesión (Opción 1: portada siempre accesible) */}
       <View style={styles.headerWrapper}>
         <View style={styles.headerInner}>
           <Pressable
@@ -877,19 +925,51 @@ export default function LandingPage() {
           )}
 
           <View style={styles.headerActions}>
-            <Pressable
-              onPress={() => router.push("/login" as any)}
-              style={styles.headerLoginBtn}
-            >
-              <Text style={styles.headerLoginText}>Iniciar sesión</Text>
-            </Pressable>
-            {isTablet && (
-              <Pressable
-                onPress={() => router.push("/register?role=parent" as any)}
-                style={styles.headerSignupBtn}
-              >
-                <Text style={styles.headerSignupText}>Crear cuenta</Text>
-              </Pressable>
+            {sessionAccount ? (
+              sessionAccount.isAdmin ? (
+                <>
+                  <Pressable
+                    onPress={() => router.push("/login" as any)}
+                    style={styles.headerLoginBtn}
+                  >
+                    <Text style={styles.headerLoginText}>Paneles</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => router.push("/admin" as any)}
+                    style={styles.headerSignupBtn}
+                  >
+                    <Text style={styles.headerSignupText}>
+                      Torre de Control
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  onPress={handleGoToOwnPanel}
+                  style={styles.headerSignupBtn}
+                >
+                  <Text style={styles.headerSignupText}>
+                    {sessionAccount.role ? "Ir a mi panel" : "Completar cuenta"}
+                  </Text>
+                </Pressable>
+              )
+            ) : (
+              <>
+                <Pressable
+                  onPress={() => router.push("/login" as any)}
+                  style={styles.headerLoginBtn}
+                >
+                  <Text style={styles.headerLoginText}>Iniciar sesión</Text>
+                </Pressable>
+                {isTablet && (
+                  <Pressable
+                    onPress={() => router.push("/register?role=parent" as any)}
+                    style={styles.headerSignupBtn}
+                  >
+                    <Text style={styles.headerSignupText}>Crear cuenta</Text>
+                  </Pressable>
+                )}
+              </>
             )}
           </View>
         </View>
@@ -1126,11 +1206,15 @@ export default function LandingPage() {
                   </Pressable>
 
                   <Pressable
-                    onPress={() => router.push("/login" as any)}
+                    onPress={handleGoToOwnPanel}
                     style={styles.secondaryInlineLink}
                   >
                     <Text style={styles.secondaryInlineText}>
-                      ¿Ya tienes cuenta? Inicia sesión para ver tus turnos
+                      {sessionAccount
+                        ? sessionAccount.isAdmin
+                          ? "Sesión Super Admin activa · Abrir selector de paneles"
+                          : "Ya iniciaste sesión · Ir directo a mi panel"
+                        : "¿Ya tienes cuenta? Inicia sesión para ver tus turnos"}
                     </Text>
                   </Pressable>
                 </View>
@@ -1144,7 +1228,9 @@ export default function LandingPage() {
                       style={styles.previewContinueBtn}
                     >
                       <Text style={styles.previewContinueText}>
-                        Crear cuenta gratis
+                        {sessionAccount
+                          ? "Ir a mi panel"
+                          : "Crear cuenta gratis"}
                       </Text>
                       <ArrowRight size={15} color={PALETTE.surface} />
                     </Pressable>
@@ -1251,8 +1337,9 @@ export default function LandingPage() {
                       style={styles.previewContinueBtn}
                     >
                       <Text style={styles.previewContinueText}>
-                        Continuar con esta búsqueda ({selectedCommune} ·{" "}
-                        {selectedHours}h)
+                        {sessionAccount
+                          ? `Ver en mi panel (${selectedCommune} · ${selectedHours}h)`
+                          : `Continuar con esta búsqueda (${selectedCommune} · ${selectedHours}h)`}
                       </Text>
                       <ArrowRight size={16} color={PALETTE.surface} />
                     </Pressable>
@@ -1952,12 +2039,19 @@ export default function LandingPage() {
               >
                 <Pressable
                   onPress={() =>
-                    router.push("/register?role=babysitter" as any)
+                    router.push(
+                      (sessionAccount?.isAdmin ||
+                      sessionAccount?.role === "babysitter"
+                        ? "/babysitter"
+                        : "/register?role=babysitter") as any,
+                    )
                   }
                   style={styles.sitterCtaBtn}
                 >
                   <Text style={styles.sitterCtaText}>
-                    Quiero postular como niñera
+                    {sessionAccount?.role === "babysitter"
+                      ? "Ir a mi panel de niñera"
+                      : "Quiero postular como niñera"}
                   </Text>
                   <ArrowRight size={17} color={PALETTE.indigo} />
                 </Pressable>
@@ -2015,23 +2109,44 @@ export default function LandingPage() {
               ¿Lista tu próxima salida en Santiago?
             </Text>
             <Text style={styles.finalCtaSub}>
-              Crea tu cuenta en menos de un minuto y explora niñeras verificadas
-              en tu comuna sin compromiso.
+              {sessionAccount
+                ? "Tu sesión ya está activa. Accede directo a tu panel para gestionar turnos o buscar niñeras."
+                : "Crea tu cuenta en menos de un minuto y explora niñeras verificadas en tu comuna sin compromiso."}
             </Text>
             <View style={styles.finalCtaButtons}>
-              <Pressable
-                onPress={() => router.push("/register?role=parent" as any)}
-                style={styles.primaryCtaBtn}
-              >
-                <Text style={styles.primaryCtaText}>Buscar una niñera</Text>
-                <ArrowRight size={17} color={PALETTE.surface} />
-              </Pressable>
-              <Pressable
-                onPress={() => router.push("/register?role=babysitter" as any)}
-                style={styles.outlineCtaBtn}
-              >
-                <Text style={styles.outlineCtaText}>Postular como niñera</Text>
-              </Pressable>
+              {sessionAccount ? (
+                <Pressable
+                  onPress={handleGoToOwnPanel}
+                  style={styles.primaryCtaBtn}
+                >
+                  <Text style={styles.primaryCtaText}>
+                    {sessionAccount.isAdmin
+                      ? "Abrir selector de paneles"
+                      : "Ir a mi panel"}
+                  </Text>
+                  <ArrowRight size={17} color={PALETTE.surface} />
+                </Pressable>
+              ) : (
+                <>
+                  <Pressable
+                    onPress={() => router.push("/register?role=parent" as any)}
+                    style={styles.primaryCtaBtn}
+                  >
+                    <Text style={styles.primaryCtaText}>Buscar una niñera</Text>
+                    <ArrowRight size={17} color={PALETTE.surface} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() =>
+                      router.push("/register?role=babysitter" as any)
+                    }
+                    style={styles.outlineCtaBtn}
+                  >
+                    <Text style={styles.outlineCtaText}>
+                      Postular como niñera
+                    </Text>
+                  </Pressable>
+                </>
+              )}
             </View>
           </View>
         </View>
@@ -2046,8 +2161,10 @@ export default function LandingPage() {
                     Términos y Privacidad
                   </Text>
                 </Pressable>
-                <Pressable onPress={() => router.push("/login" as any)}>
-                  <Text style={styles.footerLinkText}>Iniciar sesión</Text>
+                <Pressable onPress={handleGoToOwnPanel}>
+                  <Text style={styles.footerLinkText}>
+                    {sessionAccount ? "Mi panel" : "Iniciar sesión"}
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -2083,36 +2200,6 @@ const styles = StyleSheet.create({
     backgroundColor: PALETTE.canvas,
     alignItems: "center",
     justifyContent: "center",
-  },
-  adminPreviewBar: {
-    backgroundColor: PALETTE.indigoDark,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  adminPreviewInner: {
-    width: "100%",
-    maxWidth: 1160,
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  adminPreviewText: {
-    color: PALETTE.surface,
-    fontFamily: FONT.medium,
-    fontSize: 12,
-  },
-  adminPreviewBtn: {
-    backgroundColor: PALETTE.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  adminPreviewBtnText: {
-    color: PALETTE.indigo,
-    fontFamily: FONT.semibold,
-    fontSize: 12,
   },
 
   // Header

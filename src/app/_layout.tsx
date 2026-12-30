@@ -1,5 +1,10 @@
 import BrandLogo from "@/components/BrandLogo";
 import { COLORS } from "@/theme/tokens";
+import {
+  captureDeepLinkFromUrl,
+  clearAllPendingRoutingState,
+  hasDeepLinkInCurrentUrl,
+} from "@/utils/authRouting";
 import { supabase } from "@/utils/supabase";
 import {
   PlusJakartaSans_400Regular,
@@ -34,6 +39,13 @@ const BRAND_THEME = {
   },
 };
 
+interface AuthState {
+  isLoaded: boolean;
+  userId: string | null;
+  role: string | null;
+  isAdmin: boolean;
+}
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
@@ -43,15 +55,16 @@ export default function RootLayout() {
   });
 
   const [session, setSession] = useState<any>(null);
-
-  // ESTADO ATÓMICO: Garantiza que el rol y el admin se evalúen exactamente al mismo tiempo
-  const [authData, setAuthData] = useState({
+  const [authData, setAuthData] = useState<AuthState>({
     isLoaded: false,
-    role: null as string | null,
+    userId: null,
+    role: null,
     isAdmin: false,
   });
 
   const isRecoveryFlow = useRef<boolean>(false);
+  const inFlightUserIdRef = useRef<string | null>(null);
+  const resolvedUserIdRef = useRef<string | null>(null);
   const router = useRouter();
   const segments = useSegments();
 
@@ -65,43 +78,81 @@ export default function RootLayout() {
     }
   }
 
-  const fetchUserRole = async (user: any) => {
+  const fetchUserRole = async (user: any, force = false) => {
+    if (!user?.id) {
+      resolvedUserIdRef.current = null;
+      setAuthData({ isLoaded: true, userId: null, role: null, isAdmin: false });
+      return;
+    }
+
+    if (!force && inFlightUserIdRef.current === user.id) {
+      return;
+    }
+    if (!force && resolvedUserIdRef.current === user.id) {
+      return;
+    }
+
+    inFlightUserIdRef.current = user.id;
     try {
       const { data } = await supabase
         .from("profiles")
         .select("role, is_admin")
         .eq("id", user.id)
-        .single();
+        .maybeSingle();
 
       const userRole = data?.role || user?.user_metadata?.role || null;
       const adminFlag = Boolean(data?.is_admin);
-      console.log("🔍 ROL OBTENIDO:", userRole, "| ADMIN:", adminFlag);
 
-      // Actualización atómica en un solo golpe
-      setAuthData({ isLoaded: true, role: userRole, isAdmin: adminFlag });
+      if (__DEV__) {
+        console.log("🔍 ROL OBTENIDO:", userRole, "| ADMIN:", adminFlag);
+      }
+
+      resolvedUserIdRef.current = user.id;
+      setAuthData({
+        isLoaded: true,
+        userId: user.id,
+        role: userRole,
+        isAdmin: adminFlag,
+      });
     } catch (err) {
       console.error("Error al obtener el rol:", err);
       setAuthData({
         isLoaded: true,
+        userId: user.id,
         role: user?.user_metadata?.role || null,
         isAdmin: false,
       });
+    } finally {
+      if (inFlightUserIdRef.current === user.id) {
+        inFlightUserIdRef.current = null;
+      }
     }
   };
 
   useEffect(() => {
+    let active = true;
+
     supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
+      if (!active) return;
       setSession(initialSession);
-      if (initialSession) {
+      if (initialSession?.user) {
         fetchUserRole(initialSession.user);
       } else {
-        setAuthData((prev) => ({ ...prev, isLoaded: true }));
+        resolvedUserIdRef.current = null;
+        setAuthData({
+          isLoaded: true,
+          userId: null,
+          role: null,
+          isAdmin: false,
+        });
       }
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, currentSession) => {
+      if (!active) return;
+
       if (event === "PASSWORD_RECOVERY") {
         isRecoveryFlow.current = true;
         setSession(currentSession);
@@ -112,24 +163,42 @@ export default function RootLayout() {
 
       if (event === "SIGNED_OUT") {
         isRecoveryFlow.current = false;
+        resolvedUserIdRef.current = null;
+        inFlightUserIdRef.current = null;
+        clearAllPendingRoutingState();
         setSession(null);
-        setAuthData({ isLoaded: true, role: null, isAdmin: false });
+        setAuthData({
+          isLoaded: true,
+          userId: null,
+          role: null,
+          isAdmin: false,
+        });
         return;
       }
 
       setSession(currentSession);
-      if (currentSession) {
+      if (currentSession?.user) {
         if (!isRecoveryFlow.current) {
-          await fetchUserRole(currentSession.user);
+          const shouldForce = event === "SIGNED_IN" || event === "USER_UPDATED";
+          await fetchUserRole(currentSession.user, shouldForce);
         } else {
           setAuthData((prev) => ({ ...prev, isLoaded: true }));
         }
       } else {
-        setAuthData({ isLoaded: true, role: null, isAdmin: false });
+        resolvedUserIdRef.current = null;
+        setAuthData({
+          isLoaded: true,
+          userId: null,
+          role: null,
+          isAdmin: false,
+        });
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const isAppReady = authData.isLoaded && (fontsLoaded || Boolean(fontError));
@@ -140,7 +209,7 @@ export default function RootLayout() {
     }
   }, [isAppReady]);
 
-  // Protección de rutas y redirecciones automáticas por rol
+  // Guard centralizado de rutas protegidas (Opción 1: la portada "/" siempre es accesible)
   useEffect(() => {
     if (!authData.isLoaded) return;
 
@@ -150,6 +219,7 @@ export default function RootLayout() {
       typeof window !== "undefined" &&
       window.location.pathname.includes("update-password");
 
+    // 1. Flujo de recuperación de contraseña tiene prioridad absoluta
     if (
       isRecoveryFlow.current ||
       currentSegment === "update-password" ||
@@ -161,38 +231,48 @@ export default function RootLayout() {
       return;
     }
 
-    if (currentSegment === "forgot-password" || currentSegment === "register") {
-      return;
-    }
-
-    const inProtectedGroup =
+    // 2. Rutas públicas siempre permitidas (la portada "/", /login, /register, /forgot-password)
+    const isProtectedPanel =
       currentSegment === "parent" ||
       currentSegment === "babysitter" ||
       currentSegment === "admin";
 
-    if (session) {
-      // Si es Admin, tiene pase libre a cualquier pantalla, nunca se redirige
-      if (authData.isAdmin) {
-        return;
-      }
-
-      if (!authData.role && inProtectedGroup) {
-        router.replace("/");
-        return;
-      }
-
-      if (authData.role === "parent" && currentSegment !== "parent") {
-        router.replace("/parent");
-      } else if (
-        authData.role === "babysitter" &&
-        currentSegment !== "babysitter"
-      ) {
-        router.replace("/babysitter");
-      }
-    } else if (!session && inProtectedGroup) {
-      router.replace("/");
+    if (!isProtectedPanel) {
+      return;
     }
-  }, [session, authData, segments]);
+
+    // 3. Usuario anónimo intentando entrar a una ruta protegida
+    if (!session) {
+      if (hasDeepLinkInCurrentUrl()) {
+        captureDeepLinkFromUrl();
+        router.replace("/login" as any);
+      } else {
+        router.replace("/" as any);
+      }
+      return;
+    }
+
+    // 4. Super Admin: pase libre a /admin, /parent y /babysitter sin redirecciones forzadas
+    if (authData.isAdmin) {
+      return;
+    }
+
+    // 5. Usuario autenticado sin rol aún (ej. Google OIDC recién creado)
+    if (!authData.role) {
+      router.replace("/login" as any);
+      return;
+    }
+
+    // 6. Control estricto de rol en paneles internos (bloquea /admin y panel ajeno)
+    if (authData.role === "parent" && currentSegment !== "parent") {
+      router.replace("/parent" as any);
+    } else if (
+      authData.role === "babysitter" &&
+      currentSegment !== "babysitter"
+    ) {
+      router.replace("/babysitter" as any);
+    }
+  }, [session, authData, segments, router]);
 
   return (
     <ThemeProvider value={BRAND_THEME}>

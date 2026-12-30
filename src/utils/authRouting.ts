@@ -5,8 +5,8 @@ export type UserRole = "parent" | "babysitter" | "admin";
 
 export interface PendingDeepLink {
   requestId?: string;
-  openChat?: boolean;
-  supportChat?: boolean;
+  openChat?: boolean | string;
+  supportChat?: boolean | string;
 }
 
 export type LandingMoment = "day" | "night" | "overnight";
@@ -18,12 +18,49 @@ export interface LandingSearchDraft {
   savedAt: number;
 }
 
+export const PENDING_REQUEST_STORAGE_KEY = "mb_pending_request_id_v1";
+export const PENDING_OPEN_CHAT_STORAGE_KEY = "mb_pending_open_chat_v1";
+export const PENDING_SUPPORT_CHAT_STORAGE_KEY = "mb_pending_support_chat_v1";
+
 const DEEP_LINK_STORAGE_KEY = "mb_pending_deep_link_v1";
 const LANDING_SEARCH_STORAGE_KEY = "mb_landing_search_draft_v1";
 const LANDING_SEARCH_TTL_MS = 30 * 60 * 1000; // 30 minutos
 
 function isWebBrowser(): boolean {
   return Platform.OS === "web" && typeof window !== "undefined";
+}
+
+export function saveSessionValue(key: string, value: string): void {
+  if (!isWebBrowser()) return;
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // Ignorar errores en modo incógnito restringido
+  }
+}
+
+export function readSessionValue(key: string): string | null {
+  if (!isWebBrowser()) return null;
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function removeSessionValue(key: string): void {
+  if (!isWebBrowser()) return;
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // noop
+  }
+}
+
+export function consumeSessionValue(key: string): string | null {
+  const value = readSessionValue(key);
+  removeSessionValue(key);
+  return value;
 }
 
 function safeGetStorage(
@@ -51,7 +88,7 @@ function safeSetStorage(
       storage === "session" ? window.sessionStorage : window.localStorage;
     store.setItem(key, value);
   } catch {
-    // Ignorar errores de almacenamiento en modo incógnito restringido
+    // noop
   }
 }
 
@@ -67,50 +104,101 @@ function safeRemoveStorage(storage: "session" | "local", key: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// Deep links de correos / notificaciones
+// Deep links de correos / notificaciones (unificado entre claves legacy y v1)
 // ---------------------------------------------------------------------------
 
+function normalizeDeepLinkValue(
+  val: boolean | string | null | undefined
+): string | undefined {
+  if (val === true) return "1";
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === "0" || trimmed === "false") return undefined;
+    return trimmed;
+  }
+  return undefined;
+}
+
 export function savePendingDeepLink(link: PendingDeepLink): void {
-  if (!link.requestId && !link.openChat && !link.supportChat) return;
-  safeSetStorage("session", DEEP_LINK_STORAGE_KEY, JSON.stringify(link));
+  const requestId = normalizeDeepLinkValue(link.requestId);
+  const openChat = normalizeDeepLinkValue(link.openChat);
+  const supportChat = normalizeDeepLinkValue(link.supportChat);
+
+  if (!requestId && !openChat && !supportChat) return;
+
+  if (requestId) saveSessionValue(PENDING_REQUEST_STORAGE_KEY, requestId);
+  if (openChat) saveSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY, openChat);
+  if (supportChat) {
+    saveSessionValue(PENDING_SUPPORT_CHAT_STORAGE_KEY, supportChat);
+  }
+
+  safeSetStorage(
+    "session",
+    DEEP_LINK_STORAGE_KEY,
+    JSON.stringify({
+      ...(requestId ? { requestId } : {}),
+      ...(openChat ? { openChat } : {}),
+      ...(supportChat ? { supportChat } : {}),
+    })
+  );
 }
 
 export function readPendingDeepLink(): PendingDeepLink | null {
-  const raw = safeGetStorage("session", DEEP_LINK_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as PendingDeepLink;
-    if (
-      !parsed ||
-      (!parsed.requestId && !parsed.openChat && !parsed.supportChat)
-    ) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
+  const legacyReq = normalizeDeepLinkValue(
+    readSessionValue(PENDING_REQUEST_STORAGE_KEY)
+  );
+  const legacyOpenChat = normalizeDeepLinkValue(
+    readSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY)
+  );
+  const legacySupportChat = normalizeDeepLinkValue(
+    readSessionValue(PENDING_SUPPORT_CHAT_STORAGE_KEY)
+  );
 
-export function consumePendingDeepLink(): PendingDeepLink | null {
-  const link = readPendingDeepLink();
-  safeRemoveStorage("session", DEEP_LINK_STORAGE_KEY);
-  return link;
+  let structured: PendingDeepLink = {};
+  const raw = safeGetStorage("session", DEEP_LINK_STORAGE_KEY);
+  if (raw) {
+    try {
+      structured = (JSON.parse(raw) as PendingDeepLink) || {};
+    } catch {
+      structured = {};
+    }
+  }
+
+  const requestId = normalizeDeepLinkValue(structured.requestId) || legacyReq;
+  const openChat =
+    normalizeDeepLinkValue(structured.openChat) || legacyOpenChat;
+  const supportChat =
+    normalizeDeepLinkValue(structured.supportChat) || legacySupportChat;
+
+  if (!requestId && !openChat && !supportChat) return null;
+
+  return {
+    ...(requestId ? { requestId } : {}),
+    ...(openChat ? { openChat } : {}),
+    ...(supportChat ? { supportChat } : {}),
+  };
 }
 
 export function clearPendingDeepLink(): void {
   safeRemoveStorage("session", DEEP_LINK_STORAGE_KEY);
+  removeSessionValue(PENDING_REQUEST_STORAGE_KEY);
+  removeSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY);
+  removeSessionValue(PENDING_SUPPORT_CHAT_STORAGE_KEY);
+}
+
+export function consumePendingDeepLink(): PendingDeepLink | null {
+  const link = readPendingDeepLink();
+  clearPendingDeepLink();
+  return link;
 }
 
 export function captureDeepLinkFromUrl(): PendingDeepLink | null {
   if (!isWebBrowser()) return null;
   try {
     const params = new URLSearchParams(window.location.search);
-    const requestId = params.get("requestId")?.trim() || undefined;
-    const openChat =
-      params.get("openChat") === "1" || params.get("openChat") === "true";
-    const supportChat =
-      params.get("supportChat") === "1" || params.get("supportChat") === "true";
+    const requestId = normalizeDeepLinkValue(params.get("requestId"));
+    const openChat = normalizeDeepLinkValue(params.get("openChat"));
+    const supportChat = normalizeDeepLinkValue(params.get("supportChat"));
 
     if (!requestId && !openChat && !supportChat) {
       return readPendingDeepLink();
@@ -118,8 +206,8 @@ export function captureDeepLinkFromUrl(): PendingDeepLink | null {
 
     const link: PendingDeepLink = {
       ...(requestId ? { requestId } : {}),
-      ...(openChat ? { openChat: true } : {}),
-      ...(supportChat ? { supportChat: true } : {}),
+      ...(openChat ? { openChat } : {}),
+      ...(supportChat ? { supportChat } : {}),
     };
     savePendingDeepLink(link);
     return link;
@@ -128,8 +216,22 @@ export function captureDeepLinkFromUrl(): PendingDeepLink | null {
   }
 }
 
+export function hasDeepLinkInCurrentUrl(): boolean {
+  if (!isWebBrowser()) return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(
+      normalizeDeepLinkValue(params.get("requestId")) ||
+        normalizeDeepLinkValue(params.get("openChat")) ||
+        normalizeDeepLinkValue(params.get("supportChat"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
-// Handoff del cotizador del Hero (Landing 2.0 -> /register -> /parent)
+// Handoff del cotizador del Hero (Landing 2.0 -> /register o /parent)
 // ---------------------------------------------------------------------------
 
 export function saveLandingSearchDraft(
@@ -180,76 +282,146 @@ export function clearLandingSearchDraft(): void {
   safeRemoveStorage("local", LANDING_SEARCH_STORAGE_KEY);
 }
 
+export function clearAllPendingRoutingState(): void {
+  clearPendingDeepLink();
+  clearLandingSearchDraft();
+}
+
 // ---------------------------------------------------------------------------
-// Construcción de rutas por rol y creación segura de perfiles
+// Construcción segura de URL de destino (soporta "/admin" o "admin")
 // ---------------------------------------------------------------------------
 
+function resolveBasePath(
+  roleOrPath: string | null | undefined,
+  isAdmin = false
+): "/parent" | "/babysitter" | "/admin" {
+  const cleaned = String(roleOrPath || "")
+    .trim()
+    .toLowerCase();
+
+  // Si se pasó una ruta explícita ("/admin", "/parent", "/babysitter"), respetarla siempre
+  if (cleaned === "/admin") return "/admin";
+  if (cleaned === "/babysitter") return "/babysitter";
+  if (cleaned === "/parent") return "/parent";
+
+  if (cleaned === "admin") return "/admin";
+  if (cleaned === "babysitter") return "/babysitter";
+  if (cleaned === "parent") return "/parent";
+
+  return isAdmin ? "/admin" : "/parent";
+}
+
 export function buildPanelTargetUrl(
-  role: string | null | undefined,
+  roleOrPath: string | null | undefined,
   second?: PendingDeepLink | boolean | null,
   third?: PendingDeepLink | boolean | null
 ): string {
   let isAdmin = false;
-  let deepLink: PendingDeepLink | null = null;
+  let explicitDeepLink: PendingDeepLink | null = null;
 
   if (typeof second === "boolean") {
     isAdmin = second;
     if (third && typeof third === "object") {
-      deepLink = third;
+      explicitDeepLink = third;
     }
   } else {
     if (second && typeof second === "object") {
-      deepLink = second;
+      explicitDeepLink = second;
     }
     if (typeof third === "boolean") {
       isAdmin = third;
     }
   }
 
-  let base = "/parent";
-  if (isAdmin || role === "admin") {
-    base = "/admin";
-  } else if (role === "babysitter") {
-    base = "/babysitter";
-  } else if (role === "parent") {
-    base = "/parent";
-  }
+  const base = resolveBasePath(roleOrPath, isAdmin);
+  const storedLink = consumePendingDeepLink();
+
+  const requestId =
+    normalizeDeepLinkValue(explicitDeepLink?.requestId) ||
+    normalizeDeepLinkValue(storedLink?.requestId);
+  const openChat =
+    normalizeDeepLinkValue(explicitDeepLink?.openChat) ||
+    normalizeDeepLinkValue(storedLink?.openChat);
+  const supportChat =
+    normalizeDeepLinkValue(explicitDeepLink?.supportChat) ||
+    normalizeDeepLinkValue(storedLink?.supportChat);
 
   const params = new URLSearchParams();
-  if (deepLink?.requestId) params.set("requestId", deepLink.requestId);
-  if (deepLink?.openChat) params.set("openChat", "1");
-  if (deepLink?.supportChat) params.set("supportChat", "1");
+  if (requestId) params.set("requestId", requestId);
+  if (openChat) params.set("openChat", openChat);
+  if (supportChat) params.set("supportChat", supportChat);
 
   const qs = params.toString();
   return qs ? `${base}?${qs}` : base;
 }
 
-function splitFullName(
+// ---------------------------------------------------------------------------
+// Creación segura de perfiles (acepta objeto `user` de Supabase o `userId: string`)
+// ---------------------------------------------------------------------------
+
+type UserOrId =
+  | string
+  | {
+      id: string;
+      email?: string | null;
+      user_metadata?: {
+        full_name?: string;
+        name?: string;
+      } | null;
+    };
+
+function extractUserIdentity(
+  userOrId: UserOrId,
   fullName?: string,
   email?: string
 ): {
+  userId: string;
   firstName: string;
   lastName: string;
   displayName: string;
 } {
-  const cleaned = (fullName || "").trim();
+  const userId = typeof userOrId === "string" ? userOrId : userOrId.id;
+  const resolvedEmail =
+    email || (typeof userOrId === "object" ? userOrId.email || "" : "");
+  const resolvedName =
+    fullName ||
+    (typeof userOrId === "object"
+      ? userOrId.user_metadata?.full_name || userOrId.user_metadata?.name || ""
+      : "");
+
+  const cleaned = resolvedName.trim();
   if (cleaned) {
     const parts = cleaned.split(/\s+/);
-    const firstName = parts[0] || "";
-    const lastName = parts.slice(1).join(" ");
-    return { firstName, lastName, displayName: cleaned };
+    return {
+      userId,
+      firstName: parts[0] || "",
+      lastName: parts.slice(1).join(" "),
+      displayName: cleaned,
+    };
   }
 
-  const emailPrefix = (email || "").split("@")[0]?.trim() || "Usuario";
-  return { firstName: emailPrefix, lastName: "", displayName: emailPrefix };
+  const emailPrefix = resolvedEmail.split("@")[0]?.trim() || "Usuario";
+  return {
+    userId,
+    firstName: emailPrefix,
+    lastName: "",
+    displayName: emailPrefix,
+  };
 }
 
 export async function ensureSubProfileForRole(
-  userId: string,
+  userOrId: UserOrId,
   role: "parent" | "babysitter",
   fullName?: string,
   email?: string
 ): Promise<void> {
+  const { userId, firstName, lastName } = extractUserIdentity(
+    userOrId,
+    fullName,
+    email
+  );
+  if (!userId) return;
+
   if (role === "parent") {
     const { data: existing } = await supabase
       .from("parent_profiles")
@@ -270,7 +442,6 @@ export async function ensureSubProfileForRole(
     .maybeSingle();
 
   if (!existingSitter) {
-    const { firstName, lastName } = splitFullName(fullName, email);
     await supabase.from("babysitter_profiles").insert({
       id: userId,
       first_name: firstName,
@@ -281,12 +452,17 @@ export async function ensureSubProfileForRole(
 }
 
 export async function createProfileForRole(
-  userId: string,
+  userOrId: UserOrId,
   role: "parent" | "babysitter",
   fullName?: string,
   email?: string
 ): Promise<void> {
-  const { displayName } = splitFullName(fullName, email);
+  const { userId, displayName } = extractUserIdentity(
+    userOrId,
+    fullName,
+    email
+  );
+  if (!userId) return;
 
   const { data: existingProfile } = await supabase
     .from("profiles")
@@ -301,7 +477,7 @@ export async function createProfileForRole(
       role,
     });
   } else if (!existingProfile.role) {
-    // Nunca sobrescribir is_admin ni el rol si ya estaba asignado
+    // Nunca sobrescribir is_admin ni un rol ya asignado
     await supabase
       .from("profiles")
       .update({
@@ -311,5 +487,5 @@ export async function createProfileForRole(
       .eq("id", userId);
   }
 
-  await ensureSubProfileForRole(userId, role, displayName, email);
+  await ensureSubProfileForRole(userOrId, role, displayName, email);
 }
