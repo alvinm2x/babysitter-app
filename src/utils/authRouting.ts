@@ -26,20 +26,29 @@ function isWebBrowser(): boolean {
   return Platform.OS === "web" && typeof window !== "undefined";
 }
 
-function safeGetStorage(storage: "session" | "local", key: string): string | null {
+function safeGetStorage(
+  storage: "session" | "local",
+  key: string
+): string | null {
   if (!isWebBrowser()) return null;
   try {
-    const store = storage === "session" ? window.sessionStorage : window.localStorage;
+    const store =
+      storage === "session" ? window.sessionStorage : window.localStorage;
     return store.getItem(key);
   } catch {
     return null;
   }
 }
 
-function safeSetStorage(storage: "session" | "local", key: string, value: string): void {
+function safeSetStorage(
+  storage: "session" | "local",
+  key: string,
+  value: string
+): void {
   if (!isWebBrowser()) return;
   try {
-    const store = storage === "session" ? window.sessionStorage : window.localStorage;
+    const store =
+      storage === "session" ? window.sessionStorage : window.localStorage;
     store.setItem(key, value);
   } catch {
     // Ignorar errores de almacenamiento en modo incógnito restringido
@@ -49,7 +58,8 @@ function safeSetStorage(storage: "session" | "local", key: string, value: string
 function safeRemoveStorage(storage: "session" | "local", key: string): void {
   if (!isWebBrowser()) return;
   try {
-    const store = storage === "session" ? window.sessionStorage : window.localStorage;
+    const store =
+      storage === "session" ? window.sessionStorage : window.localStorage;
     store.removeItem(key);
   } catch {
     // noop
@@ -70,7 +80,10 @@ export function readPendingDeepLink(): PendingDeepLink | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as PendingDeepLink;
-    if (!parsed || (!parsed.requestId && !parsed.openChat && !parsed.supportChat)) {
+    if (
+      !parsed ||
+      (!parsed.requestId && !parsed.openChat && !parsed.supportChat)
+    ) {
       return null;
     }
     return parsed;
@@ -94,7 +107,8 @@ export function captureDeepLinkFromUrl(): PendingDeepLink | null {
   try {
     const params = new URLSearchParams(window.location.search);
     const requestId = params.get("requestId")?.trim() || undefined;
-    const openChat = params.get("openChat") === "1" || params.get("openChat") === "true";
+    const openChat =
+      params.get("openChat") === "1" || params.get("openChat") === "true";
     const supportChat =
       params.get("supportChat") === "1" || params.get("supportChat") === "true";
 
@@ -172,11 +186,28 @@ export function clearLandingSearchDraft(): void {
 
 export function buildPanelTargetUrl(
   role: string | null | undefined,
-  deepLink?: PendingDeepLink | null,
-  isAdmin?: boolean
+  second?: PendingDeepLink | boolean | null,
+  third?: PendingDeepLink | boolean | null
 ): string {
+  let isAdmin = false;
+  let deepLink: PendingDeepLink | null = null;
+
+  if (typeof second === "boolean") {
+    isAdmin = second;
+    if (third && typeof third === "object") {
+      deepLink = third;
+    }
+  } else {
+    if (second && typeof second === "object") {
+      deepLink = second;
+    }
+    if (typeof third === "boolean") {
+      isAdmin = third;
+    }
+  }
+
   let base = "/parent";
-  if (role === "admin" || (isAdmin && !role)) {
+  if (isAdmin || role === "admin") {
     base = "/admin";
   } else if (role === "babysitter") {
     base = "/babysitter";
@@ -193,7 +224,10 @@ export function buildPanelTargetUrl(
   return qs ? `${base}?${qs}` : base;
 }
 
-function splitFullName(fullName?: string, email?: string): {
+function splitFullName(
+  fullName?: string,
+  email?: string
+): {
   firstName: string;
   lastName: string;
   displayName: string;
