@@ -1,1564 +1,2518 @@
 import BrandLogo from "@/components/BrandLogo";
-import {
-  completeGoogleOidcFromUrl,
-  consumePendingGoogleRole,
-} from "@/components/GoogleSignInButton";
+import { completeGoogleOidcFromUrl } from "@/components/GoogleSignInButton";
 import TermsModal from "@/components/TermsModal";
-import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import {
-  PENDING_OPEN_CHAT_STORAGE_KEY,
-  PENDING_REQUEST_STORAGE_KEY,
-  PENDING_SUPPORT_CHAT_STORAGE_KEY,
   buildPanelTargetUrl,
-  createProfileForRole,
-  ensureSubProfileForRole,
-  saveSessionValue,
+  captureDeepLinkFromUrl,
+  consumePendingDeepLink,
+  LandingMoment,
+  saveLandingSearchDraft,
 } from "@/utils/authRouting";
-import { TERMS_VERSION } from "@/utils/chileBankUtils";
+import {
+  DEFAULT_COMMISSION_RATE,
+  DEFAULT_PAYMENT_MODE,
+  normalizePaymentMode,
+  PaymentMode,
+} from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import {
   ArrowRight,
-  Camera,
+  BadgeCheck,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ClipboardCheck,
   Clock,
+  Eye,
   EyeOff,
-  FileText,
-  Heart,
-  Home,
+  FileCheck2,
+  HeartHandshake,
   Lock,
   MapPin,
   MessageCircle,
+  Minus,
   Moon,
+  Plus,
   ShieldCheck,
-  Unlock,
-  User,
-  Users,
-  Wallet,
+  Sparkles,
+  Sun,
+  UserCheck,
 } from "lucide-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
+  Image,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
-  View,
   useWindowDimensions,
+  View,
 } from "react-native";
+
+// Paleta oficial Ruta C ("Boutique Urbano")
+const PALETTE = {
+  canvas: "#FAF7F5",
+  surface: "#FFFFFF",
+  surfaceSoft: "#F3EEEA",
+  ink: "#231F28",
+  inkMuted: "#5E5868",
+  inkSubtle: "#7A7485",
+  indigo: "#333C6B",
+  indigoDark: "#242B50",
+  indigoSoft: "#ECEFF8",
+  sage: "#4E8C7D",
+  sageDark: "#36685C",
+  sageSoft: "#E7F3F0",
+  peach: "#E29578",
+  peachDark: "#B96749",
+  peachSoft: "#FDF1EC",
+  border: "#E8E1DC",
+  borderStrong: "#D8CEC7",
+};
+
+const FONT = {
+  regular: "PlusJakartaSans_400Regular",
+  medium: "PlusJakartaSans_500Medium",
+  semibold: "PlusJakartaSans_600SemiBold",
+  bold: "PlusJakartaSans_700Bold",
+};
 
 const ACTIVE_COMMUNES = [
   "Las Condes",
-  "Providencia",
   "Vitacura",
+  "Providencia",
   "Ñuñoa",
   "Lo Barnechea",
   "La Reina",
-  "Peñalolén",
-  "Santiago Centro",
+  "Macul",
+  "Santiago",
+] as const;
+
+const MOMENT_OPTIONS: {
+  key: LandingMoment;
+  label: string;
+  shortHint: string;
+  icon: "sun" | "moon" | "sparkles";
+}[] = [
+  { key: "day", label: "Día", shortHint: "07:00 – 19:00", icon: "sun" },
+  { key: "night", label: "Noche", shortHint: "19:00 – 00:00", icon: "moon" },
+  {
+    key: "overnight",
+    label: "Trasnoche",
+    shortHint: "Hasta 06:00",
+    icon: "sparkles",
+  },
 ];
 
-const VERIFICATION_STEPS = [
-  {
-    key: "identity",
-    icon: "user",
-    title: "Identidad confirmada",
-    desc: "Validamos identidad y datos reales de cada postulante sin almacenar copias de carnet ni PDFs (Ley 21.719).",
-  },
-  {
-    key: "inhabilidades",
-    icon: "clipboard",
-    title: "Registro de Inhabilidades",
-    desc: "Consultamos el Registro Nacional de Inhabilidades del Registro Civil para trabajar con menores.",
-  },
-  {
-    key: "interview",
-    icon: "chat",
-    title: "Entrevista personal",
-    desc: "Conversamos directamente con cada niñera para evaluar su trato, experiencia y disponibilidad real.",
-  },
-  {
-    key: "quality",
-    icon: "camera",
-    title: "Perfil y foto revisados",
-    desc: "Verificamos biografía y foto de rostro privada antes de activar el sello Perfil Verificado.",
-  },
-] as const;
+const QUICK_HOURS = [2, 4, 6, 8];
 
-const HOW_IT_WORKS_STEPS = [
-  {
-    num: "1",
-    title: "Elige día, horario y comuna",
-    desc: "Busca niñeras verificadas disponibles para tu bloque exacto, incluso turnos trasnoche hasta las 06:00.",
-  },
-  {
-    num: "2",
-    title: "Envía tu solicitud sin cobro",
-    desc: "Revisa experiencia, verificación y valor total transparente. No se realiza ningún cobro al solicitar.",
-  },
-  {
-    num: "3",
-    title: "Confirma con Pago Protegido",
-    desc: "Al aceptar la niñera y acreditarse el Pago Protegido, se desbloquean foto, dirección exacta y chat en vivo.",
-  },
-] as const;
+interface PreviewCard {
+  card_idx: number;
+  initials: string;
+  commune: string;
+  hourly_rate: number;
+  experience_years: number;
+  rating: number;
+  reviews_count: number;
+  supports_overnight: boolean;
+  identity_checked: boolean;
+  inhabilidades_checked: boolean;
+  inhabilidades_checked_at: string | null;
+  has_verified_photo: boolean;
+}
+
+interface LandingPreviewResponse {
+  commune: string;
+  moment: LandingMoment;
+  hours: number;
+  match_scope: "exact" | "commune" | "santiago";
+  exact_count: number;
+  commune_count: number;
+  santiago_count: number;
+  min_hourly_rate: number;
+  max_hourly_rate: number;
+  estimated_min_total: number;
+  estimated_max_total: number;
+  payment_mode: string;
+  active_commission_rate: number;
+  preview_cards: PreviewCard[];
+}
 
 const FAQ_ITEMS = [
   {
-    id: "verification",
-    question: "¿Qué revisa MiBabysitter antes de aprobar a una niñera?",
-    answer:
-      "Cada perfil pasa por un filtro manual antes de publicarse: confirmación de identidad, consulta en el Registro Nacional de Inhabilidades (Registro Civil), entrevista personal y revisión de perfil y foto. En cada perfil verás el detalle de los controles realizados.",
-    legalSection: "verification" as const,
-    legalLabel: "Ver alcance de verificación",
+    q: "¿Cómo verifican a cada niñera antes de que aparezca en la app?",
+    a: "Ningún perfil se publica de forma automática. Nuestro equipo revisa manualmente 4 controles antes de aprobar: confirmación de identidad, consulta en el Registro de Inhabilidades para trabajar con menores (SRCEI) con mes y año visibles en el perfil, contacto/entrevista directa y revisión de foto y perfil completo.",
   },
   {
-    id: "privacy",
-    question: "¿Cuándo se ven la foto de la niñera y mi dirección exacta?",
-    answer:
-      "Mientras buscas o esperas respuesta, solo se muestran iniciales y la comuna con un radio aproximado (~600 m). Al confirmarse el turno con Pago Protegido, se desbloquean la foto verificada de la niñera, tu dirección exacta y el WhatsApp. Al finalizar, todo vuelve a archivarse.",
-    legalSection: "privacy" as const,
-    legalLabel: "Ver política de privacidad",
+    q: "¿Cómo funciona el Pago Protegido?",
+    a: "Cuando la niñera acepta tu solicitud, realizas el pago de tu turno a través de MiBabysitter. El monto queda recaudado y resguardado hasta el término del turno y se liquida a la niñera en 24–48 horas hábiles. No agregamos cargos extra sobre la tarifa por hora que ves publicada.",
   },
   {
-    id: "escrow",
-    question: "¿Cómo funciona el Pago Protegido?",
-    answer:
-      "Solicitar una niñera no tiene costo. Solo cuando ella acepta se activa el Pago Protegido: MiBabysitter resguarda el monto hasta el término del turno y luego transfiere la ganancia líquida a la niñera en 24–48 horas hábiles. Contamos con política clara de cancelación y reembolso.",
-    legalSection: "mandate" as const,
-    legalLabel: "Ver mandato y cancelaciones",
+    q: "¿Por qué veo iniciales en vez de la foto antes de confirmar?",
+    a: "Aplicamos Privacidad Escalonada para proteger los datos personales de nuestras niñeras y de las familias (Ley 21.719). En cuanto se confirma tu turno con Pago Protegido, se desbloquean automáticamente la foto verificada ampliable, tu dirección exacta y el contacto directo por WhatsApp y chat.",
   },
   {
-    id: "relationship",
-    question: "¿MiBabysitter es una agencia o existe vínculo laboral?",
-    answer:
-      "No. MiBabysitter.cl es una plataforma tecnológica de intermediación donde cada niñera opera de forma independiente, define su propia tarifa, comunas y bloques horarios, y decide libremente qué turnos tomar.",
-    legalSection: undefined,
-    legalLabel: "Leer términos completos",
+    q: "¿Puedo reservar turnos nocturnos o con trasnoche hasta la madrugada?",
+    a: "Sí. Puedes agendar turnos continuos de 2 a 12 horas, con inicio entre las 07:00 y las 23:30 y término hasta las 06:00 del día siguiente. Para turnos trasnoche filtramos únicamente niñeras que habilitaron esa disponibilidad y solicitamos un contacto de emergencia familiar.",
+  },
+  {
+    q: "¿Qué pasa si necesito cancelar un turno ya confirmado?",
+    a: "Si cancelas con al menos 12 horas de anticipación (o dentro de los primeros 15 minutos tras confirmar si faltan más de 2 horas para el turno), corresponde reembolso del 100%. Con menos de 12 horas se retiene un 50% para compensar la reserva del horario. Si cancela la niñera, se reembolsa el 100%.",
   },
 ];
 
-export default function LandingScreen() {
+function formatClp(amount: number): string {
+  const rounded = Math.round(amount || 0);
+  return "$" + rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function formatMonthYear(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const months = [
+    "Ene",
+    "Feb",
+    "Mar",
+    "Abr",
+    "May",
+    "Jun",
+    "Jul",
+    "Ago",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dic",
+  ];
+  return `${months[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function getPaymentTrustCopy(mode: PaymentMode): string {
+  if (mode === "pilot_free") return "Piloto activo sin comisión";
+  if (mode === "flow_live" || mode === "flow_sandbox") {
+    return "Pago Protegido online";
+  }
+  return "Pago Protegido por transferencia";
+}
+
+export default function LandingPage() {
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const isWide = width >= 680;
+  const isDesktop = width >= 960;
+  const isTablet = width >= 680;
 
-  const {
-    requestId: paramRequestId,
-    openChat: paramOpenChat,
-    supportChat: paramSupportChat,
-    email: paramEmail,
-    preview: paramPreview,
-  } = useLocalSearchParams<{
-    requestId?: string;
-    openChat?: string;
-    supportChat?: string;
-    email?: string;
-    preview?: string;
-  }>();
+  const scrollRef = useRef<ScrollView>(null);
+  const sectionOffsets = useRef<Record<string, number>>({});
 
-  const [checkingSession, setCheckingSession] = useState(true);
-  const [openFaqId, setOpenFaqId] = useState<string | null>("verification");
-  const [showTermsModal, setShowTermsModal] = useState(false);
-  const [termsHighlight, setTermsHighlight] = useState<
-    "mandate" | "cancellation" | "privacy" | "verification" | undefined
-  >(undefined);
+  // Estado de sesión / OIDC / preview admin
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [isAdminPreview, setIsAdminPreview] = useState(false);
 
-  const isRoutingRef = useRef(false);
+  // Estado del Hero interactivo
+  const [selectedCommune, setSelectedCommune] = useState<string>("Las Condes");
+  const [showCommuneList, setShowCommuneList] = useState(false);
+  const [selectedMoment, setSelectedMoment] = useState<LandingMoment>("night");
+  const [selectedHours, setSelectedHours] = useState<number>(4);
 
-  const showAlert = (title: string, message: string) => {
-    if (Platform.OS === "web") {
-      alert(`${title}: ${message}`);
-    } else {
-      Alert.alert(title, message);
-    }
-  };
+  // Preview desde RPC pública
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewData, setPreviewData] = useState<LandingPreviewResponse | null>(
+    null,
+  );
+  const [paymentMode, setPaymentMode] =
+    useState<PaymentMode>(DEFAULT_PAYMENT_MODE);
+  const [commissionRate, setCommissionRate] = useState<number>(
+    DEFAULT_COMMISSION_RATE,
+  );
 
-  const openTerms = (
-    section?: "mandate" | "cancellation" | "privacy" | "verification",
-  ) => {
-    setTermsHighlight(section);
-    setShowTermsModal(true);
-  };
+  // Estados interactivos de secciones inferiores
+  const [privacyUnlockedDemo, setPrivacyUnlockedDemo] = useState(false);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+  const [termsVisible, setTermsVisible] = useState(false);
 
-  const routeAuthenticatedUser = async (user: any, preferPush = false) => {
-    if (!user || isRoutingRef.current) return;
-    isRoutingRef.current = true;
-
-    try {
-      const { data: profile, error } = await supabase
-        .from("profiles")
-        .select("is_admin, role")
-        .eq("id", user.id)
-        .maybeSingle();
-
-      if (error) {
-        console.error("Error leyendo perfil en portada:", error.message);
-      }
-
-      if (profile?.is_admin) {
-        consumePendingGoogleRole();
-        router.replace("/login" as any);
-        return;
-      }
-
-      const navigatePanel = (basePath: "/parent" | "/babysitter") => {
-        const target = buildPanelTargetUrl(basePath, {
-          requestId: paramRequestId ? String(paramRequestId) : undefined,
-          openChat: paramOpenChat ? String(paramOpenChat) : undefined,
-          supportChat: paramSupportChat ? String(paramSupportChat) : undefined,
-        });
-        if (preferPush) {
-          router.push(target as any);
-        } else {
-          router.replace(target as any);
-        }
-      };
-
-      if (profile?.role === "babysitter") {
-        consumePendingGoogleRole();
-        await ensureSubProfileForRole(user, "babysitter");
-        navigatePanel("/babysitter");
-        return;
-      }
-
-      if (profile?.role === "parent") {
-        consumePendingGoogleRole();
-        await ensureSubProfileForRole(user, "parent");
-        navigatePanel("/parent");
-        return;
-      }
-
-      const preselectedRole = consumePendingGoogleRole();
-      if (preselectedRole) {
-        await createProfileForRole(user, preselectedRole);
-        navigatePanel(preselectedRole === "parent" ? "/parent" : "/babysitter");
-        return;
-      }
-
-      const metadataRole = user.user_metadata?.role;
-      if (metadataRole === "parent" || metadataRole === "babysitter") {
-        await createProfileForRole(user, metadataRole);
-        navigatePanel(metadataRole === "parent" ? "/parent" : "/babysitter");
-        return;
-      }
-
-      // Usuario autenticado sin rol aún (ej: primera vez con Google) -> selector en /login
-      router.replace("/login" as any);
-    } catch (err: any) {
-      showAlert(
-        "Error al iniciar sesión",
-        err?.message || "Intenta nuevamente.",
-      );
-      setCheckingSession(false);
-    } finally {
-      isRoutingRef.current = false;
-    }
-  };
-
+  // -------------------------------------------------------------------------
+  // 1. Auth bypass, retorno Google OIDC, recovery, deep links y ?preview=1
+  // -------------------------------------------------------------------------
   useEffect(() => {
-    if (paramRequestId) {
-      saveSessionValue(PENDING_REQUEST_STORAGE_KEY, String(paramRequestId));
-    }
-    if (paramOpenChat) {
-      saveSessionValue(PENDING_OPEN_CHAT_STORAGE_KEY, String(paramOpenChat));
-    }
-    if (paramSupportChat) {
-      saveSessionValue(
-        PENDING_SUPPORT_CHAT_STORAGE_KEY,
-        String(paramSupportChat),
-      );
-    }
+    let active = true;
 
-    const initLandingAuth = async () => {
-      const isPreviewMode = String(paramPreview || "") === "1";
+    async function bootLanding() {
+      try {
+        let previewFlag = false;
 
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        const hash = window.location.hash || "";
-        const search = window.location.search || "";
-        const urlInfo = hash || search;
+        if (Platform.OS === "web" && typeof window !== "undefined") {
+          const searchParams = new URLSearchParams(window.location.search);
+          const hashStr = window.location.hash || "";
 
-        if (urlInfo.includes("type=recovery")) {
-          setCheckingSession(false);
-          router.replace("/update-password");
-          return;
-        }
-
-        const oidcResult = await completeGoogleOidcFromUrl();
-        if (oidcResult.handled) {
-          if (oidcResult.user) {
-            await routeAuthenticatedUser(oidcResult.user, true);
+          // Recuperación de contraseña desde correo Supabase
+          if (
+            searchParams.get("type") === "recovery" ||
+            hashStr.includes("type=recovery")
+          ) {
+            router.replace("/update-password");
             return;
           }
-          if (oidcResult.error) {
-            showAlert("Error con Google", oidcResult.error);
+
+          previewFlag = searchParams.get("preview") === "1";
+          captureDeepLinkFromUrl();
+
+          // Completar Google OIDC si volvió con id_token en el hash
+          if (hashStr.includes("id_token=")) {
+            await completeGoogleOidcFromUrl();
           }
-          router.replace("/login" as any);
+        }
+
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!active) return;
+
+        if (session?.user) {
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("role, is_admin")
+            .eq("id", session.user.id)
+            .maybeSingle();
+
+          if (!active) return;
+
+          if (previewFlag && profile?.is_admin) {
+            setIsAdminPreview(true);
+            setCheckingAuth(false);
+            return;
+          }
+
+          if (!profile?.role && !profile?.is_admin) {
+            // Usuario nuevo desde Google OIDC sin rol elegido todavía
+            router.replace("/login");
+            return;
+          }
+
+          const deepLink = consumePendingDeepLink();
+          const target = buildPanelTargetUrl(
+            profile?.role,
+            deepLink,
+            Boolean(profile?.is_admin),
+          );
+          router.replace(target as any);
           return;
         }
+      } catch {
+        // Si falla el check de sesión, mostramos la portada pública igualmente
+      } finally {
+        if (active) {
+          setCheckingAuth(false);
+        }
       }
+    }
 
-      if (isPreviewMode) {
-        setCheckingSession(false);
-        return;
-      }
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (session?.user) {
-        await routeAuthenticatedUser(session.user, false);
-        return;
-      }
-
-      // Si viene desde un deep link de correo sin sesión activa, llevar directo a /login
-      if (paramRequestId || paramOpenChat || paramSupportChat || paramEmail) {
-        const qp: string[] = [];
-        if (paramRequestId)
-          qp.push(`requestId=${encodeURIComponent(String(paramRequestId))}`);
-        if (paramOpenChat)
-          qp.push(`openChat=${encodeURIComponent(String(paramOpenChat))}`);
-        if (paramSupportChat)
-          qp.push(
-            `supportChat=${encodeURIComponent(String(paramSupportChat))}`,
-          );
-        if (paramEmail)
-          qp.push(`email=${encodeURIComponent(String(paramEmail))}`);
-        router.replace(`/login?${qp.join("&")}` as any);
-        return;
-      }
-
-      setCheckingSession(false);
+    bootLanding();
+    return () => {
+      active = false;
     };
+  }, [router]);
 
-    initLandingAuth();
-  }, [
-    router,
-    paramRequestId,
-    paramOpenChat,
-    paramSupportChat,
-    paramEmail,
-    paramPreview,
-  ]);
+  // -------------------------------------------------------------------------
+  // 2. Consultar modo de pago inicial silenciosamente al abrir la portada
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    if (checkingAuth) return;
+    let mounted = true;
+    (async () => {
+      try {
+        const { data } = await supabase.rpc("get_public_landing_preview", {
+          p_commune: "Las Condes",
+          p_moment: "night",
+          p_hours: 4,
+        });
+        if (!mounted || !data) return;
+        const parsed = data as LandingPreviewResponse;
+        if (parsed.payment_mode) {
+          setPaymentMode(normalizePaymentMode(parsed.payment_mode));
+        }
+        if (typeof parsed.active_commission_rate === "number") {
+          setCommissionRate(parsed.active_commission_rate);
+        }
+      } catch {
+        // Mantener valores por defecto
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [checkingAuth]);
 
-  const renderVerificationIcon = (type: string) => {
-    switch (type) {
-      case "user":
-        return <User size={18} color={COLORS.statusSuccess} strokeWidth={2} />;
-      case "clipboard":
-        return (
-          <ClipboardCheck
-            size={18}
-            color={COLORS.statusSuccess}
-            strokeWidth={2}
-          />
+  const runLivePreview = useCallback(
+    async (commune: string, moment: LandingMoment, hours: number) => {
+      setPreviewLoading(true);
+      setPreviewError(null);
+      try {
+        const { data, error } = await supabase.rpc(
+          "get_public_landing_preview",
+          {
+            p_commune: commune,
+            p_moment: moment,
+            p_hours: hours,
+          },
         );
-      case "chat":
-        return (
-          <MessageCircle
-            size={18}
-            color={COLORS.statusSuccess}
-            strokeWidth={2}
-          />
+
+        if (error) {
+          throw error;
+        }
+
+        const parsed = data as LandingPreviewResponse;
+        setPreviewData(parsed);
+        if (parsed?.payment_mode) {
+          setPaymentMode(normalizePaymentMode(parsed.payment_mode));
+        }
+        if (typeof parsed?.active_commission_rate === "number") {
+          setCommissionRate(parsed.active_commission_rate);
+        }
+      } catch {
+        setPreviewError(
+          "No pudimos consultar la disponibilidad en este momento. Puedes continuar igualmente creando tu cuenta.",
         );
-      default:
-        return (
-          <Camera size={18} color={COLORS.statusSuccess} strokeWidth={2} />
-        );
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [],
+  );
+
+  const handleSearchPress = () => {
+    setShowCommuneList(false);
+    runLivePreview(selectedCommune, selectedMoment, selectedHours);
+  };
+
+  const handleOvernightShortcut = () => {
+    setSelectedMoment("overnight");
+    setSelectedHours(6);
+    setShowCommuneList(false);
+    runLivePreview(selectedCommune, "overnight", 6);
+    if (!isDesktop) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
     }
   };
 
-  if (checkingSession) {
+  const handleContinueWithSearch = () => {
+    saveLandingSearchDraft({
+      commune: selectedCommune,
+      moment: selectedMoment,
+      hours: selectedHours,
+    });
+    router.push("/register?role=parent&from=landing_hero" as any);
+  };
+
+  const scrollToSection = (key: string) => {
+    const y = sectionOffsets.current[key];
+    if (typeof y === "number") {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 76), animated: true });
+    }
+  };
+
+  const adjustHours = (delta: number) => {
+    setSelectedHours((prev) => Math.min(12, Math.max(2, prev + delta)));
+  };
+
+  if (checkingAuth) {
     return (
-      <View style={styles.checkingContainer}>
-        <BrandLogo variant="stacked" size={50} />
+      <View style={styles.loadingScreen}>
+        <BrandLogo variant="stacked" tone="brand" />
         <ActivityIndicator
-          size="large"
-          color={COLORS.brandIndigo}
+          size="small"
+          color={PALETTE.indigo}
           style={{ marginTop: 18 }}
         />
       </View>
     );
   }
 
+  const netBabysitterPct = Math.round((1 - commissionRate) * 1000) / 10;
+  const formattedNetPct = netBabysitterPct.toString().replace(".", ",");
+  const paymentTrustLabel = getPaymentTrustCopy(paymentMode);
+
+  const previewHeadline = (() => {
+    if (!previewData) return "";
+    if (previewData.match_scope === "exact") {
+      const noun =
+        previewData.exact_count === 1
+          ? "niñera verificada cubre"
+          : "niñeras verificadas cubren";
+      return `${previewData.exact_count} ${noun} ${previewData.commune}`;
+    }
+    if (previewData.match_scope === "commune") {
+      const noun =
+        previewData.commune_count === 1
+          ? "niñera verificada en"
+          : "niñeras verificadas en";
+      return `${previewData.commune_count} ${noun} ${previewData.commune} (agenda con anticipación para este bloque)`;
+    }
+    const noun =
+      previewData.santiago_count === 1
+        ? "niñera verificada activa"
+        : "niñeras verificadas activas";
+    return `${previewData.santiago_count} ${noun} en Santiago Oriente`;
+  })();
+
   return (
-    <View style={styles.pageBg}>
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.scrollContent}
-        stickyHeaderIndices={[0]}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* 1. HEADER STICKY MINIMAL */}
-        <View style={styles.stickyHeaderWrap}>
-          <View style={styles.headerInner}>
-            <BrandLogo variant="horizontal" size={28} />
-            <TouchableOpacity
-              style={styles.headerLoginBtn}
+    <View style={styles.pageRoot}>
+      {/* Banner exclusivo para Super Admin en modo ?preview=1 */}
+      {isAdminPreview && (
+        <View style={styles.adminPreviewBar}>
+          <View style={styles.adminPreviewInner}>
+            <Text style={styles.adminPreviewText}>
+              Vista previa de portada pública (?preview=1)
+            </Text>
+            <Pressable
+              onPress={() => router.replace("/admin" as any)}
+              style={styles.adminPreviewBtn}
+            >
+              <Text style={styles.adminPreviewBtnText}>Volver a /admin</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {/* Header sticky limpio */}
+      <View style={styles.headerWrapper}>
+        <View style={styles.headerInner}>
+          <Pressable
+            onPress={() =>
+              scrollRef.current?.scrollTo({ y: 0, animated: true })
+            }
+            accessibilityRole="button"
+          >
+            <BrandLogo variant="horizontal" tone="brand" />
+          </Pressable>
+
+          {isDesktop && (
+            <View style={styles.headerNavLinks}>
+              <Pressable
+                onPress={() => scrollToSection("verificacion")}
+                style={styles.navLinkBtn}
+              >
+                <Text style={styles.navLinkText}>Cómo verificamos</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => scrollToSection("pago-protegido")}
+                style={styles.navLinkBtn}
+              >
+                <Text style={styles.navLinkText}>Pago Protegido</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => scrollToSection("faq")}
+                style={styles.navLinkBtn}
+              >
+                <Text style={styles.navLinkText}>Preguntas</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => scrollToSection("nineras")}
+                style={styles.navLinkBtn}
+              >
+                <Text style={[styles.navLinkText, styles.navLinkHighlight]}>
+                  Soy niñera
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          <View style={styles.headerActions}>
+            <Pressable
               onPress={() => router.push("/login" as any)}
-              activeOpacity={0.82}
+              style={styles.headerLoginBtn}
             >
               <Text style={styles.headerLoginText}>Iniciar sesión</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* 2. HERO (ABOVE THE FOLD) */}
-        <View style={styles.sectionShell}>
-          <View style={[styles.heroCard, isWide && styles.heroCardWide]}>
-            <View style={styles.heroKickerPill}>
-              <ShieldCheck
-                size={13}
-                color={COLORS.statusSuccess}
-                strokeWidth={2.2}
-              />
-              <Text style={styles.heroKickerText}>
-                Santiago · Verificación manual
-              </Text>
-            </View>
-
-            <Text style={[styles.heroTitle, isWide && styles.heroTitleWide]}>
-              Niñeras verificadas manualmente para tu hogar en Santiago
-            </Text>
-
-            <Text style={styles.heroSubtitle}>
-              Entrevistamos y verificamos cada perfil antes de publicarlo.
-              Reserva con privacidad escalonada y Pago Protegido hasta el
-              término del turno.
-            </Text>
-
-            <View style={[styles.heroCtaGroup, isWide && styles.heroCtaRow]}>
-              <TouchableOpacity
-                style={[
-                  BUTTON_STYLES.primary,
-                  styles.heroPrimaryBtn,
-                  isWide && { flex: 1 },
-                ]}
+            </Pressable>
+            {isTablet && (
+              <Pressable
                 onPress={() => router.push("/register?role=parent" as any)}
-                activeOpacity={0.86}
+                style={styles.headerSignupBtn}
               >
-                <View style={styles.btnContentRow}>
-                  <Home size={17} color={COLORS.textInverse} strokeWidth={2} />
-                  <Text style={BUTTON_STYLES.primaryText}>
-                    Busco una niñera
-                  </Text>
-                  <ArrowRight
-                    size={16}
-                    color={COLORS.textInverse}
-                    strokeWidth={2.2}
-                  />
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  BUTTON_STYLES.secondary,
-                  styles.heroSecondaryBtn,
-                  isWide && { flex: 1 },
-                ]}
-                onPress={() => router.push("/register?role=babysitter" as any)}
-                activeOpacity={0.84}
-              >
-                <View style={styles.btnContentRow}>
-                  <Heart size={16} color={COLORS.brandSage} strokeWidth={2} />
-                  <Text style={BUTTON_STYLES.secondaryText}>
-                    Quiero trabajar como niñera
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.heroMicroCopy}>
-              Registro gratuito · Sin cobros al solicitar · Pago Protegido
-            </Text>
-
-            <View style={styles.heroProofBar}>
-              <View style={styles.heroProofItem}>
-                <CheckCircle2
-                  size={14}
-                  color={COLORS.statusSuccess}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.heroProofText}>
-                  Registro de Inhabilidades
-                </Text>
-              </View>
-              <View style={styles.heroProofItem}>
-                <Lock
-                  size={14}
-                  color={COLORS.brandPeachDark}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.heroProofText}>Privacidad escalonada</Text>
-              </View>
-              <View style={styles.heroProofItem}>
-                <Wallet
-                  size={14}
-                  color={COLORS.brandIndigo}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.heroProofText}>Pago Protegido</Text>
-              </View>
-            </View>
+                <Text style={styles.headerSignupText}>Crear cuenta</Text>
+              </Pressable>
+            )}
           </View>
         </View>
+      </View>
 
-        {/* 3. DEMOSTRADOR VISUAL: PRIVACIDAD ESCALONADA */}
-        <View style={styles.sectionShell}>
-          <View style={styles.sectionHeadingBlock}>
-            <Text style={styles.sectionEyebrow}>PRIVACIDAD ESCALONADA</Text>
-            <Text style={styles.sectionHeading}>
-              Cuidamos los datos de tu familia y de cada niñera en cada etapa
-            </Text>
-            <Text style={styles.sectionLead}>
-              A diferencia de grupos abiertos o clasificados, la información
-              sensible solo se comparte cuando hay una reserva confirmada.
-            </Text>
-          </View>
-
-          <View style={[styles.demoGrid, isWide && styles.twoColGrid]}>
-            {/* Estado 1: Al buscar y solicitar */}
-            <View style={[styles.demoCard, isWide && { flex: 1 }]}>
-              <View style={styles.demoStepBadgeNeutral}>
-                <EyeOff
-                  size={12}
-                  color={COLORS.brandIndigo}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.demoStepTextNeutral}>
-                  1. Al buscar y solicitar
-                </Text>
-              </View>
-
-              <View style={styles.demoMockHeader}>
-                <View style={styles.demoInitialsAvatar}>
-                  <Text style={styles.demoInitialsText}>JV</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.demoMockName}>Javiera V.</Text>
-                  <View style={styles.demoVerifiedInline}>
-                    <ShieldCheck
-                      size={12}
-                      color={COLORS.statusSuccess}
-                      strokeWidth={2.2}
-                    />
-                    <Text style={styles.demoVerifiedText}>
-                      Perfil Verificado
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.demoChecklist}>
-                <View style={styles.demoCheckRow}>
-                  <Lock size={13} color={COLORS.textMuted} strokeWidth={2} />
-                  <Text style={styles.demoCheckText}>
-                    Solo iniciales en búsquedas (el rostro nunca es público)
-                  </Text>
-                </View>
-                <View style={styles.demoCheckRow}>
-                  <MapPin size={13} color={COLORS.textMuted} strokeWidth={2} />
-                  <Text style={styles.demoCheckText}>
-                    La niñera ve únicamente tu comuna y radio aprox. (~600 m)
-                  </Text>
-                </View>
-                <View style={styles.demoCheckRow}>
-                  <Clock size={13} color={COLORS.textMuted} strokeWidth={2} />
-                  <Text style={styles.demoCheckText}>
-                    Sin teléfonos expuestos ni cobros al enviar tu solicitud
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Estado 2: Al confirmar con Pago Protegido */}
+      {/* Cuerpo principal scrollable */}
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ================================================================ */}
+        {/* BLOQUE 1: SPLIT HERO INTERACTIVO + MOSAICO EDITORIAL 2x2         */}
+        {/* ================================================================ */}
+        <View style={styles.sectionContainer}>
+          <View
+            style={[
+              styles.heroGrid,
+              isDesktop ? styles.heroGridDesktop : styles.heroGridMobile,
+            ]}
+          >
+            {/* Columna izquierda: Anclaje local + H1 + Mini-cotizador */}
             <View
               style={[
-                styles.demoCard,
-                styles.demoCardUnlocked,
-                isWide && { flex: 1 },
+                styles.heroLeft,
+                isDesktop && { flex: 1.02, paddingRight: 28 },
               ]}
             >
-              <View style={styles.demoStepBadgeSage}>
-                <Unlock
-                  size={12}
-                  color={COLORS.statusSuccess}
-                  strokeWidth={2.2}
-                />
-                <Text style={styles.demoStepTextSage}>
-                  2. Al confirmar con Pago Protegido
-                </Text>
-              </View>
-
-              <View style={styles.demoMockHeader}>
-                <View style={styles.demoUnlockedAvatarRing}>
-                  <User
-                    size={20}
-                    color={COLORS.statusSuccess}
-                    strokeWidth={2}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.demoMockName}>Turno confirmado</Text>
-                  <View style={styles.demoVerifiedInline}>
-                    <ShieldCheck
-                      size={12}
-                      color={COLORS.statusSuccess}
-                      strokeWidth={2.2}
-                    />
-                    <Text style={styles.demoVerifiedText}>
-                      Pago Protegido · Resguardado
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.demoChecklist}>
-                <View style={styles.demoCheckRow}>
-                  <Camera
-                    size={13}
-                    color={COLORS.statusSuccess}
-                    strokeWidth={2}
-                  />
-                  <Text style={styles.demoCheckText}>
-                    Se desbloquea la foto verificada para reconocerla al llegar
-                  </Text>
-                </View>
-                <View style={styles.demoCheckRow}>
-                  <MapPin
-                    size={13}
-                    color={COLORS.statusSuccess}
-                    strokeWidth={2}
-                  />
-                  <Text style={styles.demoCheckText}>
-                    Dirección exacta, mapa y WhatsApp habilitados solo para el
-                    turno
-                  </Text>
-                </View>
-                <View style={styles.demoCheckRow}>
-                  <MessageCircle
-                    size={13}
-                    color={COLORS.statusSuccess}
-                    strokeWidth={2}
-                  />
-                  <Text style={styles.demoCheckText}>
-                    Chat en vivo con soporte directo; todo se archiva al cerrar
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* 4. CÓMO VERIFICAMOS (4 FILTROS REALES) */}
-        <View style={styles.sectionShell}>
-          <View style={styles.sectionHeadingBlock}>
-            <Text style={styles.sectionEyebrow}>SELECCIÓN MANUAL</Text>
-            <Text style={styles.sectionHeading}>
-              4 controles reales antes de activar cada perfil
-            </Text>
-            <Text style={styles.sectionLead}>
-              Ninguna niñera aparece automáticamente al registrarse. Nuestro
-              equipo revisa cada postulación una por una.
-            </Text>
-          </View>
-
-          <View style={[styles.cardsGrid, isWide && styles.cardsGridWide]}>
-            {VERIFICATION_STEPS.map((item) => (
-              <View
-                key={item.key}
-                style={[styles.featureCard, isWide && styles.featureCardHalf]}
+              {/* Anclaje geográfico */}
+              <Pressable
+                onPress={() => setShowCommuneList((v) => !v)}
+                style={styles.geoAnchorPill}
               >
-                <View style={styles.featureIconBadge}>
-                  {renderVerificationIcon(item.icon)}
-                </View>
-                <Text style={styles.featureTitle}>{item.title}</Text>
-                <Text style={styles.featureDesc}>{item.desc}</Text>
-              </View>
-            ))}
-          </View>
+                <MapPin size={14} color={PALETTE.indigo} />
+                <Text style={styles.geoAnchorText}>
+                  Santiago · 8 comunas activas
+                </Text>
+                <Text style={styles.geoAnchorAction}>Cambiar</Text>
+              </Pressable>
 
-          <TouchableOpacity
-            style={styles.inlineLegalBtn}
-            onPress={() => openTerms("verification")}
-            activeOpacity={0.78}
-          >
-            <FileText size={14} color={COLORS.brandIndigo} strokeWidth={2} />
-            <Text style={styles.inlineLegalText}>
-              Ver alcance legal de nuestra verificación (Ley 19.496 y 21.719) →
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 5. CÓMO FUNCIONA EN 3 PASOS + COBERTURA */}
-        <View style={styles.sectionShell}>
-          <View style={styles.sectionHeadingBlock}>
-            <Text style={styles.sectionEyebrow}>SIMPLE Y TRANSPARENTE</Text>
-            <Text style={styles.sectionHeading}>
-              Reserva en 3 pasos, de día o trasnoche
-            </Text>
-          </View>
-
-          <View style={[styles.stepsGrid, isWide && styles.threeColGrid]}>
-            {HOW_IT_WORKS_STEPS.map((step) => (
-              <View
-                key={step.num}
-                style={[styles.stepCard, isWide && { flex: 1 }]}
+              <Text
+                style={[styles.heroTitle, !isDesktop && styles.heroTitleMobile]}
               >
-                <View style={styles.stepNumCircle}>
-                  <Text style={styles.stepNumText}>{step.num}</Text>
-                </View>
-                <Text style={styles.stepTitle}>{step.title}</Text>
-                <Text style={styles.stepDesc}>{step.desc}</Text>
-              </View>
-            ))}
-          </View>
-
-          {/* Cobertura comunal + trasnoche */}
-          <View style={styles.coverageBox}>
-            <View style={styles.coverageHeaderRow}>
-              <MapPin size={15} color={COLORS.brandIndigo} strokeWidth={2} />
-              <Text style={styles.coverageTitle}>
-                Comunas activas en Santiago
+                Sal con tranquilidad. Niñeras verificadas en tu comuna.
               </Text>
-            </View>
-            <View style={styles.communesChipsWrap}>
-              {ACTIVE_COMMUNES.map((commune) => (
-                <View key={commune} style={styles.communeChip}>
-                  <Text style={styles.communeChipText}>{commune}</Text>
-                </View>
-              ))}
-            </View>
-            <View style={styles.overnightHighlightRow}>
-              <Moon size={14} color={COLORS.brandIndigo} strokeWidth={2} />
-              <Text style={styles.overnightHighlightText}>
-                Soporte para turnos de 2 a 12 horas, incluyendo horarios
-                nocturnos y trasnoche (+1 día) con contacto de emergencia.
+
+              <Text style={styles.heroSubtitle}>
+                Revisamos manualmente identidad e Inhabilidades (SRCEI). Sin
+                cargos extra sobre la tarifa por hora.
               </Text>
-            </View>
-          </View>
-        </View>
 
-        {/* 6. BLOQUE DEDICADO A NIÑERAS (OFERTA) */}
-        <View style={styles.sectionShell}>
-          <View style={styles.sitterOfferCard}>
-            <View style={styles.sitterOfferBadge}>
-              <Users size={13} color={COLORS.statusSuccess} strokeWidth={2.1} />
-              <Text style={styles.sitterOfferBadgeText}>
-                Para niñeras independientes
-              </Text>
-            </View>
-
-            <Text style={styles.sitterOfferTitle}>
-              ¿Trabajas cuidando niños? Postula con total autonomía
-            </Text>
-            <Text style={styles.sitterOfferSub}>
-              Conecta con familias en tus comunas favoritas con reglas claras,
-              respaldo en tus pagos y sin exponer tu imagen en internet.
-            </Text>
-
-            <View style={styles.sitterPerksList}>
-              <View style={styles.sitterPerkRow}>
-                <CheckCircle2
-                  size={15}
-                  color={COLORS.statusSuccess}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.sitterPerkText}>
-                  Define tu tarifa por hora, tus comunas y tus bloques con total
-                  libertad.
-                </Text>
-              </View>
-              <View style={styles.sitterPerkRow}>
-                <CheckCircle2
-                  size={15}
-                  color={COLORS.statusSuccess}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.sitterPerkText}>
-                  Tu foto de perfil nunca es pública ni aparece en buscadores.
-                </Text>
-              </View>
-              <View style={styles.sitterPerkRow}>
-                <CheckCircle2
-                  size={15}
-                  color={COLORS.statusSuccess}
-                  strokeWidth={2.1}
-                />
-                <Text style={styles.sitterPerkText}>
-                  Turnos con Pago Asegurado, transferencia en 24–48h hábiles y
-                  canal directo con Soporte.
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={[BUTTON_STYLES.primary, styles.sitterOfferBtn]}
-              onPress={() => router.push("/register?role=babysitter" as any)}
-              activeOpacity={0.85}
-            >
-              <View style={styles.btnContentRow}>
-                <Heart size={16} color={COLORS.textInverse} strokeWidth={2} />
-                <Text style={BUTTON_STYLES.primaryText}>
-                  Postular como niñera
-                </Text>
-              </View>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* 7. FAQ RÁPIDO + CTA FINAL + FOOTER LEGAL */}
-        <View style={styles.sectionShell}>
-          <View style={styles.sectionHeadingBlock}>
-            <Text style={styles.sectionEyebrow}>PREGUNTAS FRECUENTES</Text>
-            <Text style={styles.sectionHeading}>
-              Resolvemos las dudas clave antes de empezar
-            </Text>
-          </View>
-
-          <View style={styles.faqList}>
-            {FAQ_ITEMS.map((item) => {
-              const isOpen = openFaqId === item.id;
-              return (
-                <View key={item.id} style={styles.faqCard}>
-                  <TouchableOpacity
-                    style={styles.faqTrigger}
-                    onPress={() => setOpenFaqId(isOpen ? null : item.id)}
-                    activeOpacity={0.8}
+              {/* Tarjeta blanca interactiva (Widget cotizador antes del login) */}
+              <View style={styles.widgetCard}>
+                {/* 1. Selector de comuna */}
+                <View style={styles.widgetFieldBlock}>
+                  <Text style={styles.widgetFieldLabel}>Comuna del turno</Text>
+                  <Pressable
+                    onPress={() => setShowCommuneList((v) => !v)}
+                    style={styles.communeSelectBox}
                   >
-                    <Text style={styles.faqQuestion}>{item.question}</Text>
-                    {isOpen ? (
-                      <ChevronUp
-                        size={18}
-                        color={COLORS.brandIndigo}
-                        strokeWidth={2}
-                      />
+                    <View style={styles.communeSelectLeft}>
+                      <MapPin size={16} color={PALETTE.indigo} />
+                      <Text style={styles.communeSelectValue}>
+                        {selectedCommune}
+                      </Text>
+                    </View>
+                    {showCommuneList ? (
+                      <ChevronUp size={18} color={PALETTE.inkMuted} />
                     ) : (
-                      <ChevronDown
-                        size={18}
-                        color={COLORS.textMuted}
-                        strokeWidth={2}
-                      />
+                      <ChevronDown size={18} color={PALETTE.inkMuted} />
                     )}
-                  </TouchableOpacity>
+                  </Pressable>
 
-                  {isOpen && (
-                    <View style={styles.faqAnswerWrap}>
-                      <Text style={styles.faqAnswer}>{item.answer}</Text>
-                      <TouchableOpacity
-                        onPress={() => openTerms(item.legalSection)}
-                        style={{ marginTop: 8, alignSelf: "flex-start" }}
-                      >
-                        <Text style={styles.faqLegalLink}>
-                          {item.legalLabel} →
-                        </Text>
-                      </TouchableOpacity>
+                  {showCommuneList && (
+                    <View style={styles.communeChipsWrap}>
+                      {ACTIVE_COMMUNES.map((commune) => {
+                        const active = selectedCommune === commune;
+                        return (
+                          <Pressable
+                            key={commune}
+                            onPress={() => {
+                              setSelectedCommune(commune);
+                              setShowCommuneList(false);
+                            }}
+                            style={[
+                              styles.communeChip,
+                              active && styles.communeChipActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.communeChipText,
+                                active && styles.communeChipTextActive,
+                              ]}
+                            >
+                              {commune}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
                     </View>
                   )}
+                </View>
+
+                {/* 2. Selector de momento */}
+                <View style={styles.widgetFieldBlock}>
+                  <Text style={styles.widgetFieldLabel}>Momento del turno</Text>
+                  <View style={styles.momentRow}>
+                    {MOMENT_OPTIONS.map((opt) => {
+                      const active = selectedMoment === opt.key;
+                      const iconColor = active
+                        ? PALETTE.surface
+                        : PALETTE.indigo;
+                      return (
+                        <Pressable
+                          key={opt.key}
+                          onPress={() => setSelectedMoment(opt.key)}
+                          style={[
+                            styles.momentChip,
+                            active && styles.momentChipActive,
+                          ]}
+                        >
+                          <View style={styles.momentChipTop}>
+                            {opt.icon === "sun" && (
+                              <Sun size={14} color={iconColor} />
+                            )}
+                            {opt.icon === "moon" && (
+                              <Moon size={14} color={iconColor} />
+                            )}
+                            {opt.icon === "sparkles" && (
+                              <Sparkles size={14} color={iconColor} />
+                            )}
+                            <Text
+                              style={[
+                                styles.momentChipLabel,
+                                active && styles.momentChipLabelActive,
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.momentChipHint,
+                              active && styles.momentChipHintActive,
+                            ]}
+                          >
+                            {opt.shortHint}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* 3. Selector de duración (2h - 12h) */}
+                <View style={styles.widgetFieldBlock}>
+                  <View style={styles.hoursHeaderRow}>
+                    <Text style={styles.widgetFieldLabel}>
+                      Duración estimada
+                    </Text>
+                    <View style={styles.hoursStepper}>
+                      <Pressable
+                        onPress={() => adjustHours(-1)}
+                        disabled={selectedHours <= 2}
+                        style={[
+                          styles.stepperBtn,
+                          selectedHours <= 2 && styles.stepperBtnDisabled,
+                        ]}
+                      >
+                        <Minus size={14} color={PALETTE.indigo} />
+                      </Pressable>
+                      <Text style={styles.stepperValue}>{selectedHours} h</Text>
+                      <Pressable
+                        onPress={() => adjustHours(1)}
+                        disabled={selectedHours >= 12}
+                        style={[
+                          styles.stepperBtn,
+                          selectedHours >= 12 && styles.stepperBtnDisabled,
+                        ]}
+                      >
+                        <Plus size={14} color={PALETTE.indigo} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <View style={styles.quickHoursRow}>
+                    {QUICK_HOURS.map((h) => {
+                      const active = selectedHours === h;
+                      return (
+                        <Pressable
+                          key={h}
+                          onPress={() => setSelectedHours(h)}
+                          style={[
+                            styles.quickHourPill,
+                            active && styles.quickHourPillActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.quickHourText,
+                              active && styles.quickHourTextActive,
+                            ]}
+                          >
+                            {h} horas
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Botón principal + enlace de cuenta existente */}
+                <View style={styles.widgetActionRow}>
+                  <Pressable
+                    onPress={handleSearchPress}
+                    disabled={previewLoading}
+                    style={[
+                      styles.primaryCtaBtn,
+                      previewLoading && { opacity: 0.75 },
+                    ]}
+                  >
+                    {previewLoading ? (
+                      <ActivityIndicator size="small" color={PALETTE.surface} />
+                    ) : (
+                      <>
+                        <Text style={styles.primaryCtaText}>
+                          Ver disponibilidad y tarifas
+                        </Text>
+                        <ArrowRight size={17} color={PALETTE.surface} />
+                      </>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => router.push("/login" as any)}
+                    style={styles.secondaryInlineLink}
+                  >
+                    <Text style={styles.secondaryInlineText}>
+                      ¿Ya tienes cuenta? Inicia sesión para ver tus turnos
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {/* Resultados en vivo (Preview anonimizado sin exigir registro) */}
+                {previewError && (
+                  <View style={styles.previewErrorBox}>
+                    <Text style={styles.previewErrorText}>{previewError}</Text>
+                    <Pressable
+                      onPress={handleContinueWithSearch}
+                      style={styles.previewContinueBtn}
+                    >
+                      <Text style={styles.previewContinueText}>
+                        Crear cuenta gratis
+                      </Text>
+                      <ArrowRight size={15} color={PALETTE.surface} />
+                    </Pressable>
+                  </View>
+                )}
+
+                {previewData && !previewError && (
+                  <View style={styles.previewResultBox}>
+                    <View style={styles.previewSummaryTop}>
+                      <View style={styles.sagePill}>
+                        <ShieldCheck size={14} color={PALETTE.sageDark} />
+                        <Text style={styles.sagePillText}>
+                          {previewHeadline}
+                        </Text>
+                      </View>
+                      <Text style={styles.previewPriceLine}>
+                        Desde{" "}
+                        <Text style={styles.tabularStrong}>
+                          {formatClp(previewData.min_hourly_rate)}/h
+                        </Text>{" "}
+                        · Turno de {previewData.hours}h estimado desde{" "}
+                        <Text style={styles.tabularStrong}>
+                          {formatClp(previewData.estimated_min_total)}
+                        </Text>{" "}
+                        (sin cargos extra)
+                      </Text>
+                    </View>
+
+                    {previewData.preview_cards.length > 0 && (
+                      <View style={styles.previewCardsList}>
+                        {previewData.preview_cards.map((card) => {
+                          const srceiLabel = formatMonthYear(
+                            card.inhabilidades_checked_at,
+                          );
+                          return (
+                            <View
+                              key={card.card_idx}
+                              style={styles.previewMiniCard}
+                            >
+                              <View style={styles.initialsCircle}>
+                                <Text style={styles.initialsCircleText}>
+                                  {card.initials}
+                                </Text>
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <View style={styles.previewCardRowTop}>
+                                  <Text style={styles.previewCardTitle}>
+                                    Niñera verificada · {card.commune}
+                                  </Text>
+                                  <Text style={styles.previewCardRate}>
+                                    {formatClp(card.hourly_rate)}/h
+                                  </Text>
+                                </View>
+                                <Text style={styles.previewCardMeta}>
+                                  {card.experience_years > 0
+                                    ? `${card.experience_years} años exp.`
+                                    : "Experiencia verificada"}
+                                  {card.reviews_count > 0
+                                    ? ` · ★ ${card.rating.toFixed(1)} (${card.reviews_count})`
+                                    : ""}
+                                  {card.supports_overnight
+                                    ? " · Trasnoche"
+                                    : ""}
+                                </Text>
+                                <View style={styles.previewBadgesRow}>
+                                  <View style={styles.microVerifiedTag}>
+                                    <CheckCircle2
+                                      size={11}
+                                      color={PALETTE.sageDark}
+                                    />
+                                    <Text style={styles.microVerifiedText}>
+                                      {srceiLabel
+                                        ? `SRCEI ${srceiLabel}`
+                                        : "Identidad y SRCEI"}
+                                    </Text>
+                                  </View>
+                                  {card.has_verified_photo && (
+                                    <View style={styles.microLockTag}>
+                                      <Lock size={11} color={PALETTE.indigo} />
+                                      <Text style={styles.microLockText}>
+                                        Foto verificada
+                                      </Text>
+                                    </View>
+                                  )}
+                                </View>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                    <View style={styles.previewPrivacyNote}>
+                      <Lock size={13} color={PALETTE.inkMuted} />
+                      <Text style={styles.previewPrivacyNoteText}>
+                        Por privacidad de nuestras niñeras, su foto verificada y
+                        WhatsApp se desbloquean automáticamente al confirmar tu
+                        Pago Protegido.
+                      </Text>
+                    </View>
+
+                    <Pressable
+                      onPress={handleContinueWithSearch}
+                      style={styles.previewContinueBtn}
+                    >
+                      <Text style={styles.previewContinueText}>
+                        Continuar con esta búsqueda ({selectedCommune} ·{" "}
+                        {selectedHours}h)
+                      </Text>
+                      <ArrowRight size={16} color={PALETTE.surface} />
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+
+              {/* Micro-pills de confianza bajo el widget */}
+              <View style={styles.trustPillsRow}>
+                <View style={styles.trustMicroPill}>
+                  <ShieldCheck size={14} color={PALETTE.sageDark} />
+                  <Text style={styles.trustMicroText}>{paymentTrustLabel}</Text>
+                </View>
+                <View style={styles.trustMicroPill}>
+                  <CheckCircle2 size={14} color={PALETTE.sageDark} />
+                  <Text style={styles.trustMicroText}>
+                    Revisión manual SRCEI
+                  </Text>
+                </View>
+                <View style={styles.trustMicroPill}>
+                  <Lock size={14} color={PALETTE.indigo} />
+                  <Text style={styles.trustMicroText}>
+                    Foto y WhatsApp tras confirmar
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Columna derecha: Mosaico 2x2 (Desktop) / Foto destacada (Mobile) */}
+            <View
+              style={[
+                styles.heroRight,
+                isDesktop ? { flex: 0.98 } : { marginTop: 22 },
+              ]}
+            >
+              {isDesktop ? (
+                <View style={styles.mosaicContainer}>
+                  <View style={styles.mosaicRow}>
+                    <View style={styles.mosaicTile}>
+                      <Image
+                        source={{ uri: "/landing/hero-01-couple-evening.webp" }}
+                        style={styles.mosaicImage}
+                        resizeMode="cover"
+                        accessibilityLabel="Pareja saliendo tranquila de su departamento en Santiago"
+                      />
+                    </View>
+                    <View style={styles.mosaicTile}>
+                      <Image
+                        source={{ uri: "/landing/hero-02-care-hands.webp" }}
+                        style={styles.mosaicImage}
+                        resizeMode="cover"
+                        accessibilityLabel="Manos ordenando un cuento ilustrado y bloques de madera"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.mosaicRow}>
+                    <View style={styles.mosaicTile}>
+                      <Image
+                        source={{ uri: "/landing/hero-03-home-phone.webp" }}
+                        style={styles.mosaicImage}
+                        resizeMode="cover"
+                        accessibilityLabel="Madre tranquila reservando desde su celular en un living luminoso"
+                      />
+                    </View>
+                    <View style={styles.mosaicTile}>
+                      <Image
+                        source={{ uri: "/landing/hero-04-cozy-living.webp" }}
+                        style={styles.mosaicImage}
+                        resizeMode="cover"
+                        accessibilityLabel="Rincón cálido de departamento en Santiago al atardecer"
+                      />
+                    </View>
+                  </View>
+
+                  {/* Tarjeta flotante de mayor AOV (Noche y Trasnoche) */}
+                  <View style={styles.floatingOvernightCard}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <Text style={styles.floatingOvernightTitle}>
+                        ¿Cena, evento o matrimonio?
+                      </Text>
+                      <Text style={styles.floatingOvernightSub}>
+                        Reserva turnos nocturnos y trasnoche hasta las 06:00.
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={handleOvernightShortcut}
+                      style={styles.floatingOvernightBtn}
+                    >
+                      <Text style={styles.floatingOvernightBtnText}>
+                        Cotizar trasnoche
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.mobileHeroVisual}>
+                  <Image
+                    source={{ uri: "/landing/hero-01-couple-evening.webp" }}
+                    style={styles.mobileHeroImage}
+                    resizeMode="cover"
+                    accessibilityLabel="Pareja saliendo tranquila de su departamento en Santiago"
+                  />
+                  <View style={styles.mobileOvernightOverlay}>
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text style={styles.floatingOvernightTitle}>
+                        ¿Cena, evento o matrimonio?
+                      </Text>
+                      <Text style={styles.floatingOvernightSub}>
+                        Turnos nocturnos y trasnoche hasta las 06:00.
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={handleOvernightShortcut}
+                      style={styles.floatingOvernightBtn}
+                    >
+                      <Text style={styles.floatingOvernightBtnText}>
+                        Cotizar 6h
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 2: DEMOSTRADOR INTERACTIVO DE PRIVACIDAD ESCALONADA        */}
+        {/* ================================================================ */}
+        <View style={styles.sectionContainer}>
+          <View style={styles.sectionCardLight}>
+            <View style={styles.sectionHeaderBlock}>
+              <View style={styles.indigoKicker}>
+                <Lock size={13} color={PALETTE.indigo} />
+                <Text style={styles.indigoKickerText}>
+                  Privacidad Escalonada
+                </Text>
+              </View>
+              <Text style={styles.sectionTitle}>
+                Protegemos los datos de tu familia y de cada niñera en cada paso
+              </Text>
+              <Text style={styles.sectionLead}>
+                Nada sensible queda público en internet. Toca para ver qué se
+                muestra antes y después de confirmar un turno.
+              </Text>
+            </View>
+
+            <View style={styles.privacyToggleRow}>
+              <Pressable
+                onPress={() => setPrivacyUnlockedDemo(false)}
+                style={[
+                  styles.privacyToggleBtn,
+                  !privacyUnlockedDemo && styles.privacyToggleBtnActive,
+                ]}
+              >
+                <EyeOff
+                  size={15}
+                  color={
+                    !privacyUnlockedDemo ? PALETTE.surface : PALETTE.inkMuted
+                  }
+                />
+                <Text
+                  style={[
+                    styles.privacyToggleText,
+                    !privacyUnlockedDemo && styles.privacyToggleTextActive,
+                  ]}
+                >
+                  1. Al explorar perfiles
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setPrivacyUnlockedDemo(true)}
+                style={[
+                  styles.privacyToggleBtn,
+                  privacyUnlockedDemo && styles.privacyToggleBtnSage,
+                ]}
+              >
+                <Eye
+                  size={15}
+                  color={
+                    privacyUnlockedDemo ? PALETTE.surface : PALETTE.inkMuted
+                  }
+                />
+                <Text
+                  style={[
+                    styles.privacyToggleText,
+                    privacyUnlockedDemo && styles.privacyToggleTextActive,
+                  ]}
+                >
+                  2. Con Pago Protegido confirmado
+                </Text>
+              </Pressable>
+            </View>
+
+            <View
+              style={[
+                styles.privacyDemoGrid,
+                isTablet && { flexDirection: "row" },
+              ]}
+            >
+              <View style={styles.privacyDemoCol}>
+                <Text style={styles.privacyDemoColLabel}>Lo que ves tú</Text>
+                <View style={styles.privacyDemoItem}>
+                  <CheckCircle2
+                    size={16}
+                    color={privacyUnlockedDemo ? PALETTE.sage : PALETTE.indigo}
+                  />
+                  <Text style={styles.privacyDemoItemText}>
+                    {privacyUnlockedDemo
+                      ? "Foto de rostro verificada ampliable (enlace privado temporal)"
+                      : "Iniciales, años de experiencia, tarifa por hora y controles SRCEI"}
+                  </Text>
+                </View>
+                <View style={styles.privacyDemoItem}>
+                  <CheckCircle2
+                    size={16}
+                    color={privacyUnlockedDemo ? PALETTE.sage : PALETTE.indigo}
+                  />
+                  <Text style={styles.privacyDemoItemText}>
+                    {privacyUnlockedDemo
+                      ? "WhatsApp directo y chat en tiempo real para coordinar llegada"
+                      : "Chat interno seguro disponible apenas se acepta tu solicitud"}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.privacyDemoCol}>
+                <Text style={styles.privacyDemoColLabel}>
+                  Lo que ve la niñera
+                </Text>
+                <View style={styles.privacyDemoItem}>
+                  <ShieldCheck
+                    size={16}
+                    color={privacyUnlockedDemo ? PALETTE.sage : PALETTE.indigo}
+                  />
+                  <Text style={styles.privacyDemoItemText}>
+                    {privacyUnlockedDemo
+                      ? "Dirección exacta, acceso a Google Maps / Waze y tu teléfono"
+                      : "Solo comuna y zona aproximada en mapa, nunca tu dirección ni apellido"}
+                  </Text>
+                </View>
+                <View style={styles.privacyDemoItem}>
+                  <ShieldCheck
+                    size={16}
+                    color={privacyUnlockedDemo ? PALETTE.sage : PALETTE.indigo}
+                  />
+                  <Text style={styles.privacyDemoItemText}>
+                    {privacyUnlockedDemo
+                      ? "Badge Verde Salvia: Pago Asegurado · Listo para el turno"
+                      : "Al finalizar el turno, tus datos vuelven a archivarse automáticamente"}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 3: 4 CONTROLES DE VERIFICACIÓN MANUAL                     */}
+        {/* ================================================================ */}
+        <View
+          style={styles.sectionContainer}
+          onLayout={(e) => {
+            sectionOffsets.current["verificacion"] = e.nativeEvent.layout.y;
+          }}
+        >
+          <View style={styles.sectionHeaderBlock}>
+            <View style={styles.sagePill}>
+              <BadgeCheck size={14} color={PALETTE.sageDark} />
+              <Text style={styles.sagePillText}>Filtro manual 1 a 1</Text>
+            </View>
+            <Text style={styles.sectionTitle}>
+              4 controles antes de publicar cualquier perfil
+            </Text>
+            <Text style={styles.sectionLead}>
+              No somos un clasificado abierto. Cada niñera pasa por revisión
+              humana y mostramos en su perfil qué controles fueron validados.
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.fourColGrid,
+              isDesktop
+                ? styles.fourColGridDesktop
+                : isTablet
+                  ? styles.fourColGridTablet
+                  : null,
+            ]}
+          >
+            {[
+              {
+                icon: UserCheck,
+                title: "Identidad confirmada",
+                desc: "Validamos la identidad de la postulante antes de habilitarla, sin almacenar fotos de cédula.",
+              },
+              {
+                icon: FileCheck2,
+                title: "Inhabilidades (SRCEI)",
+                desc: "Consultamos el Registro Civil de Inhabilidades para trabajar con menores y mostramos mes y año de revisión.",
+              },
+              {
+                icon: MessageCircle,
+                title: "Contacto directo",
+                desc: "Confirmamos experiencia, criterio de cuidado y expectativas de servicio en contacto directo con el equipo.",
+              },
+              {
+                icon: ShieldCheck,
+                title: "Foto y perfil revisados",
+                desc: "Verificamos que la foto sea clara, real y sin menores en cuadro, bloqueando datos de contacto en la bio pública.",
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <View
+                  key={item.title}
+                  style={[
+                    styles.featureCard,
+                    isDesktop
+                      ? { width: "23.5%" }
+                      : isTablet
+                        ? { width: "48.5%" }
+                        : { width: "100%" },
+                  ]}
+                >
+                  <View style={styles.featureIconWrap}>
+                    <Icon size={20} color={PALETTE.sageDark} />
+                  </View>
+                  <Text style={styles.featureTitle}>{item.title}</Text>
+                  <Text style={styles.featureDesc}>{item.desc}</Text>
                 </View>
               );
             })}
           </View>
 
-          {/* CTA FINAL */}
-          <View style={styles.finalCtaCard}>
-            <Text style={styles.finalCtaTitle}>
-              ¿Listo para coordinar con tranquilidad?
+          <Pressable
+            onPress={() => setTermsVisible(true)}
+            style={styles.inlineLegalLink}
+          >
+            <Text style={styles.inlineLegalLinkText}>
+              Ver alcance legal de nuestra verificación (Sección 5 de Términos y
+              Privacidad) →
             </Text>
-            <Text style={styles.finalCtaSub}>
-              Crea tu cuenta gratis en menos de un minuto y explora perfiles
-              verificados en tu comuna.
-            </Text>
-            <View style={[styles.heroCtaGroup, isWide && styles.heroCtaRow]}>
-              <TouchableOpacity
-                style={[BUTTON_STYLES.primary, isWide && { flex: 1 }]}
-                onPress={() => router.push("/register?role=parent" as any)}
-                activeOpacity={0.85}
-              >
-                <Text style={BUTTON_STYLES.primaryText}>
-                  Crear cuenta de familia
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[BUTTON_STYLES.secondary, isWide && { flex: 1 }]}
-                onPress={() => router.push("/login" as any)}
-                activeOpacity={0.82}
-              >
-                <Text style={BUTTON_STYLES.secondaryText}>Ya tengo cuenta</Text>
-              </TouchableOpacity>
+          </Pressable>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 4: CÓMO FUNCIONA EN 3 PASOS + PAGO PROTEGIDO              */}
+        {/* ================================================================ */}
+        <View
+          style={styles.sectionContainer}
+          onLayout={(e) => {
+            sectionOffsets.current["pago-protegido"] = e.nativeEvent.layout.y;
+          }}
+        >
+          <View style={styles.sectionHeaderBlock}>
+            <View style={styles.sagePill}>
+              <ShieldCheck size={14} color={PALETTE.sageDark} />
+              <Text style={styles.sagePillText}>
+                Sin cobros sorpresa · Pago Protegido
+              </Text>
             </View>
+            <Text style={styles.sectionTitle}>
+              Reserva en 3 pasos claros y paga solo cuando te confirman
+            </Text>
           </View>
 
-          {/* FOOTER LEGAL */}
-          <View style={styles.footer}>
-            <BrandLogo variant="horizontal" size={24} />
-            <Text style={styles.footerLegalNote}>
-              MiBabysitter.cl es una plataforma tecnológica de intermediación en
-              Chile (sin vínculo laboral). Protección de datos conforme a Ley
-              21.719 y derechos del consumidor Ley 19.496.
-            </Text>
-            <View style={styles.footerLinksRow}>
-              <TouchableOpacity onPress={() => openTerms()}>
-                <Text style={styles.footerLink}>
-                  Términos, Pagos y Privacidad ({TERMS_VERSION})
+          <View
+            style={[styles.stepsGrid, isDesktop && { flexDirection: "row" }]}
+          >
+            {[
+              {
+                num: "01",
+                title: "Elige horario y niñera",
+                desc: "Selecciona fecha, horario (2h a 12h, incluso trasnoche hasta las 06:00) y envía tu solicitud sin pagar por adelantado.",
+              },
+              {
+                num: "02",
+                title: "Confirma con Pago Protegido",
+                desc: "Cuando la niñera acepta, completas tu pago. El monto queda recaudado y resguardado hasta el término del turno y se desbloquean foto, dirección y WhatsApp.",
+              },
+              {
+                num: "03",
+                title: "Disfruta tu salida y cierra el turno",
+                desc: "Al terminar el cuidado, confirmas el cierre desde tu panel, calificas la experiencia y MiBabysitter liquida el pago a la niñera en 24–48h hábiles.",
+              },
+            ].map((step) => (
+              <View key={step.num} style={styles.stepCard}>
+                <Text style={styles.stepNumber}>{step.num}</Text>
+                <Text style={styles.stepTitle}>{step.title}</Text>
+                <Text style={styles.stepDesc}>{step.desc}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 5: EXCLUSIVO PARA NIÑERAS (PAGO ASEGURADO 84,5%)          */}
+        {/* ================================================================ */}
+        <View
+          style={styles.sectionContainer}
+          onLayout={(e) => {
+            sectionOffsets.current["nineras"] = e.nativeEvent.layout.y;
+          }}
+        >
+          <View style={styles.sitterBanner}>
+            <View
+              style={[
+                styles.sitterBannerInner,
+                isDesktop && { flexDirection: "row", alignItems: "center" },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <View style={styles.sitterKicker}>
+                  <HeartHandshake size={14} color={PALETTE.surface} />
+                  <Text style={styles.sitterKickerText}>
+                    Para niñeras en Santiago
+                  </Text>
+                </View>
+                <Text style={styles.sitterTitle}>
+                  Trabaja con tus horarios, tu tarifa y Pago Asegurado
                 </Text>
-              </TouchableOpacity>
-              <Text style={styles.footerDot}>·</Text>
-              <TouchableOpacity onPress={() => router.push("/login" as any)}>
-                <Text style={styles.footerLink}>Iniciar sesión</Text>
-              </TouchableOpacity>
+                <Text style={styles.sitterLead}>
+                  Tú defines tu valor por hora (desde $10.000/h) y las comunas
+                  que cubres. Recibes el {formattedNetPct}% líquido directo en
+                  tu cuenta bancaria en 24–48 horas hábiles tras cada turno.
+                </Text>
+
+                <View style={styles.sitterBullets}>
+                  <View style={styles.sitterBulletItem}>
+                    <ShieldCheck size={16} color="#9FE0D0" />
+                    <Text style={styles.sitterBulletText}>
+                      Pago Asegurado antes de salir a cada turno
+                    </Text>
+                  </View>
+                  <View style={styles.sitterBulletItem}>
+                    <Lock size={16} color="#9FE0D0" />
+                    <Text style={styles.sitterBulletText}>
+                      Tu foto y WhatsApp se muestran solo en turnos confirmados
+                    </Text>
+                  </View>
+                  <View style={styles.sitterBulletItem}>
+                    <Clock size={16} color="#9FE0D0" />
+                    <Text style={styles.sitterBulletText}>
+                      Activa o pausa tu disponibilidad cuando quieras
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <View
+                style={[
+                  styles.sitterActionCol,
+                  !isDesktop && { marginTop: 22, width: "100%" },
+                ]}
+              >
+                <Pressable
+                  onPress={() =>
+                    router.push("/register?role=babysitter" as any)
+                  }
+                  style={styles.sitterCtaBtn}
+                >
+                  <Text style={styles.sitterCtaText}>
+                    Quiero postular como niñera
+                  </Text>
+                  <ArrowRight size={17} color={PALETTE.indigo} />
+                </Pressable>
+                <Text style={styles.sitterFootnote}>
+                  Postulación gratuita · Revisión manual en 24–48h
+                </Text>
+              </View>
             </View>
+          </View>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 6: PREGUNTAS FRECUENTES (FAQ DESPLEGABLE)                 */}
+        {/* ================================================================ */}
+        <View
+          style={styles.sectionContainer}
+          onLayout={(e) => {
+            sectionOffsets.current["faq"] = e.nativeEvent.layout.y;
+          }}
+        >
+          <View style={styles.sectionHeaderBlock}>
+            <Text style={styles.sectionTitle}>Preguntas frecuentes</Text>
+          </View>
+
+          <View style={styles.faqList}>
+            {FAQ_ITEMS.map((item, idx) => {
+              const open = openFaqIndex === idx;
+              return (
+                <Pressable
+                  key={item.q}
+                  onPress={() => setOpenFaqIndex(open ? null : idx)}
+                  style={styles.faqItem}
+                >
+                  <View style={styles.faqQuestionRow}>
+                    <Text style={styles.faqQuestion}>{item.q}</Text>
+                    {open ? (
+                      <ChevronUp size={18} color={PALETTE.indigo} />
+                    ) : (
+                      <ChevronDown size={18} color={PALETTE.inkMuted} />
+                    )}
+                  </View>
+                  {open && <Text style={styles.faqAnswer}>{item.a}</Text>}
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* ================================================================ */}
+        {/* BLOQUE 7: CTA FINAL + FOOTER LEGAL                               */}
+        {/* ================================================================ */}
+        <View style={styles.sectionContainer}>
+          <View style={styles.finalCtaBox}>
+            <Text style={styles.finalCtaTitle}>
+              ¿Lista tu próxima salida en Santiago?
+            </Text>
+            <Text style={styles.finalCtaSub}>
+              Crea tu cuenta en menos de un minuto y explora niñeras verificadas
+              en tu comuna sin compromiso.
+            </Text>
+            <View style={styles.finalCtaButtons}>
+              <Pressable
+                onPress={() => router.push("/register?role=parent" as any)}
+                style={styles.primaryCtaBtn}
+              >
+                <Text style={styles.primaryCtaText}>Buscar una niñera</Text>
+                <ArrowRight size={17} color={PALETTE.surface} />
+              </Pressable>
+              <Pressable
+                onPress={() => router.push("/register?role=babysitter" as any)}
+                style={styles.outlineCtaBtn}
+              >
+                <Text style={styles.outlineCtaText}>Postular como niñera</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.footer}>
+          <View style={styles.footerInner}>
+            <View style={styles.footerTopRow}>
+              <BrandLogo variant="horizontal" tone="brand" />
+              <View style={styles.footerLinks}>
+                <Pressable onPress={() => setTermsVisible(true)}>
+                  <Text style={styles.footerLinkText}>
+                    Términos y Privacidad
+                  </Text>
+                </Pressable>
+                <Pressable onPress={() => router.push("/login" as any)}>
+                  <Text style={styles.footerLinkText}>Iniciar sesión</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <Text style={styles.footerDisclaimer}>
+              MiBabysitter.cl es una plataforma tecnológica de intermediación en
+              Chile con Privacidad Escalonada y Pago Protegido (recaudación y
+              resguardo por cuenta de terceros). Respeto a Ley 21.719 de Datos
+              Personales, Ley 21.430 de Protección de la Niñez y Ley 19.496.
+              Contacto: hola@mibabysitter.cl · soporte@mibabysitter.cl
+            </Text>
           </View>
         </View>
       </ScrollView>
 
       <TermsModal
-        visible={showTermsModal}
-        onClose={() => setShowTermsModal(false)}
-        highlightSection={termsHighlight}
+        visible={termsVisible}
+        onClose={() => setTermsVisible(false)}
+        commissionRate={commissionRate}
+        paymentMode={paymentMode}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  pageBg: {
+  pageRoot: {
     flex: 1,
-    backgroundColor: COLORS.bgCanvas,
+    backgroundColor: PALETTE.canvas,
   },
-  checkingContainer: {
+  loadingScreen: {
     flex: 1,
-    justifyContent: "center",
+    backgroundColor: PALETTE.canvas,
     alignItems: "center",
-    backgroundColor: COLORS.bgCanvas,
-    padding: 24,
+    justifyContent: "center",
   },
-  scrollContent: {
-    flexGrow: 1,
-    paddingBottom: 48,
+  adminPreviewBar: {
+    backgroundColor: PALETTE.indigoDark,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
-  btnContentRow: {
+  adminPreviewInner: {
+    width: "100%",
+    maxWidth: 1160,
+    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  adminPreviewText: {
+    color: PALETTE.surface,
+    fontFamily: FONT.medium,
+    fontSize: 12,
+  },
+  adminPreviewBtn: {
+    backgroundColor: PALETTE.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  adminPreviewBtnText: {
+    color: PALETTE.indigo,
+    fontFamily: FONT.semibold,
+    fontSize: 12,
   },
 
-  // 1. HEADER STICKY
-  stickyHeaderWrap: {
-    width: "100%",
-    backgroundColor: COLORS.bgCanvas,
+  // Header
+  headerWrapper: {
+    backgroundColor: "rgba(250, 247, 245, 0.96)",
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderSubtle,
-    paddingHorizontal: 18,
+    borderBottomColor: PALETTE.border,
+    paddingHorizontal: 20,
     paddingVertical: 12,
     zIndex: 20,
   },
   headerInner: {
     width: "100%",
-    maxWidth: 880,
+    maxWidth: 1160,
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: 16,
+  },
+  headerNavLinks: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 20,
+  },
+  navLinkBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  navLinkText: {
+    fontFamily: FONT.medium,
+    fontSize: 14,
+    color: PALETTE.inkMuted,
+  },
+  navLinkHighlight: {
+    color: PALETTE.indigo,
+    fontFamily: FONT.semibold,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   headerLoginBtn: {
-    backgroundColor: COLORS.bgSurface,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADII.pill,
-    paddingVertical: 8,
-    paddingHorizontal: 15,
-    ...SHADOWS.subtle,
+    borderColor: PALETTE.borderStrong,
+    backgroundColor: PALETTE.surface,
   },
   headerLoginText: {
-    fontFamily: FONTS.bold,
+    fontFamily: FONT.semibold,
     fontSize: 13,
-    color: COLORS.brandIndigo,
+    color: PALETTE.ink,
+  },
+  headerSignupBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: PALETTE.indigo,
+  },
+  headerSignupText: {
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    color: PALETTE.surface,
   },
 
-  // CONTENEDOR DE SECCIÓN
-  sectionShell: {
+  // Scroll layout (NO alignItems: "center" en contentContainerStyle)
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingTop: 28,
+    paddingBottom: 0,
+  },
+  sectionContainer: {
     width: "100%",
-    maxWidth: 880,
+    maxWidth: 1160,
     alignSelf: "center",
-    paddingHorizontal: 18,
-    marginTop: 22,
-  },
-  sectionHeadingBlock: {
-    marginBottom: 16,
-  },
-  sectionEyebrow: {
-    fontFamily: FONTS.bold,
-    fontSize: 11.5,
-    letterSpacing: 1,
-    color: COLORS.brandPeachDark,
-    marginBottom: 6,
-  },
-  sectionHeading: {
-    fontFamily: FONTS.bold,
-    fontSize: 22,
-    lineHeight: 28,
-    color: COLORS.textPrimary,
-    letterSpacing: -0.3,
-    marginBottom: 6,
-  },
-  sectionLead: {
-    fontFamily: FONTS.regular,
-    fontSize: 14.5,
-    lineHeight: 21,
-    color: COLORS.textSecondary,
+    paddingHorizontal: 20,
+    marginBottom: 56,
   },
 
-  // 2. HERO
-  heroCard: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.xl,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    paddingHorizontal: 22,
-    paddingVertical: 26,
-    ...SHADOWS.card,
-  },
-  heroCardWide: {
-    paddingHorizontal: 36,
-    paddingVertical: 36,
-  },
-  heroKickerPill: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: COLORS.brandSageSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandSageBorder,
-    borderRadius: RADII.pill,
-    paddingVertical: 5,
-    paddingHorizontal: 12,
-    marginBottom: 14,
-  },
-  heroKickerText: {
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    color: COLORS.statusSuccess,
-  },
-  heroTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 27,
-    lineHeight: 33,
-    color: COLORS.textPrimary,
-    letterSpacing: -0.5,
-    marginBottom: 12,
-  },
-  heroTitleWide: {
-    fontSize: 36,
-    lineHeight: 43,
-    maxWidth: 680,
-  },
-  heroSubtitle: {
-    fontFamily: FONTS.regular,
-    fontSize: 15,
-    lineHeight: 22,
-    color: COLORS.textSecondary,
-    marginBottom: 22,
-    maxWidth: 640,
-  },
-  heroCtaGroup: {
-    gap: 10,
+  // Split Hero
+  heroGrid: {
     width: "100%",
   },
-  heroCtaRow: {
+  heroGridDesktop: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  heroPrimaryBtn: {
-    minHeight: 50,
-  },
-  heroSecondaryBtn: {
-    minHeight: 50,
-  },
-  heroMicroCopy: {
-    fontFamily: FONTS.medium,
-    fontSize: 12.5,
-    color: COLORS.textMuted,
-    marginTop: 12,
-    textAlign: "center",
-  },
-  heroProofBar: {
-    marginTop: 20,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.bgSubtle,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
+    alignItems: "flex-start",
     justifyContent: "space-between",
   },
-  heroProofItem: {
+  heroGridMobile: {
+    flexDirection: "column",
+  },
+  heroLeft: {
+    width: "100%",
+  },
+  heroRight: {
+    width: "100%",
+  },
+  geoAnchorPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: PALETTE.surface,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginBottom: 14,
+  },
+  geoAnchorText: {
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    color: PALETTE.ink,
+  },
+  geoAnchorAction: {
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+    color: PALETTE.indigo,
+    textDecorationLine: "underline",
+    marginLeft: 2,
+  },
+  heroTitle: {
+    fontFamily: FONT.bold,
+    fontSize: 42,
+    lineHeight: 48,
+    color: PALETTE.ink,
+    letterSpacing: -0.8,
+    marginBottom: 12,
+  },
+  heroTitleMobile: {
+    fontSize: 31,
+    lineHeight: 37,
+  },
+  heroSubtitle: {
+    fontFamily: FONT.regular,
+    fontSize: 16,
+    lineHeight: 24,
+    color: PALETTE.inkMuted,
+    marginBottom: 20,
+  },
+
+  // Interactive Widget Card
+  widgetCard: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 18,
+    shadowColor: "#231F28",
+    shadowOpacity: 0.06,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+    gap: 14,
+  },
+  widgetFieldBlock: {
+    gap: 7,
+  },
+  widgetFieldLabel: {
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+    color: PALETTE.inkMuted,
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  communeSelectBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: PALETTE.canvas,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  communeSelectLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+  communeSelectValue: {
+    fontFamily: FONT.semibold,
+    fontSize: 15,
+    color: PALETTE.ink,
+  },
+  communeChipsWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingTop: 4,
+  },
+  communeChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: PALETTE.canvas,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  communeChipActive: {
+    backgroundColor: PALETTE.indigo,
+    borderColor: PALETTE.indigo,
+  },
+  communeChipText: {
+    fontFamily: FONT.medium,
+    fontSize: 13,
+    color: PALETTE.ink,
+  },
+  communeChipTextActive: {
+    color: PALETTE.surface,
+    fontFamily: FONT.semibold,
+  },
+
+  momentRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  momentChip: {
+    flex: 1,
+    backgroundColor: PALETTE.canvas,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    gap: 3,
+  },
+  momentChipActive: {
+    backgroundColor: PALETTE.indigo,
+    borderColor: PALETTE.indigo,
+  },
+  momentChipTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  momentChipLabel: {
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    color: PALETTE.ink,
+  },
+  momentChipLabelActive: {
+    color: PALETTE.surface,
+  },
+  momentChipHint: {
+    fontFamily: FONT.regular,
+    fontSize: 11,
+    color: PALETTE.inkSubtle,
+  },
+  momentChipHintActive: {
+    color: "rgba(255,255,255,0.82)",
+  },
+
+  hoursHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  hoursStepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  stepperBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
+    backgroundColor: PALETTE.canvas,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperBtnDisabled: {
+    opacity: 0.4,
+  },
+  stepperValue: {
+    fontFamily: FONT.bold,
+    fontSize: 14,
+    color: PALETTE.ink,
+    minWidth: 34,
+    textAlign: "center",
+    fontVariant: ["tabular-nums"],
+  },
+  quickHoursRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  quickHourPill: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    backgroundColor: PALETTE.canvas,
+    alignItems: "center",
+  },
+  quickHourPillActive: {
+    backgroundColor: PALETTE.indigoSoft,
+    borderColor: PALETTE.indigo,
+  },
+  quickHourText: {
+    fontFamily: FONT.medium,
+    fontSize: 12,
+    color: PALETTE.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  quickHourTextActive: {
+    color: PALETTE.indigo,
+    fontFamily: FONT.bold,
+  },
+
+  widgetActionRow: {
+    gap: 10,
+    marginTop: 2,
+  },
+  primaryCtaBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: PALETTE.indigo,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+  },
+  primaryCtaText: {
+    fontFamily: FONT.semibold,
+    fontSize: 15,
+    color: PALETTE.surface,
+  },
+  outlineCtaBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: PALETTE.surface,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+  },
+  outlineCtaText: {
+    fontFamily: FONT.semibold,
+    fontSize: 15,
+    color: PALETTE.ink,
+  },
+  secondaryInlineLink: {
+    alignSelf: "center",
+    paddingVertical: 4,
+  },
+  secondaryInlineText: {
+    fontFamily: FONT.medium,
+    fontSize: 13,
+    color: PALETTE.inkMuted,
+    textDecorationLine: "underline",
+  },
+
+  // Live Preview Box inside Widget
+  previewErrorBox: {
+    backgroundColor: PALETTE.peachSoft,
+    borderRadius: 14,
+    padding: 14,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: "#F2CFC0",
+  },
+  previewErrorText: {
+    fontFamily: FONT.medium,
+    fontSize: 13,
+    color: PALETTE.ink,
+    lineHeight: 19,
+  },
+  previewResultBox: {
+    marginTop: 4,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: PALETTE.border,
+    gap: 12,
+  },
+  previewSummaryTop: {
+    gap: 8,
+  },
+  sagePill: {
+    alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    backgroundColor: PALETTE.sageSoft,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
   },
-  heroProofText: {
-    fontFamily: FONTS.semiBold,
-    fontSize: 12.5,
-    color: COLORS.textPrimary,
+  sagePillText: {
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+    color: PALETTE.sageDark,
   },
-
-  // 3. DEMOSTRADOR PRIVACIDAD ESCALONADA
-  demoGrid: {
-    gap: 12,
+  previewPriceLine: {
+    fontFamily: FONT.regular,
+    fontSize: 14,
+    lineHeight: 21,
+    color: PALETTE.ink,
   },
-  twoColGrid: {
+  tabularStrong: {
+    fontFamily: FONT.bold,
+    color: PALETTE.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  previewCardsList: {
+    gap: 9,
+  },
+  previewMiniCard: {
     flexDirection: "row",
-    alignItems: "stretch",
-    gap: 14,
-  },
-  demoCard: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.lg,
+    alignItems: "flex-start",
+    gap: 11,
+    backgroundColor: PALETTE.canvas,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    padding: 18,
-    ...SHADOWS.subtle,
+    borderColor: PALETTE.border,
+    padding: 11,
   },
-  demoCardUnlocked: {
-    backgroundColor: COLORS.brandSageSoft,
-    borderColor: COLORS.brandSageBorder,
-  },
-  demoStepBadgeNeutral: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: COLORS.brandIndigoSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandIndigoBorder,
-    borderRadius: RADII.pill,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    marginBottom: 14,
-  },
-  demoStepTextNeutral: {
-    fontFamily: FONTS.bold,
-    fontSize: 11.5,
-    color: COLORS.brandIndigo,
-  },
-  demoStepBadgeSage: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: COLORS.bgSurface,
-    borderWidth: 1,
-    borderColor: COLORS.brandSageBorder,
-    borderRadius: RADII.pill,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    marginBottom: 14,
-  },
-  demoStepTextSage: {
-    fontFamily: FONTS.bold,
-    fontSize: 11.5,
-    color: COLORS.statusSuccess,
-  },
-  demoMockHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: COLORS.bgSurface,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADII.md,
-    padding: 12,
-    marginBottom: 14,
-  },
-  demoInitialsAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.brandIndigoSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandIndigoBorder,
+  initialsCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: PALETTE.indigoSoft,
+    borderWidth: 1.5,
+    borderColor: PALETTE.sage,
     alignItems: "center",
     justifyContent: "center",
   },
-  demoInitialsText: {
-    fontFamily: FONTS.bold,
-    fontSize: 16,
-    color: COLORS.brandIndigo,
+  initialsCircleText: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.indigo,
   },
-  demoUnlockedAvatarRing: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.brandSageSoft,
-    borderWidth: 2,
-    borderColor: COLORS.brandSage,
+  previewCardRowTop: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "space-between",
+    gap: 8,
   },
-  demoMockName: {
-    fontFamily: FONTS.bold,
-    fontSize: 15,
-    color: COLORS.textPrimary,
-    marginBottom: 2,
+  previewCardTitle: {
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    color: PALETTE.ink,
+    flexShrink: 1,
   },
-  demoVerifiedInline: {
+  previewCardRate: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.indigo,
+    fontVariant: ["tabular-nums"],
+  },
+  previewCardMeta: {
+    fontFamily: FONT.regular,
+    fontSize: 12,
+    color: PALETTE.inkMuted,
+    marginTop: 2,
+  },
+  previewBadgesRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 6,
+  },
+  microVerifiedTag: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
+    backgroundColor: PALETTE.sageSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
   },
-  demoVerifiedText: {
-    fontFamily: FONTS.bold,
-    fontSize: 11.5,
-    color: COLORS.statusSuccess,
+  microVerifiedText: {
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    color: PALETTE.sageDark,
   },
-  demoChecklist: {
-    gap: 9,
+  microLockTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: PALETTE.indigoSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
   },
-  demoCheckRow: {
+  microLockText: {
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    color: PALETTE.indigo,
+  },
+  previewPrivacyNote: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 8,
+    gap: 7,
+    backgroundColor: PALETTE.surfaceSoft,
+    borderRadius: 10,
+    padding: 10,
   },
-  demoCheckText: {
+  previewPrivacyNoteText: {
     flex: 1,
-    fontFamily: FONTS.regular,
-    fontSize: 13,
-    lineHeight: 18.5,
-    color: COLORS.textSecondary,
+    fontFamily: FONT.regular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: PALETTE.inkMuted,
+  },
+  previewContinueBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: PALETTE.sage,
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+  },
+  previewContinueText: {
+    fontFamily: FONT.semibold,
+    fontSize: 14,
+    color: PALETTE.surface,
   },
 
-  // 4. VERIFICACIÓN 4 FILTROS
-  cardsGrid: {
-    gap: 12,
-  },
-  cardsGridWide: {
+  trustPillsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
+    gap: 10,
+    marginTop: 14,
+  },
+  trustMicroPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  trustMicroText: {
+    fontFamily: FONT.medium,
+    fontSize: 12,
+    color: PALETTE.inkMuted,
+  },
+
+  // Editorial 2x2 Mosaic (Desktop) & Mobile Featured Photo
+  mosaicContainer: {
+    position: "relative",
+    gap: 12,
+  },
+  mosaicRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  mosaicTile: {
+    flex: 1,
+    aspectRatio: 4 / 3,
+    borderRadius: 18,
+    overflow: "hidden",
+    backgroundColor: PALETTE.surfaceSoft,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  mosaicImage: {
+    width: "100%",
+    height: "100%",
+  },
+  floatingOvernightCard: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    bottom: 16,
+    backgroundColor: "rgba(35, 31, 40, 0.84)",
+    borderRadius: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+  },
+  floatingOvernightTitle: {
+    fontFamily: FONT.bold,
+    fontSize: 15,
+    color: PALETTE.surface,
+  },
+  floatingOvernightSub: {
+    fontFamily: FONT.regular,
+    fontSize: 12,
+    color: "rgba(255, 255, 255, 0.86)",
+    marginTop: 2,
+  },
+  floatingOvernightBtn: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 999,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+  },
+  floatingOvernightBtnText: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.ink,
+  },
+  mobileHeroVisual: {
+    borderRadius: 20,
+    overflow: "hidden",
+    backgroundColor: PALETTE.surfaceSoft,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    position: "relative",
+  },
+  mobileHeroImage: {
+    width: "100%",
+    aspectRatio: 4 / 3,
+  },
+  mobileOvernightOverlay: {
+    backgroundColor: "rgba(35, 31, 40, 0.88)",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+
+  // Sections
+  sectionHeaderBlock: {
+    marginBottom: 22,
+    gap: 8,
+    maxWidth: 740,
+  },
+  indigoKicker: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: PALETTE.indigoSoft,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  indigoKickerText: {
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+    color: PALETTE.indigo,
+  },
+  sectionTitle: {
+    fontFamily: FONT.bold,
+    fontSize: 28,
+    lineHeight: 34,
+    color: PALETTE.ink,
+    letterSpacing: -0.4,
+  },
+  sectionLead: {
+    fontFamily: FONT.regular,
+    fontSize: 15,
+    lineHeight: 23,
+    color: PALETTE.inkMuted,
+  },
+
+  // Privacy Demo Card
+  sectionCardLight: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 24,
+  },
+  privacyToggleRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 18,
+  },
+  privacyToggleBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: PALETTE.canvas,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
+  },
+  privacyToggleBtnActive: {
+    backgroundColor: PALETTE.indigo,
+    borderColor: PALETTE.indigo,
+  },
+  privacyToggleBtnSage: {
+    backgroundColor: PALETTE.sage,
+    borderColor: PALETTE.sage,
+  },
+  privacyToggleText: {
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    color: PALETTE.inkMuted,
+  },
+  privacyToggleTextActive: {
+    color: PALETTE.surface,
+  },
+  privacyDemoGrid: {
+    gap: 14,
+  },
+  privacyDemoCol: {
+    flex: 1,
+    backgroundColor: PALETTE.canvas,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    padding: 16,
+    gap: 10,
+  },
+  privacyDemoColLabel: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.indigo,
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  privacyDemoItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 9,
+  },
+  privacyDemoItemText: {
+    flex: 1,
+    fontFamily: FONT.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: PALETTE.ink,
+  },
+
+  // 4 Controls Grid
+  fourColGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 14,
+  },
+  fourColGridDesktop: {
+    justifyContent: "space-between",
+  },
+  fourColGridTablet: {
     justifyContent: "space-between",
   },
   featureCard: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.lg,
+    backgroundColor: PALETTE.surface,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    padding: 17,
-    ...SHADOWS.subtle,
+    borderColor: PALETTE.border,
+    padding: 18,
+    gap: 8,
   },
-  featureCardHalf: {
-    width: "48.8%",
-  },
-  featureIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.brandSageSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandSageBorder,
+  featureIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: PALETTE.sageSoft,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 10,
-  },
-  featureTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 15.5,
-    color: COLORS.textPrimary,
     marginBottom: 4,
   },
-  featureDesc: {
-    fontFamily: FONTS.regular,
-    fontSize: 13.5,
-    lineHeight: 19.5,
-    color: COLORS.textSecondary,
+  featureTitle: {
+    fontFamily: FONT.bold,
+    fontSize: 15,
+    color: PALETTE.ink,
   },
-  inlineLegalBtn: {
-    marginTop: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
+  featureDesc: {
+    fontFamily: FONT.regular,
+    fontSize: 13,
+    lineHeight: 20,
+    color: PALETTE.inkMuted,
+  },
+  inlineLegalLink: {
+    marginTop: 14,
     alignSelf: "flex-start",
   },
-  inlineLegalText: {
-    fontFamily: FONTS.semiBold,
+  inlineLegalLinkText: {
+    fontFamily: FONT.semibold,
     fontSize: 13,
-    color: COLORS.brandIndigo,
+    color: PALETTE.indigo,
     textDecorationLine: "underline",
   },
 
-  // 5. CÓMO FUNCIONA + COBERTURA
+  // 3 Steps
   stepsGrid: {
-    gap: 12,
-    marginBottom: 14,
-  },
-  threeColGrid: {
-    flexDirection: "row",
-    alignItems: "stretch",
-    gap: 12,
+    gap: 14,
   },
   stepCard: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.lg,
+    flex: 1,
+    backgroundColor: PALETTE.surface,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    padding: 17,
-    ...SHADOWS.subtle,
+    borderColor: PALETTE.border,
+    padding: 20,
+    gap: 8,
   },
-  stepNumCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: COLORS.brandIndigo,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 10,
-  },
-  stepNumText: {
-    fontFamily: FONTS.bold,
-    fontSize: 14,
-    color: COLORS.textInverse,
+  stepNumber: {
+    fontFamily: FONT.bold,
+    fontSize: 13,
+    color: PALETTE.peachDark,
+    letterSpacing: 1,
+    fontVariant: ["tabular-nums"],
   },
   stepTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 15,
-    color: COLORS.textPrimary,
-    marginBottom: 5,
+    fontFamily: FONT.bold,
+    fontSize: 17,
+    color: PALETTE.ink,
   },
   stepDesc: {
-    fontFamily: FONTS.regular,
-    fontSize: 13.5,
-    lineHeight: 19.5,
-    color: COLORS.textSecondary,
-  },
-  coverageBox: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    padding: 17,
-    ...SHADOWS.subtle,
-  },
-  coverageHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    marginBottom: 10,
-  },
-  coverageTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 14.5,
-    color: COLORS.textPrimary,
-  },
-  communesChipsWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7,
-    marginBottom: 12,
-  },
-  communeChip: {
-    backgroundColor: COLORS.bgCanvas,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: RADII.pill,
-    paddingVertical: 5,
-    paddingHorizontal: 11,
-  },
-  communeChipText: {
-    fontFamily: FONTS.semiBold,
-    fontSize: 12.5,
-    color: COLORS.textPrimary,
-  },
-  overnightHighlightRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    backgroundColor: COLORS.brandIndigoSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandIndigoBorder,
-    borderRadius: RADII.md,
-    padding: 11,
-  },
-  overnightHighlightText: {
-    flex: 1,
-    fontFamily: FONTS.medium,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: COLORS.brandIndigo,
+    fontFamily: FONT.regular,
+    fontSize: 14,
+    lineHeight: 21,
+    color: PALETTE.inkMuted,
   },
 
-  // 6. BLOQUE NIÑERAS
-  sitterOfferCard: {
-    backgroundColor: COLORS.brandSageSoft,
-    borderRadius: RADII.xl,
-    borderWidth: 1,
-    borderColor: COLORS.brandSageBorder,
-    padding: 22,
+  // Sitter Banner
+  sitterBanner: {
+    backgroundColor: PALETTE.indigo,
+    borderRadius: 24,
+    padding: 28,
   },
-  sitterOfferBadge: {
+  sitterBannerInner: {
+    gap: 20,
+  },
+  sitterKicker: {
     alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: COLORS.bgSurface,
-    borderWidth: 1,
-    borderColor: COLORS.brandSageBorder,
-    borderRadius: RADII.pill,
-    paddingVertical: 4,
-    paddingHorizontal: 11,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
     marginBottom: 12,
   },
-  sitterOfferBadgeText: {
-    fontFamily: FONTS.bold,
+  sitterKickerText: {
+    fontFamily: FONT.semibold,
     fontSize: 12,
-    color: COLORS.statusSuccess,
+    color: PALETTE.surface,
   },
-  sitterOfferTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 20,
-    lineHeight: 26,
-    color: COLORS.textPrimary,
-    marginBottom: 6,
+  sitterTitle: {
+    fontFamily: FONT.bold,
+    fontSize: 26,
+    lineHeight: 33,
+    color: PALETTE.surface,
+    marginBottom: 10,
   },
-  sitterOfferSub: {
-    fontFamily: FONTS.regular,
-    fontSize: 14,
-    lineHeight: 20,
-    color: COLORS.textSecondary,
-    marginBottom: 14,
+  sitterLead: {
+    fontFamily: FONT.regular,
+    fontSize: 15,
+    lineHeight: 23,
+    color: "rgba(255,255,255,0.88)",
+    marginBottom: 16,
   },
-  sitterPerksList: {
+  sitterBullets: {
     gap: 8,
-    marginBottom: 18,
   },
-  sitterPerkRow: {
+  sitterBulletItem: {
     flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  sitterBulletText: {
+    fontFamily: FONT.medium,
+    fontSize: 14,
+    color: PALETTE.surface,
+  },
+  sitterActionCol: {
     alignItems: "flex-start",
     gap: 8,
   },
-  sitterPerkText: {
-    flex: 1,
-    fontFamily: FONTS.medium,
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: COLORS.textPrimary,
+  sitterCtaBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: PALETTE.surface,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 22,
   },
-  sitterOfferBtn: {
-    maxWidth: 320,
+  sitterCtaText: {
+    fontFamily: FONT.bold,
+    fontSize: 15,
+    color: PALETTE.indigo,
+  },
+  sitterFootnote: {
+    fontFamily: FONT.regular,
+    fontSize: 12,
+    color: "rgba(255,255,255,0.78)",
   },
 
-  // 7. FAQ + CTA FINAL + FOOTER
+  // FAQ
   faqList: {
     gap: 10,
-    marginBottom: 22,
   },
-  faqCard: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.md,
+  faqItem: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    overflow: "hidden",
+    borderColor: PALETTE.border,
+    padding: 18,
   },
-  faqTrigger: {
+  faqQuestionRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 15,
-    gap: 10,
+    gap: 12,
   },
   faqQuestion: {
     flex: 1,
-    fontFamily: FONTS.bold,
-    fontSize: 14.5,
-    lineHeight: 20,
-    color: COLORS.textPrimary,
-  },
-  faqAnswerWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 15,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.bgSubtle,
-    paddingTop: 11,
+    fontFamily: FONT.semibold,
+    fontSize: 15,
+    color: PALETTE.ink,
   },
   faqAnswer: {
-    fontFamily: FONTS.regular,
-    fontSize: 13.5,
-    lineHeight: 20,
-    color: COLORS.textSecondary,
-  },
-  faqLegalLink: {
-    fontFamily: FONTS.semiBold,
-    fontSize: 12.5,
-    color: COLORS.brandIndigo,
-    textDecorationLine: "underline",
+    fontFamily: FONT.regular,
+    fontSize: 14,
+    lineHeight: 21,
+    color: PALETTE.inkMuted,
+    marginTop: 10,
   },
 
-  finalCtaCard: {
-    backgroundColor: COLORS.bgSurface,
-    borderRadius: RADII.xl,
+  // Final CTA & Footer
+  finalCtaBox: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    padding: 24,
+    borderColor: PALETTE.border,
+    padding: 28,
     alignItems: "center",
-    marginBottom: 24,
-    ...SHADOWS.card,
+    gap: 12,
   },
   finalCtaTitle: {
-    fontFamily: FONTS.bold,
-    fontSize: 20,
-    color: COLORS.textPrimary,
+    fontFamily: FONT.bold,
+    fontSize: 26,
+    color: PALETTE.ink,
     textAlign: "center",
-    marginBottom: 6,
   },
   finalCtaSub: {
-    fontFamily: FONTS.regular,
-    fontSize: 14,
-    lineHeight: 20,
-    color: COLORS.textSecondary,
-    textAlign: "center",
-    marginBottom: 18,
-    maxWidth: 480,
-  },
-
-  footer: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderSubtle,
-    paddingTop: 20,
-    alignItems: "center",
-    gap: 10,
-  },
-  footerLegalNote: {
-    fontFamily: FONTS.regular,
-    fontSize: 12,
-    lineHeight: 18,
-    color: COLORS.textMuted,
+    fontFamily: FONT.regular,
+    fontSize: 15,
+    color: PALETTE.inkMuted,
     textAlign: "center",
     maxWidth: 560,
+    lineHeight: 22,
   },
-  footerLinksRow: {
+  finalCtaButtons: {
     flexDirection: "row",
-    alignItems: "center",
     flexWrap: "wrap",
     justifyContent: "center",
-    gap: 8,
+    gap: 12,
+    marginTop: 6,
   },
-  footerLink: {
-    fontFamily: FONTS.semiBold,
-    fontSize: 12.5,
-    color: COLORS.brandIndigo,
-    textDecorationLine: "underline",
+  footer: {
+    backgroundColor: PALETTE.surface,
+    borderTopWidth: 1,
+    borderTopColor: PALETTE.border,
+    paddingHorizontal: 20,
+    paddingVertical: 28,
   },
-  footerDot: {
-    color: COLORS.textMuted,
+  footerInner: {
+    width: "100%",
+    maxWidth: 1160,
+    alignSelf: "center",
+    gap: 14,
+  },
+  footerTopRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  footerLinks: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 18,
+  },
+  footerLinkText: {
+    fontFamily: FONT.medium,
+    fontSize: 13,
+    color: PALETTE.indigo,
+  },
+  footerDisclaimer: {
+    fontFamily: FONT.regular,
     fontSize: 12,
+    lineHeight: 18,
+    color: PALETTE.inkSubtle,
   },
 });
