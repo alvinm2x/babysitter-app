@@ -54,6 +54,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   useWindowDimensions,
   View,
@@ -2239,6 +2240,7 @@ export default function LandingPage() {
     </View>
   );
 }
+
 const styles = StyleSheet.create({
   pageRoot: {
     flex: 1,
