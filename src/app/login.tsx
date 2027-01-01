@@ -15,6 +15,7 @@ import {
   saveSessionValue,
 } from "@/utils/authRouting";
 import { supabase } from "@/utils/supabase";
+import { unsubscribeCurrentDeviceFromWebPush } from "@/utils/webPush";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   ArrowLeft,
@@ -395,6 +396,7 @@ export default function LoginScreen() {
   };
 
   const handleSignOut = async () => {
+    await unsubscribeCurrentDeviceFromWebPush();
     clearAllPendingRoutingState();
     await supabase.auth.signOut();
     setIsAdminTester(false);

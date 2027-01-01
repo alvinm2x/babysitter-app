@@ -16,6 +16,7 @@ import {
   PaymentMode,
 } from "@/utils/pricingUtils";
 import { supabase } from "@/utils/supabase";
+import { unsubscribeCurrentDeviceFromWebPush } from "@/utils/webPush";
 import { useRouter } from "expo-router";
 import {
   ArrowRight,
@@ -53,7 +54,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   useWindowDimensions,
   View,
@@ -303,6 +303,7 @@ export default function LandingPage() {
     if (signingOut) return;
     setSigningOut(true);
     try {
+      await unsubscribeCurrentDeviceFromWebPush();
       clearAllPendingRoutingState();
       await supabase.auth.signOut();
       setSessionAccount(null);
@@ -2238,7 +2239,6 @@ export default function LandingPage() {
     </View>
   );
 }
-
 const styles = StyleSheet.create({
   pageRoot: {
     flex: 1,

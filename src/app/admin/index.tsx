@@ -6,6 +6,7 @@ import DirectSupportChatModal, {
   SupportChatTarget,
 } from "@/components/DirectSupportChatModal";
 import SitterAvatar from "@/components/SitterAvatar";
+import WebPushSettingsCard from "@/components/WebPushSettingsCard";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
 import { clearAllPendingRoutingState } from "@/utils/authRouting";
 import { getSignedAvatarUrlsBatch } from "@/utils/avatarUtils";
@@ -41,6 +42,7 @@ import {
   getVerificationStatusBadge,
   normalizeVerificationStatus,
 } from "@/utils/verificationUtils";
+import { unsubscribeCurrentDeviceFromWebPush } from "@/utils/webPush";
 import { useRouter } from "expo-router";
 import {
   AlertTriangle,
@@ -627,6 +629,7 @@ export default function AdminDashboardScreen() {
     if (signingOut) return;
     setSigningOut(true);
     try {
+      await unsubscribeCurrentDeviceFromWebPush();
       clearAllPendingRoutingState();
       await supabase.auth.signOut();
       router.replace("/");
@@ -2923,6 +2926,11 @@ export default function AdminDashboardScreen() {
             {/* PESTAÑA 1: ALERTAS */}
             {activeTab === "alerts" && (
               <View style={styles.listContainer}>
+                <WebPushSettingsCard
+                  title="Alertas push · Torre de Control"
+                  subtitle="Activa avisos instantáneos en este navegador para abonos Tenpo, postulaciones y alertas operativas (piloto interno Super Admin)."
+                />
+
                 {sortedAlertCards.length === 0 ? (
                   <View style={styles.emptyState}>
                     <CheckCircle2
