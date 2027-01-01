@@ -4,6 +4,7 @@ import TermsModal from "@/components/TermsModal";
 import {
   buildPanelTargetUrl,
   captureDeepLinkFromUrl,
+  clearAllPendingRoutingState,
   hasDeepLinkInCurrentUrl,
   LandingMoment,
   saveLandingSearchDraft,
@@ -28,6 +29,7 @@ import {
   FileCheck2,
   HeartHandshake,
   Lock,
+  LogOut,
   MapPin,
   MessageCircle,
   Minus,
@@ -265,6 +267,7 @@ export default function LandingPage() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [sessionAccount, setSessionAccount] =
     useState<SessionAccountInfo | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
 
   // Estado del Hero interactivo
   const [selectedCommune, setSelectedCommune] = useState<string>("Las Condes");
@@ -295,6 +298,18 @@ export default function LandingPage() {
   const [privacyUnlockedDemo, setPrivacyUnlockedDemo] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [termsVisible, setTermsVisible] = useState(false);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      clearAllPendingRoutingState();
+      await supabase.auth.signOut();
+      setSessionAccount(null);
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   // -------------------------------------------------------------------------
   // 1. Boot limpio (Opción 1): solo redirige en recovery, retorno OIDC o deep link
@@ -942,16 +957,50 @@ export default function LandingPage() {
                       Torre de Control
                     </Text>
                   </Pressable>
+                  <Pressable
+                    onPress={handleSignOut}
+                    disabled={signingOut}
+                    accessibilityLabel="Cerrar sesión"
+                    style={styles.headerSignOutBtn}
+                  >
+                    {signingOut ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={PALETTE.inkMuted}
+                      />
+                    ) : (
+                      <LogOut size={16} color={PALETTE.inkMuted} />
+                    )}
+                  </Pressable>
                 </>
               ) : (
-                <Pressable
-                  onPress={handleGoToOwnPanel}
-                  style={styles.headerSignupBtn}
-                >
-                  <Text style={styles.headerSignupText}>
-                    {sessionAccount.role ? "Ir a mi panel" : "Completar cuenta"}
-                  </Text>
-                </Pressable>
+                <>
+                  <Pressable
+                    onPress={handleGoToOwnPanel}
+                    style={styles.headerSignupBtn}
+                  >
+                    <Text style={styles.headerSignupText}>
+                      {sessionAccount.role
+                        ? "Ir a mi panel"
+                        : "Completar cuenta"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleSignOut}
+                    disabled={signingOut}
+                    accessibilityLabel="Cerrar sesión"
+                    style={styles.headerSignOutBtn}
+                  >
+                    {signingOut ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={PALETTE.inkMuted}
+                      />
+                    ) : (
+                      <LogOut size={16} color={PALETTE.inkMuted} />
+                    )}
+                  </Pressable>
+                </>
               )
             ) : (
               <>
@@ -2266,6 +2315,16 @@ const styles = StyleSheet.create({
     fontFamily: FONT.semibold,
     fontSize: 13,
     color: PALETTE.surface,
+  },
+  headerSignOutBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
+    backgroundColor: PALETTE.surface,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   // Scroll layout (NO alignItems: "center" en contentContainerStyle)

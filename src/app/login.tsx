@@ -9,6 +9,7 @@ import {
   PENDING_REQUEST_STORAGE_KEY,
   PENDING_SUPPORT_CHAT_STORAGE_KEY,
   buildPanelTargetUrl,
+  clearAllPendingRoutingState,
   createProfileForRole,
   ensureSubProfileForRole,
   saveSessionValue,
@@ -394,6 +395,7 @@ export default function LoginScreen() {
   };
 
   const handleSignOut = async () => {
+    clearAllPendingRoutingState();
     await supabase.auth.signOut();
     setIsAdminTester(false);
     setNeedsRoleSelection(false);
@@ -425,7 +427,7 @@ export default function LoginScreen() {
       style={styles.pageBg}
       keyboardShouldPersistTaps="handled"
     >
-      {!needsRoleSelection && !isAdminTester && (
+      {!needsRoleSelection && (
         <View style={styles.topBackWrap}>
           <TouchableOpacity
             style={styles.backToLandingBtn}
@@ -473,7 +475,7 @@ export default function LoginScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.roleCardTitle}>Busco una Niñera</Text>
                 <Text style={styles.roleCardDesc}>
-                  Encuentra y reserva niñeras verificadas con pago protegido
+                  Encuentra y reserva niñeras verificadas con Pago Protegido
                   para tu familia.
                 </Text>
               </View>
@@ -495,7 +497,7 @@ export default function LoginScreen() {
                 </Text>
                 <Text style={styles.roleCardDesc}>
                   Publica tu disponibilidad, define tu tarifa por hora y recibe
-                  turnos seguros.
+                  turnos con Pago Asegurado.
                 </Text>
               </View>
               <ChevronRight size={18} color={COLORS.textMuted} />
@@ -592,10 +594,10 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={styles.previewLandingBtn}
-              onPress={() => router.push("/?preview=1" as any)}
+              onPress={() => router.push("/" as any)}
             >
               <Text style={styles.previewLandingText}>
-                Ver portada pública (Landing)
+                Ver portada pública (mibabysitter.cl)
               </Text>
             </TouchableOpacity>
 
@@ -709,7 +711,7 @@ export default function LoginScreen() {
       </View>
 
       <Text style={styles.footerBrandNote}>
-        MiBabysitter.cl · Privacidad escalonada y pago en custodia
+        MiBabysitter.cl · Privacidad escalonada y Pago Protegido
       </Text>
 
       {/* Modal rescate de verificación OTP cuando el usuario cerró el registro antes de confirmar */}

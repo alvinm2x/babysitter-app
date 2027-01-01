@@ -7,6 +7,7 @@ import DirectSupportChatModal, {
 } from "@/components/DirectSupportChatModal";
 import SitterAvatar from "@/components/SitterAvatar";
 import { BUTTON_STYLES, COLORS, FONTS, RADII, SHADOWS } from "@/theme/tokens";
+import { clearAllPendingRoutingState } from "@/utils/authRouting";
 import { getSignedAvatarUrlsBatch } from "@/utils/avatarUtils";
 import {
   PayoutAccountData,
@@ -56,6 +57,7 @@ import {
   Eye,
   Flame,
   Landmark,
+  LogOut,
   Mail,
   MapPin,
   MessageCircle,
@@ -619,6 +621,25 @@ export default function AdminDashboardScreen() {
   }>({});
 
   const [adminUserId, setAdminUserId] = useState<string>("");
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      clearAllPendingRoutingState();
+      await supabase.auth.signOut();
+      router.replace("/");
+    } catch (err: any) {
+      showAlert(
+        "Error al cerrar sesión",
+        err?.message || "Intenta nuevamente.",
+      );
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   const [activeTab, setActiveTab] = useState<
     "alerts" | "babysitters" | "finance"
   >("alerts");
@@ -2764,15 +2785,25 @@ export default function AdminDashboardScreen() {
 
             <TouchableOpacity
               style={styles.iconActionButton}
-              onPress={() => router.replace("/")}
-              accessibilityLabel="Volver al inicio"
+              onPress={() => router.replace("/login" as any)}
+              accessibilityLabel="Cambiar de panel"
               activeOpacity={0.8}
             >
-              <ArrowLeft
-                size={18}
-                color={COLORS.textSecondary}
-                strokeWidth={2}
-              />
+              <ArrowLeft size={18} color={COLORS.brandIndigo} strokeWidth={2} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.iconActionButton}
+              onPress={handleSignOut}
+              disabled={signingOut}
+              accessibilityLabel="Cerrar sesión"
+              activeOpacity={0.8}
+            >
+              {signingOut ? (
+                <ActivityIndicator size="small" color={COLORS.statusDanger} />
+              ) : (
+                <LogOut size={17} color={COLORS.statusDanger} strokeWidth={2} />
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -3009,7 +3040,6 @@ export default function AdminDashboardScreen() {
                 })}
               </View>
             )}
-
             {/* PESTAÑA 2: OFERTA, SCREENING MANUAL Y DIRECTORIO DE NIÑERAS (#30 FASES 1–2 + #34 + #36) */}
             {activeTab === "babysitters" && (
               <View style={styles.listContainer}>
